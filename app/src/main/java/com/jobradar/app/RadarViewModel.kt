@@ -1,0 +1,1 @@
+$(cat /tmp/radar_vm_b64.txt)
