@@ -116,7 +116,7 @@ object MatchScorer {
 
         val eligible = gates.gElig == 1
         return MatchScore(
-            score = (gates.gElig * blended).coerceIn(0.0, 1.0),
+            score = blended.coerceIn(0.0, 1.0),
             eligible = eligible,
             blockers = gates.blockers,
             breakdown = MatchBreakdown(rerank, skill, recency, preference),
