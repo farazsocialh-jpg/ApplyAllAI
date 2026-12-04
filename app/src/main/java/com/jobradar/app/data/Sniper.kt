@@ -15,7 +15,6 @@ import kotlinx.serialization.json.put
 
 enum class RadarTab { RADAR, CV_LAB }
 
-/** Per-change decision inside the Inline Sniper Review sheet. */
 enum class ReviewDecision { PROPOSED, KEEP, REVERTED, SKIPPED }
 
 enum class SniperTab { CHANGES, COVER_LETTER, PDF }
@@ -54,7 +53,6 @@ data class SniperParagraphState(
         }
 }
 
-/** One card in the Changes (Diff) tab. */
 data class SniperCard(
     val id: String,
     val label: String,
@@ -74,10 +72,12 @@ data class SniperState(
     val fitAfter: Int,
     val summaryProposed: String,
     val summaryDecision: ReviewDecision = ReviewDecision.PROPOSED,
+    val summaryEdited: String? = null,
     val bullets: List<SniperBulletState>,
     val reorders: List<SniperReorderState> = emptyList(),
     val emphasizedSkills: List<String> = emptyList(),
     val skillsDecision: ReviewDecision = ReviewDecision.PROPOSED,
+    val skillsEdited: String? = null,
     val coverParagraphs: List<SniperParagraphState>,
     val tone: CoverTone = CoverTone.CONCISE,
     val templateId: String = "swiss-classic",
@@ -86,6 +86,7 @@ data class SniperState(
     val cvRevision: Int = 1,
     val coverRevision: Int = 1,
     val cvPdfPath: String? = null,
+    val coverPdfPath: String? = null,
 ) {
     fun cards(): List<SniperCard> = buildList {
         if (summaryProposed.isNotBlank()) {
@@ -143,6 +144,7 @@ object SniperCodec {
 
     fun encode(state: SniperState): String = buildJsonObject {
         put("summary", state.summaryProposed)
+        state.summaryEdited?.let { put("summary_edited", it) }
         put("summary_decision", state.summaryDecision.name)
         put(
             "bullets",
@@ -176,6 +178,7 @@ object SniperCodec {
             },
         )
         put("emphasized", JsonArray(state.emphasizedSkills.map { JsonPrimitive(it) }))
+        state.skillsEdited?.let { put("skills_edited", it) }
         put("skills_decision", state.skillsDecision.name)
         put(
             "cover",
@@ -199,6 +202,7 @@ object SniperCodec {
         put("cv_revision", state.cvRevision)
         put("cover_revision", state.coverRevision)
         state.cvPdfPath?.let { put("cv_pdf", it) }
+        state.coverPdfPath?.let { put("cover_pdf", it) }
     }.toString()
 
     fun decode(json: String): SniperState? = runCatching {
@@ -212,6 +216,7 @@ object SniperCodec {
             fitBefore = obj["fit_before"]?.jsonPrimitive?.intOrNull ?: 0,
             fitAfter = obj["fit_after"]?.jsonPrimitive?.intOrNull ?: 0,
             summaryProposed = obj.string("summary").orEmpty(),
+            summaryEdited = obj.string("summary_edited"),
             summaryDecision = obj.decision("summary_decision"),
             bullets = (obj["bullets"] as? JsonArray)?.mapNotNull { element ->
                 val bullet = element.jsonObject
@@ -235,6 +240,7 @@ object SniperCodec {
             emphasizedSkills = (obj["emphasized"] as? JsonArray)?.mapNotNull { element ->
                 (element as? JsonPrimitive)?.content
             } ?: emptyList(),
+            skillsEdited = obj.string("skills_edited"),
             skillsDecision = obj.decision("skills_decision"),
             coverParagraphs = (obj["cover"] as? JsonArray)?.mapNotNull { element ->
                 val paragraph = element.jsonObject
@@ -256,10 +262,10 @@ object SniperCodec {
             cvRevision = obj["cv_revision"]?.jsonPrimitive?.intOrNull ?: 1,
             coverRevision = obj["cover_revision"]?.jsonPrimitive?.intOrNull ?: 1,
             cvPdfPath = obj.string("cv_pdf"),
+            coverPdfPath = obj.string("cover_pdf"),
         )
     }.getOrNull()
 
-    /** Persist the job identity alongside the review decisions. */
     fun encodeDraft(state: SniperState): String = buildJsonObject {
         put("job_id", state.jobId)
         put("job_title", state.jobTitle)
@@ -286,17 +292,15 @@ object SniperCodec {
     }.getOrNull()
 }
 
-/** Effective CV content after Keep / Revert / Edit, used for preview and PDFs. */
 object SniperContent {
 
     fun summary(state: SniperState): String =
         if (state.summaryDecision == ReviewDecision.REVERTED ||
             state.summaryDecision == ReviewDecision.SKIPPED
-        ) "" else state.summaryProposed
+        ) "" else state.summaryEdited?.takeIf { it.isNotBlank() } ?: state.summaryProposed
 
     fun bullets(state: SniperState): List<String> {
         val byIndex = state.bullets.associateBy { it.sourceIndex }
-        // Start from master order, so Revert genuinely restores the original position.
         val order = state.bullets.map { it.sourceIndex }.sorted().toMutableList()
         state.reorders.filter { it.decision == ReviewDecision.KEEP }
             .sortedBy { it.toPosition }
@@ -314,7 +318,9 @@ object SniperContent {
     fun skills(state: SniperState): List<String> =
         if (state.skillsDecision == ReviewDecision.REVERTED ||
             state.skillsDecision == ReviewDecision.SKIPPED
-        ) emptyList() else state.emphasizedSkills
+        ) emptyList() else state.skillsEdited?.takeIf { it.isNotBlank() }
+            ?.split(",")?.map { it.trim() }?.filter { it.isNotBlank() }
+            ?: state.emphasizedSkills
 
     fun coverLetter(state: SniperState): List<String> =
         state.coverParagraphs.mapNotNull { paragraph -> paragraph.effectiveText?.takeIf { it.isNotBlank() } }
