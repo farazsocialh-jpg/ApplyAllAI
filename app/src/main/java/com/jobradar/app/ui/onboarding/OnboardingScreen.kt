@@ -2,6 +2,8 @@ package com.jobradar.app.ui.onboarding
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import com.jobradar.app.OnboardingDraft
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
-import com.jobradar.app.ReviewDraft
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.ui.audit.AuditRadarChart
 import com.jobradar.app.ui.feed.MatchDnaStrip
@@ -63,6 +64,7 @@ private val stepTitles = listOf(
 fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
     val draft = state.onboarding
     val extras = LocalRadarColors.current
+    androidx.activity.compose.BackHandler { vm.backStep() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -218,7 +220,7 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
         label = { Text("Target titles (comma separated)") },
         modifier = Modifier.fillMaxWidth(),
     )
-    ChipRow("Seniority", listOf("Junior", "Mid", "Senior", "Staff", "Lead")) { value ->
+    ChipRow("Seniority", listOf("Junior", "Mid", "Senior", "Staff", "Lead"), selectedValue = draft.seniority) { value ->
         vm.updateOnboarding { it.copy(seniority = value) }
     }
     OutlinedTextField(
@@ -228,7 +230,7 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    ChipRow("Work mode", listOf("Remote", "Hybrid", "On-site")) { value ->
+    ChipRow("Work mode", listOf("Remote", "Hybrid", "On-site"), selectedValue = draft.workMode) { value ->
         vm.updateOnboarding { it.copy(workMode = value) }
     }
     ChipRow(
@@ -257,19 +259,21 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ChipRow(
     label: String,
     options: List<String>,
     multi: Boolean = false,
     selected: Set<String> = emptySet(),
+    selectedValue: String? = null,
     onSelect: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             options.forEach { option ->
                 FilterChip(
-                    selected = if (multi) option in selected else false,
+                    selected = if (multi) option in selected else option == selectedValue,
                     onClick = { onSelect(option) },
                     label = { Text(option) },
                 )

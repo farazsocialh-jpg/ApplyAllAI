@@ -66,6 +66,11 @@ data class MatchBreakdown(
     val preference: Double,
 )
 
+/**
+ * The blended suitability score is kept even when a hard gate fails: an
+ * ineligible listing still has a fit estimate, and the caller renders a
+ * separate "Blocked: <reason>" badge instead of dropping the score to zero.
+ */
 data class MatchScore(
     val score: Double,
     val eligible: Boolean,
@@ -73,6 +78,9 @@ data class MatchScore(
     val breakdown: MatchBreakdown,
 ) {
     val percent: Int get() = (score * 100).roundToInt().coerceIn(0, 100)
+
+    /** Separate badge copy for blocked listings; null when the gates pass. */
+    val blockedBadge: String? get() = if (eligible) null else "Blocked: " + blockers.joinToString(", ")
 }
 
 /** 3-bar Match DNA strip (Skills / Experience / Domain), each 0..1. */
@@ -84,7 +92,7 @@ data class MatchDna(val skills: Double, val experience: Double, val domain: Doub
 
 object MatchScorer {
 
-    const val RECENCY_HALF_LIFE_HOURS = 72.0
+    const val RECENCY_HALF_LIFE_HOURS = 240.0
 
     fun recency(postsAgoHours: Double, halfLifeHours: Double = RECENCY_HALF_LIFE_HOURS): Double {
         if (postsAgoHours <= 0.0) return 1.0
@@ -108,7 +116,7 @@ object MatchScorer {
 
         val eligible = gates.gElig == 1
         return MatchScore(
-            score = if (eligible) blended.coerceIn(0.0, 1.0) else 0.0,
+            score = blended.coerceIn(0.0, 1.0),
             eligible = eligible,
             blockers = gates.blockers,
             breakdown = MatchBreakdown(rerank, skill, recency, preference),

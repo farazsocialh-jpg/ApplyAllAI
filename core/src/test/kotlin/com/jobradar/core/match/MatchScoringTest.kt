@@ -17,12 +17,14 @@ class MatchScoringTest {
     ) = MatchSignals(rerank, skill, hours, preference)
 
     @Test
-    fun `blend is ineligible when a gate fails`() {
+    fun `blocked listing keeps its suitability score`() {
         val gates = HardGates(clearanceRequirementMet = false)
         val result = MatchScorer.score(gates, signals())
         assertFalse(result.eligible)
-        assertEquals(0.0, result.score, 1e-9)
+        val expected = 0.45 * 0.8 + 0.25 * 0.6 + 0.20 * 1.0 + 0.10 * 0.7
+        assertEquals(expected, result.score, 1e-9)
         assertEquals(listOf("Security clearance not held"), result.blockers)
+        assertEquals("Blocked: Security clearance not held", result.blockedBadge)
     }
 
     @Test
@@ -35,9 +37,9 @@ class MatchScoringTest {
     }
 
     @Test
-    fun `recency halves after 72 hours`() {
-        assertEquals(0.5, MatchScorer.recency(72.0), 1e-9)
-        assertEquals(0.25, MatchScorer.recency(144.0), 1e-9)
+    fun `recency halves after 240 hours`() {
+        assertEquals(0.5, MatchScorer.recency(240.0), 1e-9)
+        assertEquals(0.25, MatchScorer.recency(480.0), 1e-9)
         assertEquals(1.0, MatchScorer.recency(-5.0), 1e-9)
     }
 

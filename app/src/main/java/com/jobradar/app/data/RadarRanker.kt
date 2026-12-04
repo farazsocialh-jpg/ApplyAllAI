@@ -1,10 +1,14 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.discovery.DuplicateDetector
+import com.jobradar.core.discovery.JobDocument
 import com.jobradar.core.discovery.MinHash
 import com.jobradar.core.match.HardGates
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScorer
 import com.jobradar.core.match.MatchSignals
+import com.jobradar.core.match.ReciprocalRankFusion
+import com.jobradar.core.match.WeightedRanking
 import com.jobradar.core.trust.FeedVisibility
 import com.jobradar.core.trust.TrustEngine
 
@@ -31,6 +35,33 @@ object RadarRanker {
         showPlausible: Boolean,
     ): List<RankedListing> {
         val query = search.trim().lowercase()
+
+        // Spec 1.3: collapse near-identical postings before ranking. The MinHash
+        // shingler strips EEO/footer boilerplate, so only the role content is compared.
+        val duplicateOf: Map<String, String>
+        val duplicateCounts: Map<String, Int>
+        run {
+            val clusters = DuplicateDetector.clusters(
+                listings.map { listing ->
+                    JobDocument(
+                        id = listing.id,
+                        title = listing.title,
+                        employer = listing.employer,
+                        location = listing.location,
+                        description = listing.description,
+                    )
+                },
+            )
+            duplicateOf = clusters
+                .flatMap { cluster ->
+                    cluster.memberIds
+                        .filter { id -> id != cluster.canonicalId }
+                        .map { id -> id to cluster.canonicalId }
+                }
+                .toMap()
+            duplicateCounts = duplicateOf.values.groupingBy { it }.eachCount()
+        }
+
         val profileTokens = MinHash.tokens(
             profile.bullets.joinToString(" ") + " " + persona.demandSkills.joinToString(" "),
         ).toSet()
@@ -39,6 +70,8 @@ object RadarRanker {
             .toSet()
 
         return listings.mapNotNull { listing ->
+            if (listing.id in duplicateOf) return@mapNotNull null
+
             val trust = TrustEngine.evaluate(listing.trust)
             when (trust.visibility) {
                 FeedVisibility.HIDDEN_PENDING_REVIEW,
@@ -103,6 +136,7 @@ object RadarRanker {
                 dna = MatchDna(skills = skillScore, experience = experience, domain = domain),
                 whyMatch = why,
                 skillHits = hits,
+                nearDuplicates = duplicateCounts[listing.id] ?: 0,
             )
 
             val matchesFilter = when (filter) {
@@ -112,9 +146,18 @@ object RadarRanker {
                 FeedFilter.HIGH_MATCH -> ranked.percent >= 85
             }
             if (matchesFilter) ranked else null
-        }.sortedWith(
-            compareByDescending<RankedListing> { it.percent }.thenBy { it.listing.postedHoursAgo },
-        )
+        }.let { ranked ->
+            val byPercent = ranked.sortedByDescending { it.percent }.map { it.listing.id }
+            val byRecency = ranked.sortedBy { it.listing.postedHoursAgo }.map { it.listing.id }
+            val fused = ReciprocalRankFusion.fuse(
+                listOf(
+                    WeightedRanking(1.0, byPercent),
+                    WeightedRanking(0.5, byRecency),
+                ),
+            )
+            val rank = fused.mapIndexed { index, (id, _) -> id to index }.toMap()
+            ranked.sortedBy { rank[it.listing.id] ?: Int.MAX_VALUE }
+        }
     }
 
     private fun preferenceScore(listing: Listing, persona: Persona): Double {

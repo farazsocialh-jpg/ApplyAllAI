@@ -16,12 +16,13 @@ import androidx.compose.ui.unit.sp
 // Spec design system: Matte Ink #141416 + Signal Lime #A3E635.
 val MatteInk = Color(0xFF141416)
 val SignalLime = Color(0xFFA3E635)
-val SwissPaper = Color(0xFFF5F5F3)
+val SwissPaper = Color(0xFFF5F5F7)
+val CrispChalk = Color(0xFFF5F5F7)
 val SwissSurface = Color(0xFFFFFFFF)
 val SwissOutline = Color(0xFFD9D9D2)
 val SwissMuted = Color(0xFF6E6E73)
 val OledBlack = Color(0xFF000000)
-val OledSurface = Color(0xFF141416)
+val OledSurface = Color(0xFF111113)
 val OledOutline = Color(0xFF2C2C30)
 val OledMuted = Color(0xFF9A9AA0)
 val LimeWash = Color(0xFFEAF8C8)
@@ -66,7 +67,7 @@ private val LightScheme = lightColorScheme(
 )
 
 private val DarkScheme = darkColorScheme(
-    primary = SignalLime,
+    primary = CrispChalk,
     onPrimary = LimeInk,
     primaryContainer = LimeInk,
     onPrimaryContainer = SignalLime,

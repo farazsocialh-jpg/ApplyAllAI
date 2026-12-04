@@ -10,9 +10,15 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -24,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,10 +40,13 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.Stage
 import com.jobradar.app.ThemeChoice
+import com.jobradar.app.data.RadarTab
+import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.feed.RadarFeedScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
 import com.jobradar.app.ui.onboarding.OnboardingScreen
 import com.jobradar.app.ui.settings.SettingsScreen
+import com.jobradar.app.ui.sniper.SniperReviewSheet
 import com.jobradar.app.ui.theme.JobRadarTheme
 import com.jobradar.app.ui.theme.LocalRadarColors
 
@@ -56,6 +66,7 @@ fun RadarApp(vm: RadarViewModel) {
         fontScale = state.fontScale,
     ) {
         val snackbarHostState = remember { SnackbarHostState() }
+        val listStates = remember { mutableStateMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
         val undo = state.undoDismiss
 
         LaunchedEffect(state.message) {
@@ -78,12 +89,27 @@ fun RadarApp(vm: RadarViewModel) {
             Box(Modifier.fillMaxSize()) {
                 when (state.stage) {
                     Stage.ONBOARDING -> OnboardingScreen(state, vm)
-                    Stage.RADAR -> RadarFeedScreen(state, vm)
+                    Stage.RADAR -> Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) {
+                            when (state.tab) {
+                                RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
+                                RadarTab.CV_LAB -> {
+                                    androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    CvLabScreen(state, vm)
+                                }
+                            }
+                        }
+                        RadarTabBar(state, vm)
+                    }
                 }
 
                 val open = state.feed.firstOrNull { it.listing.id == state.openJobId }
                 if (open != null && state.stage == Stage.RADAR) {
                     JobDeepDiveScreen(open, state, vm)
+                    val sniper = state.sniper
+                    if (sniper != null && sniper.jobId == open.listing.id) {
+                        SniperReviewSheet(sniper, state, vm)
+                    }
                 }
 
                 if (state.showSettings) {
@@ -155,7 +181,8 @@ fun RadarApp(vm: RadarViewModel) {
                 title = { Text("Did you complete your application?") },
                 text = {
                     Text(
-                        "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit.",
+                        "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit, " +
+                            "and a frozen snapshot is already linked to this job.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 },
@@ -167,6 +194,38 @@ fun RadarApp(vm: RadarViewModel) {
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
+    val extras = LocalRadarColors.current
+    NavigationBar {
+        NavigationBarItem(
+            selected = state.tab == RadarTab.RADAR,
+            onClick = { vm.openTab(RadarTab.RADAR) },
+            icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            label = { Text("Radar") },
+        )
+        NavigationBarItem(
+            selected = state.tab == RadarTab.CV_LAB,
+            onClick = { vm.openTab(RadarTab.CV_LAB) },
+            icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+            label = {
+                Box {
+                    Text("CV Lab")
+                    val open = state.fixQueue.count { state.fixStates[it.id]?.status ==
+                        com.jobradar.app.data.IssueStatus.PENDING }
+                    if (open > 0 && state.tab != RadarTab.CV_LAB) {
+                        Text(
+                            " $open",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.warning,
+                        )
+                    }
+                }
+            },
+        )
     }
 }
 

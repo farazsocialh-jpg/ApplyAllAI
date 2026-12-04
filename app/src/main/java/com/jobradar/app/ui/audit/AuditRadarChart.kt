@@ -1,6 +1,7 @@
 package com.jobradar.app.ui.audit
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -40,11 +41,12 @@ private val axisLabels = mapOf(
 fun AuditRadarChart(
     pillars: List<PillarScore>,
     modifier: Modifier = Modifier,
-    inkColor: Color = Color(0xFF141416),
+    inkColor: Color? = null,
     gridColor: Color = Color(0xFFD9D9D2),
 ) {
+    val resolvedInk = inkColor ?: MaterialTheme.colorScheme.onSurface
     val measurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = resolvedInk)
     Canvas(modifier = modifier.fillMaxWidth().height(260.dp)) {
         val topInset = 6.dp.toPx()
         val labelInset = 34.dp.toPx()
@@ -87,9 +89,9 @@ fun AuditRadarChart(
         }
         polygon.close()
         drawPath(polygon, color = SignalLime.copy(alpha = 0.45f))
-        drawPath(polygon, color = inkColor, style = Stroke(width = 2f))
+        drawPath(polygon, color = resolvedInk, style = Stroke(width = 2f))
         scores.forEachIndexed { index, value ->
-            drawCircle(inkColor, radius = 3.5f, center = point(index, value))
+            drawCircle(resolvedInk, radius = 3.5f, center = point(index, value))
         }
 
         // Axis labels, offset slightly away from the chart.
