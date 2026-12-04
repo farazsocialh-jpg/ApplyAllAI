@@ -41,9 +41,25 @@ interface OutboxDao {
     suspend fun clear()
 }
 
-@Database(entities = [OutboxEventEntity::class], version = 1, exportSchema = false)
+@Database(
+    entities = [
+        OutboxEventEntity::class,
+        ProfileVersionEntity::class,
+        RadarMetaEntity::class,
+        CvDraftEntity::class,
+        ApplySnapshotEntity::class,
+        ExportRecordEntity::class,
+    ],
+    version = 2,
+    exportSchema = false,
+)
 abstract class RadarDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
+    abstract fun profileVersionDao(): ProfileVersionDao
+    abstract fun radarMetaDao(): RadarMetaDao
+    abstract fun cvDraftDao(): CvDraftDao
+    abstract fun applySnapshotDao(): ApplySnapshotDao
+    abstract fun exportRecordDao(): ExportRecordDao
 
     companion object {
         fun build(context: Context): RadarDatabase =
