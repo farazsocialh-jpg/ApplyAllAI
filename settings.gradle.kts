@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "JobRadar"
+rootProject.name = "APPLYALLAI"
 
 include(":app")
 include(":core")
