@@ -78,6 +78,11 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                             label = { Text("Swiss Light") },
                         )
                         FilterChip(
+                            selected = state.theme == ThemeChoice.SYSTEM,
+                            onClick = { vm.setTheme(ThemeChoice.SYSTEM) },
+                            label = { Text("System") },
+                        )
+                        FilterChip(
                             selected = state.theme == ThemeChoice.OLED_DARK,
                             onClick = { vm.setTheme(ThemeChoice.OLED_DARK) },
                             label = { Text("OLED Dark") },
