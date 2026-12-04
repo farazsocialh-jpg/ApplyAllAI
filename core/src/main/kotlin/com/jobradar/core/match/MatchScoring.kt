@@ -6,7 +6,6 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Hard eligibility gates (spec 1.5 step 1). Displayed separately from the score. */
 data class HardGates(
     val visaRequirementMet: Boolean = true,
     val mandatoryLicenseMet: Boolean = true,
@@ -21,17 +20,9 @@ data class HardGates(
             if (!clearanceRequirementMet) add("Security clearance not held")
         }
 
-    /** G_elig in {0, 1}. */
     val gElig: Int get() = if (blockers.isEmpty()) 1 else 0
 }
 
-/**
- * Phase 1 calibrated blend weights:
- * Score = G_elig * [alpha*S_rerank + beta*S_skill + gamma*recency + delta*S_pref].
- *
- * The spec names the terms but not their values; these are Phase 1 defaults and
- * are required to sum to 1.0 so the blended score stays in 0..1.
- */
 data class BlendWeights(
     val alpha: Double = 0.45,
     val beta: Double = 0.25,
@@ -49,13 +40,9 @@ data class BlendWeights(
 }
 
 data class MatchSignals(
-    /** Cross-encoder rerank score, 0..1. */
     val rerankScore: Double,
-    /** ESCO/O*NET canonical skill overlap against the persona, 0..1. */
     val skillScore: Double,
-    /** Hours since the listing was published / last verified open. */
     val postedHoursAgo: Double,
-    /** Persona preference fit (employment type, salary floor, location), 0..1. */
     val preferenceScore: Double,
 )
 
@@ -66,11 +53,6 @@ data class MatchBreakdown(
     val preference: Double,
 )
 
-/**
- * The blended suitability score is kept even when a hard gate fails: an
- * ineligible listing still has a fit estimate, and the caller renders a
- * separate "Blocked: <reason>" badge instead of dropping the score to zero.
- */
 data class MatchScore(
     val score: Double,
     val eligible: Boolean,
@@ -79,11 +61,9 @@ data class MatchScore(
 ) {
     val percent: Int get() = (score * 100).roundToInt().coerceIn(0, 100)
 
-    /** Separate badge copy for blocked listings; null when the gates pass. */
     val blockedBadge: String? get() = if (eligible) null else "Blocked: " + blockers.joinToString(", ")
 }
 
-/** 3-bar Match DNA strip (Skills / Experience / Domain), each 0..1. */
 data class MatchDna(val skills: Double, val experience: Double, val domain: Double) {
     val skillBar: Float get() = skills.coerceIn(0.0, 1.0).toFloat()
     val experienceBar: Float get() = experience.coerceIn(0.0, 1.0).toFloat()
@@ -123,7 +103,6 @@ object MatchScorer {
         )
     }
 
-    /** Local, offline proxy for the Qwen3 reranker until the inference service exists. */
     fun localRerankProxy(targetTitles: List<String>, jobTitle: String, descriptionTokens: Set<String>, profileTokens: Set<String>): Double {
         val title = jobTitle.lowercase()
         val titleHit = targetTitles.any { target ->
