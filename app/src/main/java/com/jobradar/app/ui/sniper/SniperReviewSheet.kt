@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,11 +59,6 @@ import com.jobradar.core.templates.AtsTemplateStudio
 
 private val sheetTabs = listOf("Changes (Diff)", "Cover Letter", "PDF Preview")
 
-/**
- * Mandatory Inline Sniper Review sheet. It opens directly over Job Deep Dive, never
- * navigates to CV Lab, and every child change is linked to the exact
- * master_profile_version + job_version captured when it opened.
- */
 @Composable
 fun SniperReviewSheet(
     sniper: SniperState,
@@ -255,11 +251,11 @@ private fun ChangeCard(card: SniperCard, vm: RadarViewModel) {
                         textDecoration = TextDecoration.LineThrough,
                     )
                 }
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     Box(
                         Modifier
                             .padding(end = 8.dp)
-                            .height(24.dp)
+                            .fillMaxHeight()
                             .width(3.dp)
                             .background(SignalLime, RoundedCornerShape(2.dp)),
                     )
@@ -413,13 +409,10 @@ private fun PdfTab(sniper: SniperState, vm: RadarViewModel, state: RadarUiState)
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     Text("Cover letter preview", style = MaterialTheme.typography.titleMedium)
+    PdfPagePreview(sniper.coverPdfPath)
     val paragraphs = SniperContent.coverLetter(sniper)
     if (paragraphs.isEmpty()) {
         Text("Every paragraph is skipped.", style = MaterialTheme.typography.bodySmall, color = extras.muted)
-    } else {
-        paragraphs.forEach { paragraph ->
-            Text(paragraph, style = MaterialTheme.typography.bodySmall)
-        }
     }
 
     if (state.sniper?.questions?.isNotEmpty() == true) {
