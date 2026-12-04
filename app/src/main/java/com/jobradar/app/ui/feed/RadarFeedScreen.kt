@@ -57,11 +57,13 @@ fun RadarFeedScreen(
     state: RadarUiState,
     vm: RadarViewModel,
     modifier: Modifier = Modifier,
+    listStates: MutableMap<String, LazyListState> = remember { mutableStateMapOf() },
 ) {
     val persona = state.activePersona
-    val listStates = remember { mutableStateMapOf<String, LazyListState>() }
     val listState = listStates.getOrPut(persona.id) { LazyListState() }
     val extras = LocalRadarColors.current
+
+    androidx.activity.compose.BackHandler(enabled = state.mode == FeedMode.FOCUS_DECK) { vm.setMode(FeedMode.COMPACT_LIST) }
 
     Column(modifier.fillMaxSize().statusBarsPadding()) {
         Row(
@@ -171,6 +173,8 @@ fun RadarFeedScreen(
                         JobCard(
                             ranked = ranked,
                             saved = ranked.listing.id in state.saved,
+                            reported = ranked.listing.id in state.reported,
+                            applied = ranked.listing.id in state.applied,
                             onOpen = { vm.openJob(ranked.listing.id) },
                             onSave = { vm.toggleSave(ranked.listing.id) },
                             onDismiss = { vm.requestDismiss(ranked.listing.id) },
@@ -183,6 +187,8 @@ fun RadarFeedScreen(
                 else -> FocusDeck(
                     ranked = state.feed[state.focusIndex % state.feed.size],
                     saved = state.feed[state.focusIndex % state.feed.size].listing.id in state.saved,
+                    reported = state.feed[state.focusIndex % state.feed.size].listing.id in state.reported,
+                    applied = state.feed[state.focusIndex % state.feed.size].listing.id in state.applied,
                     onOpen = { vm.openJob(state.feed[state.focusIndex % state.feed.size].listing.id) },
                     onSave = { vm.toggleSave(state.feed[state.focusIndex % state.feed.size].listing.id) },
                     onDismiss = { vm.requestDismiss(state.feed[state.focusIndex % state.feed.size].listing.id) },
@@ -218,6 +224,8 @@ private fun EmptyFeed(message: String) {
 private fun FocusDeck(
     ranked: RankedListing,
     saved: Boolean,
+    reported: Boolean = false,
+    applied: Boolean = false,
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
@@ -240,6 +248,8 @@ private fun FocusDeck(
             JobCard(
                 ranked = ranked,
                 saved = saved,
+                reported = reported,
+                applied = applied,
                 onOpen = onOpen,
                 onSave = onSave,
                 onDismiss = onDismiss,
