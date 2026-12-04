@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -30,9 +31,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
@@ -49,22 +52,20 @@ import com.jobradar.app.ui.sniper.SniperReviewSheet
 import com.jobradar.app.ui.theme.JobRadarTheme
 import com.jobradar.app.ui.theme.LocalRadarColors
 
-private val dismissReasons = listOf(
-    "Role", "Salary", "Location", "Employer", "Seniority", "Work mode", "Industry", "Duplicate",
-)
-
-private val reportReasons = listOf(
-    "Scam signal", "Expired / removed", "Incorrect employer", "Incorrect details", "Other",
-)
-
 @Composable
 fun RadarApp(vm: RadarViewModel) {
     val state = vm.state
+    val darkTheme = when (state.theme) {
+        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+        ThemeChoice.SWISS_LIGHT -> false
+        ThemeChoice.OLED_DARK -> true
+    }
     JobRadarTheme(
-        darkTheme = state.theme == ThemeChoice.OLED_DARK,
+        darkTheme = darkTheme,
         fontScale = state.fontScale,
     ) {
         val snackbarHostState = remember { SnackbarHostState() }
+        val listStates = remember { mutableStateMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
         val undo = state.undoDismiss
 
         LaunchedEffect(state.message) {
@@ -90,8 +91,11 @@ fun RadarApp(vm: RadarViewModel) {
                     Stage.RADAR -> Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f)) {
                             when (state.tab) {
-                                RadarTab.RADAR -> RadarFeedScreen(state, vm)
-                                RadarTab.CV_LAB -> CvLabScreen(state, vm)
+                                RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
+                                RadarTab.CV_LAB -> {
+                                    androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    CvLabScreen(state, vm)
+                                }
                             }
                         }
                         RadarTabBar(state, vm)
@@ -174,18 +178,24 @@ fun RadarApp(vm: RadarViewModel) {
             AlertDialog(
                 onDismissRequest = { vm.completeApplication(false) },
                 title = { Text("Did you complete your application?") },
+                confirmButton = { },
+                dismissButton = { },
                 text = {
-                    Text(
-                        "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit, " +
-                            "and a frozen snapshot is already linked to this job.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { vm.completeApplication(true) }) { Text("Yes, completed") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { vm.completeApplication(false) }) { Text("Not yet") }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit, " +
+                                "and a frozen snapshot is already linked to this job.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { vm.completeApplication(true) }) { Text("Applied") }
+                            TextButton(onClick = { vm.completeApplication(false) }) { Text("Not yet") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { vm.saveDraftForJob(applyPrompt) }) { Text("Save draft") }
+                            TextButton(onClick = { vm.reportBrokenLink(applyPrompt) }) { Text("Report broken link") }
+                        }
+                    }
                 },
             )
         }
