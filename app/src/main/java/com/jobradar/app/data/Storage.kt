@@ -22,13 +22,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-// ------------------------------------------------------------------ Room schema
-
-/**
- * Immutable profile rows. A Master Profile is the `origin = master` row; every
- * accepted Fix Queue edit, CV Lab change and tailored variant adds a child row
- * that points at its parent instead of mutating the master.
- */
 @Entity(tableName = "profile_versions")
 data class ProfileVersionEntity(
     @PrimaryKey val versionId: String,
@@ -45,7 +38,6 @@ data class ProfileVersionEntity(
     val changeSummary: String,
 )
 
-/** Current pointer, so a restart resumes on the last confirmed version. */
 @Entity(tableName = "radar_meta")
 data class RadarMetaEntity(
     @PrimaryKey val id: Int = 1,
@@ -53,7 +45,6 @@ data class RadarMetaEntity(
     val currentVersionId: String?,
 )
 
-/** A saved Inline Sniper Review draft, pinned as a card banner until applied. */
 @Entity(tableName = "cv_drafts")
 data class CvDraftEntity(
     @PrimaryKey val jobId: String,
@@ -67,7 +58,6 @@ data class CvDraftEntity(
     val createdAt: Long,
 )
 
-/** The frozen CV + Cover Letter handed to Direct Apply. */
 @Entity(tableName = "apply_snapshots")
 data class ApplySnapshotEntity(
     @PrimaryKey val snapshotId: String,
@@ -82,7 +72,6 @@ data class ApplySnapshotEntity(
     val createdAt: Long,
 )
 
-/** Local export history until server-side Typst + PyMuPDF validation exists. */
 @Entity(tableName = "export_records")
 data class ExportRecordEntity(
     @PrimaryKey val exportId: String,
@@ -93,6 +82,30 @@ data class ExportRecordEntity(
     val fileName: String,
     val jobId: String?,
 )
+
+@Entity(tableName = "personas")
+data class PersonaEntity(
+    @PrimaryKey val personaId: String,
+    val name: String,
+    val personaJson: String,
+    val createdAt: Long,
+    val isActive: Boolean = false,
+)
+
+@Dao
+interface PersonaDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(persona: PersonaEntity)
+
+    @Query("SELECT * FROM personas ORDER BY createdAt DESC")
+    suspend fun all(): List<PersonaEntity>
+
+    @Query("SELECT * FROM personas WHERE personaId = :personaId")
+    suspend fun byId(personaId: String): PersonaEntity?
+
+    @Query("DELETE FROM personas WHERE personaId = :personaId")
+    suspend fun delete(personaId: String)
+}
 
 @Dao
 interface ProfileVersionDao {
@@ -160,8 +173,6 @@ interface ExportRecordDao {
     suspend fun delete(exportId: String)
 }
 
-// -------------------------------------------------------------------- summaries
-
 data class VersionSummary(
     val versionId: String,
     val label: String,
@@ -203,8 +214,6 @@ data class RestoredState(
     val versions: List<VersionSummary>,
 )
 
-// ---------------------------------------------------------------------- codecs
-
 object ProfileCodec {
 
     fun encode(profile: Profile): String = buildJsonObject {
@@ -228,6 +237,7 @@ object ProfileCodec {
                 put("employment_types", profile.persona.employmentTypes.asJsonArray())
                 profile.persona.salaryFloor?.let { put("salary_floor", it) }
                 put("demand_skills", profile.persona.demandSkills.asJsonArray())
+                put("exclusions", profile.persona.exclusions.asJsonArray())
             },
         )
     }.toString()
@@ -249,6 +259,7 @@ object ProfileCodec {
                 employmentTypes = personaObj.strings("employment_types").toSet(),
                 salaryFloor = personaObj["salary_floor"]?.jsonPrimitive?.intOrNull,
                 demandSkills = personaObj.strings("demand_skills"),
+                exclusions = personaObj.strings("exclusions"),
             ),
             skills = obj.strings("skills"),
             languages = obj.strings("languages"),
@@ -348,8 +359,6 @@ object ReviewCodec {
         )
     }.getOrDefault(ReviewDraft())
 }
-
-// ---------------------------------------------------------------------- store
 
 class ProfileStore(private val db: RadarDatabase) {
 
@@ -493,8 +502,6 @@ const val ORIGIN_MASTER = "master"
 const val ORIGIN_CV_LAB = "cv_lab"
 const val ORIGIN_FIX_QUEUE = "fix_queue"
 const val ORIGIN_SNIPER = "sniper"
-
-// ---------------------------------------------------------------- json helpers
 
 private fun Collection<String>.asJsonArray(): JsonArray = JsonArray(map { JsonPrimitive(it) })
 
