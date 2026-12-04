@@ -1,5 +1,6 @@
 package com.jobradar.app.ui.job
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
@@ -53,7 +54,6 @@ import com.jobradar.app.ui.feed.MatchScoreBadge
 import com.jobradar.app.ui.feed.TrustPill
 import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
 
 @Composable
 fun JobDeepDiveScreen(
@@ -90,7 +90,7 @@ fun JobDeepDiveScreen(
         if (check.ok) {
             vm.markApplyLaunched()
             CustomTabsIntent.Builder().setShowTitle(true).build()
-                .launchUrl(context, android.net.Uri.parse(listing.applyUrl))
+                .launchUrl(context, Uri.parse(listing.applyUrl))
         }
     }
 
@@ -158,7 +158,7 @@ fun JobDeepDiveScreen(
                             Text("· $blocker", style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
-                            "Gates are shown separately from the score; this listing is not ranked as eligible.",
+                            "Gates are shown separately from the score; this listing keeps its suitability score and carries a Blocked badge.",
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.muted,
                         )
@@ -234,6 +234,25 @@ fun JobDeepDiveScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val draft = state.drafts[listing.id]
+                    OutlinedButton(
+                        onClick = {
+                            if (draft != null) vm.reviewDraft(listing.id) else vm.openSniper()
+                        },
+                        enabled = state.profile != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (draft != null) "Review Draft CV & Cover Letter"
+                            else "Tailor CV & Cover Letter for This Role",
+                        )
+                    }
+                    Text(
+                        "Opens the Inline Sniper Review sheet over this screen. No tab switching; " +
+                            "the Master CV is never mutated.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
                     Button(
                         onClick = { vm.checkApplyLink() },
                         enabled = !state.applyInFlight,
@@ -317,7 +336,10 @@ private fun BreakdownRow(label: String, value: Double) {
                 Modifier
                     .fillMaxWidth(value.coerceIn(0.0, 1.0).toFloat())
                     .fillMaxHeight()
-                    .background(SignalLime, RoundedCornerShape(3.dp)),
+                    .background(
+                        com.jobradar.app.ui.theme.SignalLime,
+                        RoundedCornerShape(3.dp),
+                    ),
             )
         }
         Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)

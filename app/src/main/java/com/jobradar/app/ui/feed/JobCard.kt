@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.SignalLime
@@ -126,6 +128,8 @@ fun JobCard(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    draft: CvDraftInfo? = null,
+    onReviewDraft: () -> Unit = {},
 ) {
     val listing = ranked.listing
     Card(
@@ -171,6 +175,42 @@ fun JobCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
+
+            if (ranked.nearDuplicates > 0) {
+                Text(
+                    "+${ranked.nearDuplicates} near-duplicate (MinHash dedupe) hidden",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (draft != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Draft CV & Cover Letter Ready",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                "${draft.fitAfter} Fit Estimate · tap to review before applying",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        TextButton(onClick = onReviewDraft) { Text("Tap to Review") }
+                    }
+                }
+            }
 
             if (!ranked.score.eligible) {
                 Text(

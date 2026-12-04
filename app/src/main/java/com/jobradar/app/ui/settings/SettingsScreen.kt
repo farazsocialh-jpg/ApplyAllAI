@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -167,7 +168,9 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     color = extras.muted,
                 )
                 Text(
-                    "Phase 1 · v0.1.0 · no analytics, no third-party trackers.",
+                    "Phase 2 · v0.2.0 · ${state.versions.size} immutable profile version(s) · " +
+                        "${state.drafts.size} saved draft(s) · ${state.exports.size} export(s) on this device · " +
+                        "no analytics, no third-party trackers.",
                     style = MaterialTheme.typography.labelSmall,
                     color = extras.muted,
                 )

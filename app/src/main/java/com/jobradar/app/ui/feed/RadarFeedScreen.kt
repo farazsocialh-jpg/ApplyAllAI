@@ -1,11 +1,11 @@
 package com.jobradar.app.ui.feed
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +30,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.jobradar.app.FeedMode
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -46,7 +48,6 @@ import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.theme.LocalRadarColors
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -79,7 +80,7 @@ fun RadarFeedScreen(
         }
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(state.personas, key = { it.id }) { item ->
@@ -100,7 +101,7 @@ fun RadarFeedScreen(
         )
 
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(FeedFilter.entries.toList(), key = { it.name }) { filter ->
@@ -161,7 +162,7 @@ fun RadarFeedScreen(
 
                 state.mode == FeedMode.COMPACT_LIST -> LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(state.feed, key = { it.listing.id }) { ranked ->
@@ -171,6 +172,8 @@ fun RadarFeedScreen(
                             onOpen = { vm.openJob(ranked.listing.id) },
                             onSave = { vm.toggleSave(ranked.listing.id) },
                             onDismiss = { vm.requestDismiss(ranked.listing.id) },
+                            draft = state.drafts[ranked.listing.id],
+                            onReviewDraft = { vm.reviewDraft(ranked.listing.id) },
                         )
                     }
                 }
@@ -182,6 +185,10 @@ fun RadarFeedScreen(
                     onSave = { vm.toggleSave(state.feed[state.focusIndex % state.feed.size].listing.id) },
                     onDismiss = { vm.requestDismiss(state.feed[state.focusIndex % state.feed.size].listing.id) },
                     onSkip = { vm.focusNext() },
+                    draft = state.drafts[state.feed[state.focusIndex % state.feed.size].listing.id],
+                    onReviewDraft = {
+                        vm.reviewDraft(state.feed[state.focusIndex % state.feed.size].listing.id)
+                    },
                 )
             }
         }
@@ -213,6 +220,8 @@ private fun FocusDeck(
     onSave: () -> Unit,
     onDismiss: () -> Unit,
     onSkip: () -> Unit,
+    draft: com.jobradar.app.data.CvDraftInfo? = null,
+    onReviewDraft: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val threshold = with(density) { 120.dp.toPx() }
@@ -232,6 +241,8 @@ private fun FocusDeck(
                 onOpen = onOpen,
                 onSave = onSave,
                 onDismiss = onDismiss,
+                draft = draft,
+                onReviewDraft = onReviewDraft,
                 modifier = Modifier
                     .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                     .pointerInput(ranked.listing.id) {
