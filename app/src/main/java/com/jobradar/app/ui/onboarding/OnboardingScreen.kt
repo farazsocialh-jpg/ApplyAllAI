@@ -45,6 +45,8 @@ import com.jobradar.app.OnboardingDraft
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.DemoData
+import com.jobradar.app.data.EducationEntry
+import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.ui.audit.AuditRadarChart
 import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.theme.LocalRadarColors
@@ -294,7 +296,10 @@ private fun HistoryStep(draft: OnboardingDraft, vm: RadarViewModel) {
         if (uri == null) return@rememberLauncherForActivityResult
         val resolver = context.contentResolver
         val name = uri.lastPathSegment.orEmpty().lowercase()
-        if (name.endsWith(".txt") || name.endsWith(".md")) {
+        val mime = resolver.getType(uri).orEmpty().lowercase()
+        val isText = mime == "text/plain" || mime == "text/markdown" ||
+            name.endsWith(".txt") || name.endsWith(".md")
+        if (isText) {
             runCatching {
                 resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             }.getOrNull()?.let { text ->
@@ -302,7 +307,14 @@ private fun HistoryStep(draft: OnboardingDraft, vm: RadarViewModel) {
                 vm.startParse()
             }
         } else {
-            vm.updateOnboarding { it.copy(cvText = it.cvText) }
+            // PDF/DOCX are offered because the server-side parser is specified,
+            // but this increment only reads plain text. Tell the user instead of
+            // silently leaving the field unchanged.
+            android.widget.Toast.makeText(
+                context,
+                "PDF/DOCX parsing arrives with the server pipeline. Paste your CV text for now.",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
         }
     }
     StepTitle(
@@ -363,6 +375,199 @@ private fun ReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
         value = review.languages,
         onValueChange = { value -> vm.updateReview { it.copy(languages = value) } },
         label = { Text("Languages (comma separated)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.extraSkills,
+        onValueChange = { value -> vm.updateReview { it.copy(extraSkills = value) } },
+        label = { Text("Skills to add (comma separated)") },
+        supportingText = { Text("Add skills the parser cannot infer from your bullets.") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+
+    Text("Experience", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Dated roles drive the Live Market Fit recency and the chronology check. Month format: YYYY-MM.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    review.experiences.forEachIndexed { index, entry ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = entry.employer,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                experiences = current.experiences.toMutableList().also { list ->
+                                    list[index] = list[index].copy(employer = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("Employer") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = entry.title,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                experiences = current.experiences.toMutableList().also { list ->
+                                    list[index] = list[index].copy(title = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = entry.startYm,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                experiences = current.experiences.toMutableList().also { list ->
+                                    list[index] = list[index].copy(startYm = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("Start YYYY-MM") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = entry.endYm,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                experiences = current.experiences.toMutableList().also { list ->
+                                    list[index] = list[index].copy(endYm = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("End YYYY-MM") },
+                    supportingText = { Text("Blank = current") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        vm.updateReview { current ->
+                            current.copy(
+                                experiences = current.experiences.toMutableList().also { it.removeAt(index) },
+                            )
+                        }
+                    },
+                ) { Text("Remove") }
+            }
+        }
+    }
+    TextButton(
+        onClick = { vm.updateReview { it.copy(experiences = it.experiences + ExperienceEntry()) } },
+    ) { Text("Add experience") }
+
+    Text("Education", style = MaterialTheme.typography.titleMedium)
+    review.education.forEachIndexed { index, entry ->
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = entry.institution,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                education = current.education.toMutableList().also { list ->
+                                    list[index] = list[index].copy(institution = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("Institution") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = entry.credential,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                education = current.education.toMutableList().also { list ->
+                                    list[index] = list[index].copy(credential = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("Credential") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = entry.startYm,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                education = current.education.toMutableList().also { list ->
+                                    list[index] = list[index].copy(startYm = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("Start YYYY-MM") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = entry.endYm,
+                    onValueChange = { value ->
+                        vm.updateReview { current ->
+                            current.copy(
+                                education = current.education.toMutableList().also { list ->
+                                    list[index] = list[index].copy(endYm = value)
+                                },
+                            )
+                        }
+                    },
+                    label = { Text("End YYYY-MM") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        vm.updateReview { current ->
+                            current.copy(
+                                education = current.education.toMutableList().also { it.removeAt(index) },
+                            )
+                        }
+                    },
+                ) { Text("Remove") }
+            }
+        }
+    }
+    TextButton(
+        onClick = { vm.updateReview { it.copy(education = it.education + EducationEntry()) } },
+    ) { Text("Add education") }
+
+    OutlinedTextField(
+        value = review.certifications,
+        onValueChange = { value -> vm.updateReview { it.copy(certifications = value) } },
+        label = { Text("Certifications (comma separated)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.projects,
+        onValueChange = { value -> vm.updateReview { it.copy(projects = value) } },
+        label = { Text("Projects (comma separated)") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -535,7 +740,7 @@ private fun AuditStep(state: RadarUiState) {
 private fun PreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
     StepTitle("Preferences & permissions", "Notifications are opt-in. Quiet hours are enforced before any First-Mover alert.")
     Toggle("Radar notifications (First-Mover threshold)", draft.notifications) { value ->
-        vm.updateOnboarding { it.copy(notifications = value) }
+        vm.setNotifications(value)
     }
     Text("First-Mover alert threshold: ${(draft.firstMoverThreshold * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
     Slider(

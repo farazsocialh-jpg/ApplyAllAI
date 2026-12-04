@@ -59,17 +59,17 @@ class CvAuditEngineTest {
     }
 
     @Test
-    fun `impact uses the 35 percent metric target`() {
-        // 2 quantified => 2 / (0.35 * 10) = 0.5714… => 30 * 0.5714… = 17.142857…
+    fun `impact uses the 60 percent metric target`() {
+        // 2 quantified => 2 / (0.6 * 10) = 0.333… => 30 * 0.333… = 10
         val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 2)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
-        assertEquals(30.0 * 2.0 / 3.5, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+        assertEquals(30.0 * 2.0 / 6.0, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
     }
 
     @Test
-    fun `impact reaches full credit at the 35 percent target`() {
-        // 4 of 10 bullets carry a metric, which clears 0.35 * 10 = 3.5.
-        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 4)
+    fun `impact reaches full credit at the 60 percent target`() {
+        // 6 of 10 bullets carry a metric, which clears 0.6 * 10 = 6.
+        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 6)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
         assertEquals(30.0, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
     }
@@ -97,6 +97,16 @@ class CvAuditEngineTest {
         )
         val result = CvAuditEngine.score(cleanSignals().copy(marketFit = signals))
         assertEquals(15.0, result.pillar(AuditPillar.LIVE_MARKET_FIT).score, 1e-6)
+    }
+
+    @Test
+    fun `no dated evidence for a demand skill scores zero coverage`() {
+        val signals = MarketFitSignals(
+            demandSkills = listOf("kotlin", "postgresql"),
+            lastUsedMonthsAgo = mapOf("kotlin" to 0, "postgresql" to null),
+        )
+        val result = CvAuditEngine.score(cleanSignals().copy(marketFit = signals))
+        assertEquals(10.0, result.pillar(AuditPillar.LIVE_MARKET_FIT).score, 1e-6)
     }
 
     @Test

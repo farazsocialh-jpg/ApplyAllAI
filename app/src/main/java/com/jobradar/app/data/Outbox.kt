@@ -12,6 +12,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+import java.io.File
 import java.util.UUID
 
 @Entity(tableName = "outbox_events")
@@ -32,8 +34,11 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox_events ORDER BY createdAt ASC")
     suspend fun all(): List<OutboxEventEntity>
 
-    @Query("SELECT COUNT(*) FROM outbox_events")
-    suspend fun count(): Int
+    @Query("SELECT COUNT(*) FROM outbox_events WHERE syncedAt IS NULL")
+    suspend fun countPending(): Int
+
+    @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE syncedAt IS NULL")
+    suspend fun markSynced(syncedAt: Long)
 
     @Query("DELETE FROM outbox_events")
     suspend fun clear()
@@ -62,6 +67,68 @@ abstract class RadarDatabase : RoomDatabase() {
     abstract fun exportRecordDao(): ExportRecordDao
 
     companion object {
+        /** v1 shipped only the outbox; v2 added the profile/copy/snapshot tables. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS profile_versions (" +
+                        "versionId TEXT NOT NULL PRIMARY KEY, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "origin TEXT NOT NULL, " +
+                        "parentVersionId TEXT, " +
+                        "label TEXT NOT NULL, " +
+                        "score INTEGER NOT NULL, " +
+                        "band TEXT NOT NULL, " +
+                        "profileJson TEXT NOT NULL, " +
+                        "auditJson TEXT NOT NULL, " +
+                        "reviewJson TEXT NOT NULL, " +
+                        "lineageJson TEXT NOT NULL, " +
+                        "changeSummary TEXT NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS radar_meta (" +
+                        "id INTEGER NOT NULL PRIMARY KEY, " +
+                        "masterVersionId TEXT, " +
+                        "currentVersionId TEXT)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cv_drafts (" +
+                        "jobId TEXT NOT NULL PRIMARY KEY, " +
+                        "jobTitle TEXT NOT NULL, " +
+                        "jobVersion INTEGER NOT NULL, " +
+                        "masterVersionId TEXT NOT NULL, " +
+                        "applyUrl TEXT NOT NULL, " +
+                        "fitBefore INTEGER NOT NULL, " +
+                        "fitAfter INTEGER NOT NULL, " +
+                        "sniperJson TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS apply_snapshots (" +
+                        "snapshotId TEXT NOT NULL PRIMARY KEY, " +
+                        "jobId TEXT NOT NULL, " +
+                        "jobVersion INTEGER NOT NULL, " +
+                        "masterVersionId TEXT NOT NULL, " +
+                        "cvRevision INTEGER NOT NULL, " +
+                        "coverLetterRevision INTEGER NOT NULL, " +
+                        "applyUrl TEXT NOT NULL, " +
+                        "cvText TEXT NOT NULL, " +
+                        "coverText TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS export_records (" +
+                        "exportId TEXT NOT NULL PRIMARY KEY, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "kind TEXT NOT NULL, " +
+                        "label TEXT NOT NULL, " +
+                        "templateId TEXT NOT NULL, " +
+                        "fileName TEXT NOT NULL, " +
+                        "jobId TEXT)"
+                )
+            }
+        }
+
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("ALTER TABLE outbox_events ADD COLUMN syncedAt INTEGER")
@@ -76,10 +143,67 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
-        fun build(context: Context): RadarDatabase =
-            Room.databaseBuilder(context.applicationContext, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_2_3)
-                .build()
+        fun build(context: Context): RadarDatabase {
+            val app = context.applicationContext
+            System.loadLibrary("sqlcipher")
+            val passphrase = DbKeyStore.passphrase(app)
+            val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
+            val builder = Room.databaseBuilder(app, RadarDatabase::class.java, "radar.db")
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            if (encryptionReady) {
+                builder.openHelperFactory(
+                    SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)),
+                )
+            }
+            return builder.build()
+        }
+
+        /**
+         * Earlier builds wrote an unencrypted `radar.db`. SQLCipher cannot open that
+         * file with a key, so copy it into a new encrypted database with
+         * `sqlcipher_export` before Room starts.
+         *
+         * Returns false when the copy failed; the caller then opens unencrypted this
+         * run so the user's data stays reachable and the migration retries next launch.
+         */
+        private fun encryptLegacyPlaintextDatabase(context: Context, passphrase: String): Boolean {
+            val dbFile = context.getDatabasePath("radar.db")
+            if (!dbFile.exists() || dbFile.length() < 16L) return true
+            val header = ByteArray(16)
+            dbFile.inputStream().use { stream ->
+                if (stream.read(header) != header.size) return true
+            }
+            if (String(header, Charsets.US_ASCII) != "SQLite format 3\u0000") return true
+
+            val encryptedFile = File(dbFile.parentFile, "radar.db.enc")
+            encryptedFile.delete()
+            return runCatching {
+                net.zetetic.database.sqlcipher.SQLiteDatabase.openDatabase(
+                    dbFile.path,
+                    null as String?,
+                    null,
+                    net.zetetic.database.sqlcipher.SQLiteDatabase.OPEN_READWRITE,
+                    null,
+                ).use { legacy ->
+                    val escapedPath = encryptedFile.path.replace("'", "''")
+                    val escapedKey = passphrase.replace("'", "''")
+                    legacy.rawExecSQL("ATTACH DATABASE '$escapedPath' AS encrypted KEY '$escapedKey'")
+                    legacy.rawExecSQL("SELECT sqlcipher_export('encrypted')")
+                    legacy.rawExecSQL("DETACH DATABASE encrypted")
+                }
+                File(dbFile.path + "-wal").delete()
+                File(dbFile.path + "-shm").delete()
+                val backup = File(dbFile.path + ".plaintext.bak")
+                backup.delete()
+                check(dbFile.renameTo(backup)) { "Could not park the plaintext database" }
+                if (!encryptedFile.renameTo(dbFile)) {
+                    backup.renameTo(dbFile)
+                    error("Could not install the encrypted database")
+                }
+                backup.delete()
+                true
+            }.getOrDefault(false).also { encryptedFile.delete() }
+        }
     }
 }
 
@@ -136,7 +260,16 @@ class OutboxRepository(private val dao: OutboxDao) {
         return Feedback(saved = saved, dismissed = dismissed, reported = reported, applied = applied, brokenLinks = brokenLinks)
     }
 
-    suspend fun pendingCount(): Int = dao.count()
+    suspend fun pendingCount(): Int = dao.countPending()
+
+    /**
+     * Local-only reconciliation for this Android increment: the events have
+     * already been folded into the in-memory feedback state by [loadFeedback],
+     * and there is no remote outbox yet. Marking them synced keeps the pending
+     * badge honest; the backend increment replaces this with WorkManager replay
+     * + server ack before clearing syncedAt.
+     */
+    suspend fun reconcileLocally() = dao.markSynced(System.currentTimeMillis())
 
     suspend fun clear() = dao.clear()
 }

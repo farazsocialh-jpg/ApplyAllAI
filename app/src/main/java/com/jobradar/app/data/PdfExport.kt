@@ -24,9 +24,8 @@ private const val FOOTER_HEIGHT = 22f
  * Local single-column PDF export.
  *
  * This is real PdfDocument rendering on the device. The server-side Typst +
- * PyMuPDF validation pipeline is not built yet, so every exported file is
- * labelled "Tested against internal parser checks" and the export history is
- * recorded locally in Room.
+ * PyMuPDF re-parse/validation pipeline is not built yet, so exported files are
+ * NOT validated here; the export history is recorded locally in Room.
  */
 object PdfExport {
 

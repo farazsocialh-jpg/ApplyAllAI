@@ -11,6 +11,8 @@ import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.DemoData
+import com.jobradar.app.data.EducationEntry
+import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.FixCardState
@@ -45,6 +47,7 @@ import com.jobradar.core.audit.AtsSignals
 import com.jobradar.core.audit.CvAuditEngine
 import com.jobradar.core.audit.CvAuditResult
 import com.jobradar.core.audit.CvSignals
+import com.jobradar.core.audit.ExperienceMath
 import com.jobradar.core.audit.HygieneSignals
 import com.jobradar.core.audit.MarketFitSignals
 import com.jobradar.core.audit.analyseBullets
@@ -55,6 +58,7 @@ import com.jobradar.core.cvlab.FixQueue
 import com.jobradar.core.cvlab.FixQueueInputs
 import com.jobradar.core.cvlab.SkillConfirmation
 import com.jobradar.core.cvlab.SkillProficiency
+import com.jobradar.core.factdiff.FactDiffGuard
 import com.jobradar.core.templates.AtsTemplate
 import com.jobradar.core.templates.AtsTemplateStudio
 import com.jobradar.core.tailor.ChangeKind
@@ -71,6 +75,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.YearMonth
 import java.util.UUID
 
 enum class Stage { ONBOARDING, RADAR }
@@ -169,11 +174,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val outbox = OutboxRepository(database.outboxDao())
     private val store = ProfileStore(database)
 
+    /** The tailored materials frozen at apply time, kept so "Save draft" can persist them. */
+    private var pendingApplyDraft: CvDraftEntity? = null
+
     var state by mutableStateOf(
         RadarUiState(
             theme = if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK
             else ThemeChoice.SWISS_LIGHT,
             fontScale = preferences.getFloat("font_scale", 1f),
+            onboarding = OnboardingDraft(
+                notifications = preferences.getBoolean("notifications", true),
+            ),
         ),
     )
         private set
@@ -181,6 +192,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             val feedback = outbox.loadFeedback()
+            // This increment folds the outbox into local state only; there is no
+            // remote sync yet, so reconcile the replayed rows and let the badge
+            // reflect only events created during this session.
+            outbox.reconcileLocally()
             val pending = outbox.pendingCount()
             val restored = withContext(Dispatchers.IO) { store.restore() }
             val draftRows = withContext(Dispatchers.IO) { store.allDrafts() }
@@ -249,6 +264,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         it.copy(review = transform(it.review))
     }
 
+    /** Persist the notification opt-in so the runtime grant and later alerts agree. */
+    fun setNotifications(enabled: Boolean) {
+        preferences.edit().putBoolean("notifications", enabled).apply()
+        updateOnboarding { it.copy(notifications = enabled) }
+    }
+
     fun goToStep(step: Int) = updateOnboarding { it.copy(step = step.coerceIn(0, 9)) }
 
     fun backStep() {
@@ -286,6 +307,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun startParse() {
         if (state.onboarding.parseRunning) return
         val text = state.onboarding.cvText
+        if (text.isBlank()) {
+            update { it.copy(message = "Add at least one bullet before parsing your CV.") }
+            return
+        }
         updateOnboarding {
             it.copy(step = 4, parseRunning = true, parseProgress = 0.05f, parseStageLabel = "Reading the pasted text")
         }
@@ -335,26 +360,98 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun derivedSkills(review: ReviewDraft, persona: Persona): List<String> {
-        val text = review.bullets.joinToString(" ").lowercase()
+        val experienceText = review.experiences.joinToString(" ") { entry ->
+            "${entry.title} ${entry.employer} ${entry.bullets.joinToString(" ")}"
+        }
+        val text = (review.bullets + experienceText + review.certifications + review.projects)
+            .joinToString(" ")
+            .lowercase()
         val extra = listOf(
             "kotlin", "postgresql", "kubernetes", "terraform", "go", "java", "typescript",
             "graphql", "kafka", "docker", "aws", "observability", "system design",
         )
-        return (persona.demandSkills + extra).distinct().filter { text.contains(it) }
+        val explicit = review.extraSkills.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val explicitLower = explicit.map { it.lowercase() }.toSet()
+        return (persona.demandSkills + extra + explicit)
+            .distinctBy { it.lowercase() }
+            .filter { skill -> skill.lowercase() in explicitLower || text.contains(skill.lowercase()) }
+    }
+
+    /**
+     * Demand skills come from the indexed feed (top 25 by frequency) plus the
+     * persona's own list. With no live connectors the feed is the labelled demo
+     * set, but the profile no longer treats a hand-written persona as the market.
+     */
+    private fun demandSkills(persona: Persona): List<String> {
+        // The indexed set for this increment is the labelled demo feed. Scoring must
+        // not change when the user dismisses a card, so use the full fixture set.
+        val listings = DemoData.listings
+        val market = listings
+            .flatMap { it.skills }
+            .map { it.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+        return (market + persona.demandSkills.map { it.trim().lowercase() })
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(25)
+    }
+
+    private fun experienceIntervals(experiences: List<ExperienceEntry>) =
+        experiences.mapNotNull { entry ->
+            if (entry.startYm.isBlank()) return@mapNotNull null
+            ExperienceMath.parseInterval(entry.startYm, entry.endYm.ifBlank { null })
+        }
+
+    /**
+     * Recency uses the end date of the most recent structured role that mentions
+     * the skill. A skill with no dated evidence gets `null`, which the audit
+     * counts as zero coverage instead of pretending it was used this month.
+     */
+    private fun skillRecency(review: ReviewDraft, skills: List<String>): Map<String, Int?> {
+        val entries = review.experiences.filter { it.startYm.isNotBlank() }
+        if (entries.isEmpty()) {
+            // Legacy pasted text has no dates at all; treat it as current evidence
+            // until the user adds structured experience.
+            return skills.associateWith { 0 }
+        }
+        val now = YearMonth.now()
+        return skills.associateWith { skill ->
+            val needle = skill.lowercase()
+            entries.filter { entry ->
+                "${entry.title} ${entry.employer} ${entry.bullets.joinToString(" ")}"
+                    .lowercase()
+                    .contains(needle)
+            }.mapNotNull { entry ->
+                if (entry.endYm.isBlank()) 0 else monthsSince(entry.endYm, now)
+            }.minOrNull()
+        }
+    }
+
+    private fun monthsSince(ym: String, now: YearMonth): Int? {
+        val index = ExperienceMath.parseYm(ym) ?: return null
+        return ((now.year - index.year) * 12 + (now.monthValue - index.month)).coerceAtLeast(0)
     }
 
     private fun buildAudit(review: ReviewDraft, persona: Persona): CvAuditResult {
         val bullets = analyseBullets(review.bullets)
         val skills = derivedSkills(review, persona)
-        // Pasted text carries no visible date stamps, so the review screen reports
-        // inconsistencies directly and each report counts as a full-weight deduction.
-        val dateStamps = maxOf(review.inconsistentDates, 1)
+        val intervals = experienceIntervals(review.experiences)
+        // Structured dates give the hygiene pillar a real denominator; pasted text
+        // still relies on the counts the user reports directly.
+        val dateStamps = maxOf(intervals.size, 1)
         return CvAuditEngine.score(
             CvSignals(
                 impact = bullets.impact(),
                 marketFit = MarketFitSignals(
-                    demandSkills = persona.demandSkills,
-                    lastUsedMonthsAgo = skills.associateWith { 0 },
+                    demandSkills = demandSkills(persona),
+                    lastUsedMonthsAgo = skillRecency(review, skills),
                 ),
                 ats = AtsSignals(
                     isScannedImagePdf = review.scannedPdf,
@@ -376,9 +473,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun queueInputs(profile: Profile, review: ReviewDraft) = FixQueueInputs(
         bullets = profile.bullets,
-        demandSkills = profile.persona.demandSkills,
+        demandSkills = demandSkills(profile.persona),
         profileSkills = profile.skills,
-        inconsistentDates = review.inconsistentDates,
+        inconsistentDates = maxOf(
+            review.inconsistentDates,
+            ExperienceMath.gaps(experienceIntervals(review.experiences)).size,
+        ),
         scannedPdf = review.scannedPdf,
         scrambledColumns = review.scrambledColumns,
         nonStandardHeaders = review.nonStandardHeaders,
@@ -400,6 +500,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             needsSponsorship = review.needsSponsorship,
             holdsLicense = review.holdsLicense,
             holdsClearance = review.holdsClearance,
+            experiences = review.experiences.filter { it.employer.isNotBlank() || it.title.isNotBlank() },
+            education = review.education.filter { it.institution.isNotBlank() || it.credential.isNotBlank() },
+            certifications = review.certifications.split(",").map { it.trim() }.filter { it.isNotBlank() },
+            projects = review.projects.split(",").map { it.trim() }.filter { it.isNotBlank() },
         )
         val audit = buildAudit(review, persona)
         val versionId = UUID.randomUUID().toString()
@@ -580,6 +684,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun completeApplication(completed: Boolean) {
         val jobId = state.applyReturnPrompt ?: return
+        pendingApplyDraft = null
         update {
             it.copy(
                 applyReturnPrompt = null,
@@ -598,11 +703,41 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveDraftForJob(jobId: String) {
-        update { it.copy(message = "Draft preserved") }
+        val draft = pendingApplyDraft?.takeIf { it.jobId == jobId }
+        if (draft == null) {
+            update { it.copy(applyReturnPrompt = null, message = "Nothing to save for this application") }
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.saveDraft(draft) }
+            pendingApplyDraft = null
+            update {
+                it.copy(
+                    applyReturnPrompt = null,
+                    drafts = it.drafts + (
+                        jobId to CvDraftInfo(
+                            jobId = draft.jobId,
+                            jobTitle = draft.jobTitle,
+                            fitAfter = draft.fitAfter,
+                            createdAt = draft.createdAt,
+                            json = draft.sniperJson,
+                        )
+                        ),
+                    message = "Draft saved · Tap the banner to keep editing",
+                )
+            }
+        }
     }
 
     fun reportBrokenLink(jobId: String) {
-        update { it.copy(brokenLinks = it.brokenLinks + jobId, message = "Broken link reported") }
+        pendingApplyDraft = null
+        update {
+            it.copy(
+                applyReturnPrompt = null,
+                brokenLinks = it.brokenLinks + jobId,
+                message = "Broken link reported",
+            )
+        }
         viewModelScope.launch {
             outbox.append(OutboxTypes.BROKEN_LINK, jobId, "Broken link")
             val pending = outbox.pendingCount()
@@ -617,6 +752,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 ?: return@withContext UrlCheck(false, "Malformed URL")
             if (parsed.protocol != "https") {
                 return@withContext UrlCheck(false, "Only https links are allowed")
+            }
+            if (isForbiddenHost(parsed.host)) {
+                return@withContext UrlCheck(false, "Link resolves to a private or local address")
             }
             fun check(method: String): Pair<Int, String?> = runCatching {
                 val connection = parsed.openConnection() as HttpURLConnection
@@ -656,6 +794,26 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             })
         }
         UrlCheck(false, "Too many redirects")
+    }
+
+    /**
+     * Spec 0.3 SSRF guard: refuse loopback, link-local, site-local, multicast and
+     * IPv6 unique-local destinations before the app makes the request.
+     */
+    private fun isForbiddenHost(host: String): Boolean {
+        if (host.isBlank()) return true
+        val addresses = runCatching { java.net.InetAddress.getAllByName(host) }.getOrNull()
+            ?: return true
+        if (addresses.isEmpty()) return true
+        return addresses.any { address ->
+            address.isAnyLocalAddress ||
+                address.isLoopbackAddress ||
+                address.isLinkLocalAddress ||
+                address.isSiteLocalAddress ||
+                address.isMulticastAddress ||
+                (address is java.net.Inet6Address &&
+                    (address.address[0].toInt() and 0xfe) == 0xfc)
+        }
     }
 
     // ------------------------------------------------------------------- CV Lab
@@ -753,6 +911,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val current = state
         val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return
         val card = current.fixStates[issueId] ?: FixCardState()
+        if (card.edited != null) {
+            factDiffBlock(card.edited, answers = listOfNotNull(issue.bullet, card.answer))
+                ?.let { reason ->
+                    update {
+                        it.copy(
+                            message = "Fix blocked · $reason",
+                            fixStates = it.fixStates + (issueId to card.copy(questionOpen = true)),
+                        )
+                    }
+                    return
+                }
+        }
         val proposal = when {
             card.edited != null -> FixProposal(card.edited, "Edited rewrite", false)
             else -> FixQueue.propose(issue, card.answer)
@@ -967,6 +1137,27 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         it.copy(sniper = sniper.copy(tab = tabs[index.coerceIn(0, tabs.size - 1)]))
     }
 
+    /**
+     * Spec 1.2 Fact-Diff must also run on user-edited text, not only on the
+     * generated proposal. Returns a clarification question when the edit adds a
+     * claim that the profile, the job's own title/employer, or a Fix answer does
+     * not support.
+     */
+    private fun factDiffBlock(proposal: String, answers: List<String> = emptyList()): String? {
+        val current = state
+        val profile = current.profile ?: return null
+        val listing = current.sniper?.let { sniper -> current.ranked(sniper.jobId)?.listing }
+        val result = FactDiffGuard.verify(
+            proposal = proposal,
+            sourceBullets = profile.bullets,
+            answers = answers,
+            extraEvidence = listOfNotNull(listing?.title, listing?.employer),
+        )
+        if (result.supported) return null
+        return result.questions.firstOrNull()?.question
+            ?: "The edit adds an unsupported ${result.rejected.first().kind.label}."
+    }
+
     private fun mutateSniper(transform: (SniperState) -> SniperState) = update {
         val sniper = it.sniper ?: return@update it
         val next = transform(sniper)
@@ -1021,8 +1212,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun revertSniperChange(cardId: String) = mutateSniper { it.withCard(cardId, ReviewDecision.REVERTED, null) }
 
-    fun editSniperChange(cardId: String, text: String) =
+    fun editSniperChange(cardId: String, text: String) {
+        factDiffBlock(text)?.let { reason ->
+            update { it.copy(message = "Edit blocked · $reason") }
+            return
+        }
         mutateSniper { it.withCard(cardId, ReviewDecision.KEEP, text) }
+    }
 
     fun keepCoverParagraph(index: Int) = mutateCover { paragraphs ->
         paragraphs.map { if (it.index == index) it.copy(decision = ReviewDecision.KEEP) else it }
@@ -1032,9 +1228,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         paragraphs.map { if (it.index == index) it.copy(decision = ReviewDecision.REVERTED) else it }
     }
 
-    fun editCoverParagraph(index: Int, text: String) = mutateCover { paragraphs ->
-        paragraphs.map {
-            if (it.index == index) it.copy(decision = ReviewDecision.KEEP, edited = text) else it
+    fun editCoverParagraph(index: Int, text: String) {
+        factDiffBlock(text)?.let { reason ->
+            update { it.copy(message = "Edit blocked · $reason") }
+            return
+        }
+        mutateCover { paragraphs ->
+            paragraphs.map {
+                if (it.index == index) it.copy(decision = ReviewDecision.KEEP, edited = text) else it
+            }
         }
     }
 
@@ -1281,6 +1483,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 coverText = coverText,
                 createdAt = System.currentTimeMillis(),
             )
+            pendingApplyDraft = CvDraftEntity(
+                jobId = sniper.jobId,
+                jobTitle = sniper.jobTitle,
+                jobVersion = sniper.jobVersion,
+                masterVersionId = sniper.masterVersionId,
+                applyUrl = sniper.applyUrl,
+                fitBefore = sniper.fitBefore,
+                fitAfter = sniper.fitAfter,
+                sniperJson = SniperCodec.encodeDraft(sniper),
+                createdAt = System.currentTimeMillis(),
+            )
             withContext(Dispatchers.IO) {
                 store.saveSnapshot(snapshot)
                 store.deleteDraft(sniper.jobId)
@@ -1303,6 +1516,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     /** Predictive back / close before applying: keep the draft and pin a banner. */
     fun closeSniper() {
         val sniper = state.sniper ?: return
+        val touched = sniper.summaryDecision != ReviewDecision.PROPOSED ||
+            sniper.skillsDecision != ReviewDecision.PROPOSED ||
+            sniper.bullets.any { it.decision != ReviewDecision.PROPOSED || it.edited != null } ||
+            sniper.reorders.any { it.decision != ReviewDecision.PROPOSED } ||
+            sniper.coverParagraphs.any { it.decision != ReviewDecision.PROPOSED || it.edited != null } ||
+            sniper.cvRevision > 1 || sniper.coverRevision > 1
+        if (!touched) {
+            // Opening the sheet and backing out should not pin an empty draft banner.
+            update { it.copy(sniper = null) }
+            return
+        }
         val json = SniperCodec.encodeDraft(sniper)
         val draft = CvDraftEntity(
             jobId = sniper.jobId,
@@ -1391,13 +1615,42 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     com.jobradar.app.data.AuditCodec.encode(audit),
                 ).let { put("audit", it) }
             }
+            put(
+                "exported_pdfs",
+                kotlinx.serialization.json.buildJsonArray {
+                    current.exports.forEach { summary ->
+                        add(
+                            kotlinx.serialization.json.buildJsonObject {
+                                put("kind", summary.kind)
+                                put("label", summary.label)
+                                put("file", summary.fileName)
+                                put("created_at", summary.createdAt)
+                            },
+                        )
+                    }
+                },
+            )
         }
-        val file = File(getApplication<Application>().filesDir, "radar-export.json")
-        file.writeText(payload.toString())
-        update { it.copy(message = "Exported to ${file.absolutePath}") }
+        val app = getApplication<Application>()
+        val dir = File(app.filesDir, "exports").apply { mkdirs() }
+        val file = File(dir, "radar-export.json").apply { writeText(payload.toString()) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.exports", file)
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            app.startActivity(
+                android.content.Intent.createChooser(intent, "Export APPLYALLAI data")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        update { it.copy(message = "Export ready · choose where to save it") }
     }
 
     fun deleteEverything() {
+        pendingApplyDraft = null
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 store.clearAll()
@@ -1411,8 +1664,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             update {
                 RadarUiState(
                     stage = Stage.ONBOARDING,
-                    theme = it.theme,
-                    fontScale = it.fontScale,
+                    // Deletion must reset appearance too, otherwise this session
+                    // keeps the old theme while the next launch reverts.
+                    theme = ThemeChoice.SWISS_LIGHT,
+                    fontScale = 1f,
                     message = "All local data deleted · profile versions, drafts and exports included",
                 )
             }

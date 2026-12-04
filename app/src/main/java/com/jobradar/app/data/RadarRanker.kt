@@ -74,17 +74,23 @@ object RadarRanker {
             val trust = TrustEngine.evaluate(listing.trust)
             when (trust.visibility) {
                 FeedVisibility.HIDDEN_PENDING_REVIEW,
-                FeedVisibility.TRACKER_ONLY,
-                FeedVisibility.RESTRICTED,
-                -> return@mapNotNull null
+                FeedVisibility.TRACKER_ONLY -> return@mapNotNull null
 
-                FeedVisibility.OPT_IN_WITH_CAUTION -> if (!showPlausible) return@mapNotNull null
+                // Spec 1.4: "Plausible requires user opt-in with caution label;
+                // Uncertain has restricted visibility" — both are hidden by default
+                // and only shown when the user explicitly opts in.
+                FeedVisibility.RESTRICTED,
+                FeedVisibility.OPT_IN_WITH_CAUTION,
+                -> if (!showPlausible) return@mapNotNull null
+
                 FeedVisibility.PROMINENT -> Unit
             }
 
             if (query.isNotEmpty() &&
                 !listing.title.lowercase().contains(query) &&
-                !listing.employer.lowercase().contains(query)
+                !listing.employer.lowercase().contains(query) &&
+                !listing.description.lowercase().contains(query) &&
+                listing.skills.none { it.lowercase().contains(query) }
             ) {
                 return@mapNotNull null
             }

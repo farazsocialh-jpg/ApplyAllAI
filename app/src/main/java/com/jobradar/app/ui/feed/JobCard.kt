@@ -115,21 +115,21 @@ private fun DnaBar(label: String, value: Float) {
 }
 
 @Composable
-fun MatchScoreBadge(percent: Int, modifier: Modifier = Modifier) {
+fun MatchScoreBadge(percent: Int, blocked: Boolean = false, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.width(58.dp),
         horizontalAlignment = Alignment.End,
     ) {
         Text(
-            text = "$percent%",
+            text = if (blocked) "—" else "$percent%",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "fit",
+            text = if (blocked) "blocked" else "fit",
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -169,7 +169,10 @@ fun JobCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                MatchScoreBadge(ranked.percent)
+                MatchScoreBadge(
+                    percent = ranked.percent,
+                    blocked = !ranked.score.eligible,
+                )
             }
 
             MatchDnaStrip(ranked.dna)
