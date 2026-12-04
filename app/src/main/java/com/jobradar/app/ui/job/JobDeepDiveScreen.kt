@@ -1,0 +1,325 @@
+package com.jobradar.app.ui.job
+
+import androidx.activity.compose.BackHandler
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jobradar.app.RadarUiState
+import com.jobradar.app.RadarViewModel
+import com.jobradar.app.data.RankedListing
+import com.jobradar.app.ui.feed.MatchDnaStrip
+import com.jobradar.app.ui.feed.MatchScoreBadge
+import com.jobradar.app.ui.feed.TrustPill
+import com.jobradar.app.ui.feed.postedLabel
+import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.SignalLime
+
+@Composable
+fun JobDeepDiveScreen(
+    ranked: RankedListing,
+    state: RadarUiState,
+    vm: RadarViewModel,
+) {
+    val listing = ranked.listing
+    val context = LocalContext.current
+    val extras = LocalRadarColors.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var paused by remember { mutableStateOf(false) }
+    var trustExpanded by remember { mutableStateOf(false) }
+
+    BackHandler { vm.closeJob() }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> paused = true
+                Lifecycle.Event.ON_RESUME -> if (paused) {
+                    paused = false
+                    vm.onReturnFromApply()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.urlCheck) {
+        val check = state.urlCheck ?: return@LaunchedEffect
+        if (check.ok) {
+            vm.markApplyLaunched()
+            CustomTabsIntent.Builder().setShowTitle(true).build()
+                .launchUrl(context, android.net.Uri.parse(listing.applyUrl))
+        }
+    }
+
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { vm.closeJob() }) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "Back to radar")
+                }
+                Text(
+                    "Job deep dive",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.requestReport(listing.id) }) { Text("Report") }
+            }
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(listing.title, style = MaterialTheme.typography.headlineLarge)
+                        Text(
+                            "${listing.employer} · ${listing.location} · ${listing.employmentType}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "${postedLabel(listing.postedHoursAgo)} · ${listing.sourceLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    MatchScoreBadge(ranked.percent)
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrustPill(ranked.trust)
+                    Text(
+                        if (ranked.trust.inFeed) "Visible in the radar" else "Not shown in the feed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                if (!ranked.score.eligible) {
+                    SectionCard {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = extras.warning)
+                            Text("Hard eligibility gate", style = MaterialTheme.typography.titleMedium)
+                        }
+                        ranked.score.blockers.forEach { blocker ->
+                            Text("· $blocker", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(
+                            "Gates are shown separately from the score; this listing is not ranked as eligible.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                        )
+                    }
+                }
+
+                SectionCard {
+                    Text("Match breakdown", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        ranked.whyMatch,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MatchDnaStrip(ranked.dna)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    BreakdownRow("Skill overlap (ESCO labels)", ranked.score.breakdown.skill)
+                    BreakdownRow("Rerank (local proxy)", ranked.score.breakdown.rerank)
+                    BreakdownRow("Recency · 72h half-life", ranked.score.breakdown.recency)
+                    BreakdownRow("Persona preference", ranked.score.breakdown.preference)
+                    Text(
+                        "The Qwen3 cross-encoder, BM25 and pgvector stages run server-side; " +
+                            "the rerank bar here is a deterministic local proxy.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+
+                SectionCard {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Trust evidence · 3 dimensions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { trustExpanded = !trustExpanded }) {
+                            Text(if (trustExpanded) "Hide" else "Evidence")
+                        }
+                    }
+                    if (trustExpanded) {
+                        TrustDimension("Employer legitimacy", listing.trust.employer.name)
+                        TrustDimension("Listing authenticity", listing.trust.listing.name)
+                        TrustDimension("Recruitment activity", listing.trust.activity.name)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        ranked.trust.evidence.forEach { line ->
+                            Text("· $line", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (ranked.trust.blockers.isNotEmpty()) {
+                            ranked.trust.blockers.forEach { line ->
+                                Text("! $line", style = MaterialTheme.typography.bodySmall, color = extras.danger)
+                            }
+                        }
+                    } else {
+                        Text(
+                            "Open the evidence drawer to see why this listing has its trust status.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                SectionCard {
+                    Text("The role", style = MaterialTheme.typography.titleMedium)
+                    Text(listing.description, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        listing.skills.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        listing.salaryMin?.let { min -> "€${"%,d".format(min)}–${"%,d".format(listing.salaryMax ?: min)}" }
+                            ?: "Salary not published",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { vm.checkApplyLink() },
+                        enabled = !state.applyInFlight,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            when {
+                                state.applyInFlight -> "Revalidating link…"
+                                state.urlCheck?.ok == false -> "Link unavailable · retry"
+                                else -> "Apply Direct"
+                            },
+                        )
+                    }
+                    val check = state.urlCheck
+                    if (check != null) {
+                        Text(
+                            if (check.ok) "Link revalidated (${check.detail})" else "Pre-apply check failed: ${check.detail}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (check.ok) extras.success else extras.danger,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.toggleSave(listing.id) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (listing.id in state.saved) "Saved" else "Save") }
+                        OutlinedButton(
+                            onClick = { vm.requestDismiss(listing.id) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Dismiss") }
+                    }
+                    Text(
+                        "Apply Direct revalidates the URL, then opens it in a Chrome Custom Tab. " +
+                            "Returning asks whether you completed the application.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(content: @Composable () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun TrustDimension(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(value, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun BreakdownRow(label: String, value: Double) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(220.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .height(6.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(value.coerceIn(0.0, 1.0).toFloat())
+                    .fillMaxHeight()
+                    .background(SignalLime, RoundedCornerShape(3.dp)),
+            )
+        }
+        Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+    }
+}
