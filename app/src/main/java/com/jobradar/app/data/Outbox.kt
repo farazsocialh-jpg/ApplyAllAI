@@ -8,15 +8,12 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import java.util.UUID
 
-/**
- * Spec 0.4: Save / Dismiss / Report are append-only outbox events; the server
- * deduplicates idempotently by event_id UUID. Local restore replays the log, so
- * nothing is lost if the process dies before the events reach the server.
- */
 @Entity(tableName = "outbox_events")
 data class OutboxEventEntity(
     @PrimaryKey val eventId: String,
@@ -24,6 +21,7 @@ data class OutboxEventEntity(
     val jobId: String,
     val reason: String?,
     val createdAt: Long,
+    val syncedAt: Long? = null,
 )
 
 @Dao
@@ -44,17 +42,19 @@ interface OutboxDao {
 @Database(
     entities = [
         OutboxEventEntity::class,
+        PersonaEntity::class,
         ProfileVersionEntity::class,
         RadarMetaEntity::class,
         CvDraftEntity::class,
         ApplySnapshotEntity::class,
         ExportRecordEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
+    abstract fun personaDao(): PersonaDao
     abstract fun profileVersionDao(): ProfileVersionDao
     abstract fun radarMetaDao(): RadarMetaDao
     abstract fun cvDraftDao(): CvDraftDao
@@ -62,8 +62,23 @@ abstract class RadarDatabase : RoomDatabase() {
     abstract fun exportRecordDao(): ExportRecordDao
 
     companion object {
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE outbox_events ADD COLUMN syncedAt INTEGER")
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS personas (" +
+                        "personaId TEXT NOT NULL PRIMARY KEY, " +
+                        "name TEXT NOT NULL, " +
+                        "personaJson TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "isActive INTEGER NOT NULL DEFAULT 0)"
+                )
+            }
+        }
+
         fun build(context: Context): RadarDatabase =
             Room.databaseBuilder(context.applicationContext, RadarDatabase::class.java, "radar.db")
+                .addMigrations(MIGRATION_2_3)
                 .build()
     }
 }
@@ -76,6 +91,7 @@ object OutboxTypes {
     const val REPORT = "report"
     const val APPLICATION_COMPLETED = "application_completed"
     const val APPLICATION_SKIPPED = "application_skipped"
+    const val BROKEN_LINK = "broken_link"
 }
 
 data class Feedback(
@@ -83,6 +99,7 @@ data class Feedback(
     val dismissed: Map<String, String>,
     val reported: Set<String> = emptySet(),
     val applied: Set<String> = emptySet(),
+    val brokenLinks: Set<String> = emptySet(),
 )
 
 class OutboxRepository(private val dao: OutboxDao) {
@@ -104,6 +121,7 @@ class OutboxRepository(private val dao: OutboxDao) {
         val dismissed = linkedMapOf<String, String>()
         val reported = linkedSetOf<String>()
         val applied = linkedSetOf<String>()
+        val brokenLinks = linkedSetOf<String>()
         dao.all().forEach { event ->
             when (event.type) {
                 OutboxTypes.SAVE -> saved.add(event.jobId)
@@ -112,9 +130,10 @@ class OutboxRepository(private val dao: OutboxDao) {
                 OutboxTypes.UNDO_DISMISS -> dismissed.remove(event.jobId)
                 OutboxTypes.REPORT -> reported.add(event.jobId)
                 OutboxTypes.APPLICATION_COMPLETED -> applied.add(event.jobId)
+                OutboxTypes.BROKEN_LINK -> brokenLinks.add(event.jobId)
             }
         }
-        return Feedback(saved = saved, dismissed = dismissed, reported = reported, applied = applied)
+        return Feedback(saved = saved, dismissed = dismissed, reported = reported, applied = applied, brokenLinks = brokenLinks)
     }
 
     suspend fun pendingCount(): Int = dao.count()
