@@ -36,13 +36,29 @@ object MinHash {
         "is", "are", "be", "as", "we", "you", "our", "your", "this", "that", "job", "role",
     )
 
+    /** EEO / footer segments that must never create shingles or duplicate matches. */
+    private val FOOTER_MARKERS = listOf(
+        "equal opportunity", "eeo", "eoe", "all qualified applicants", "privacy policy",
+        "apply now", "reasonable accommodation", "background check", "no agencies",
+        "sponsorship is not available", "we are an equal", "veteran status",
+    )
+
+    /** Strip EEO / footer boilerplate sentence by sentence before hashing. */
+    fun stripBoilerplate(text: String): String =
+        text.split(Regex("""(?<=[.!?;])\s+|\n+"""))
+            .filterNot { segment ->
+                FOOTER_MARKERS.any { marker -> segment.contains(marker, ignoreCase = true) }
+            }
+            .joinToString("\n")
+            .ifBlank { text }
+
     fun tokens(text: String): List<String> =
         text.lowercase()
             .split(Regex("""[^a-z0-9+.#]+"""))
             .filter { it.isNotBlank() && it !in BOILERPLATE }
 
     fun shingles(text: String, size: Int = SHINGLE_SIZE): Set<Int> {
-        val tokens = tokens(text)
+        val tokens = tokens(stripBoilerplate(text))
         if (tokens.isEmpty()) return emptySet()
         if (tokens.size < size) return setOf(stableHash(tokens.joinToString(" ")))
         return tokens.windowed(size).map { window -> stableHash(window.joinToString(" ")) }.toSet()

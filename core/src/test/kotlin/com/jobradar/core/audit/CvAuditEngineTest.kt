@@ -59,11 +59,19 @@ class CvAuditEngineTest {
     }
 
     @Test
-    fun `impact uses the 60 percent metric target with partial scope credit`() {
-        // 3 quantified + 3 scope-only => effective 4.5, target 0.6 * 10 = 6 => 30 * 0.75 = 22.5
-        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 3, scopeOrStakeholderBullets = 3)
+    fun `impact uses the 35 percent metric target`() {
+        // 2 quantified => 2 / (0.35 * 10) = 0.5714… => 30 * 0.5714… = 17.142857…
+        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 2)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
-        assertEquals(22.5, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+        assertEquals(30.0 * 2.0 / 3.5, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+    }
+
+    @Test
+    fun `impact reaches full credit at the 35 percent target`() {
+        // 4 of 10 bullets carry a metric, which clears 0.35 * 10 = 3.5.
+        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 4)
+        val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
+        assertEquals(30.0, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
     }
 
     @Test
