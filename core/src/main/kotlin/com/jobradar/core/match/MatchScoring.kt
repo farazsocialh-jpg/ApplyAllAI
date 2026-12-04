@@ -27,7 +27,7 @@ data class HardGates(
 
 /**
  * Phase 1 calibrated blend weights:
- * Score = [alpha*S_rerank + beta*S_skill + gamma*recency + delta*S_pref].
+ * Score = G_elig * [alpha*S_rerank + beta*S_skill + gamma*recency + delta*S_pref].
  *
  * The spec names the terms but not their values; these are Phase 1 defaults and
  * are required to sum to 1.0 so the blended score stays in 0..1.
@@ -116,7 +116,7 @@ object MatchScorer {
 
         val eligible = gates.gElig == 1
         return MatchScore(
-            score = blended.coerceIn(0.0, 1.0),
+            score = (gates.gElig * blended).coerceIn(0.0, 1.0),
             eligible = eligible,
             blockers = gates.blockers,
             breakdown = MatchBreakdown(rerank, skill, recency, preference),
