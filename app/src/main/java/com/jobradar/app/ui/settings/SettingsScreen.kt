@@ -35,6 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.LocalContext
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ThemeChoice
@@ -164,6 +168,25 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("First mover threshold", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                        Slider(
+                            value = firstMoverThreshold,
+                            onValueChange = { value -> firstMoverThreshold = value },
+                            valueRange = 70f..95f,
+                            steps = 25,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text("${firstMoverThreshold}%", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                    },
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Quiet hours", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                        Switch(
+                            checked = quietHours,
+                            onCheckedChange = { quietHours = it },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
