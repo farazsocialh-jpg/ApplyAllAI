@@ -1,5 +1,6 @@
 package com.jobradar.app.ui.job
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,11 +51,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RankedListing
-import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.MatchScoreBadge
+import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.TrustPill
 import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.core.match.MatchBreakdown
+import com.jobradar.core.trust.EmployerLegitimacy
+import com.jobradar.core.trust.ListingAuthenticity
+import com.jobradar.core.trust.RecruitmentActivity
 
 @Composable
 fun JobDeepDiveScreen(
