@@ -124,6 +124,8 @@ fun MatchScoreBadge(percent: Int, modifier: Modifier = Modifier) {
 fun JobCard(
     ranked: RankedListing,
     saved: Boolean,
+    reported: Boolean = false,
+    applied: Boolean = false,
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
@@ -218,6 +220,12 @@ fun JobCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = LocalRadarColors.current.danger,
                 )
+            }
+            if (applied) {
+                Text("Applied", style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.success)
+            }
+            if (reported) {
+                Text("Reported", style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.warning)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

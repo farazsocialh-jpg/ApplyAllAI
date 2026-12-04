@@ -249,7 +249,7 @@ object CvAuditEngine {
     }
 
     /** Recency weight used by market-fit coverage and by the radar blend's γ term. */
-    fun recencyWeight(hoursSincePost: Double, halfLifeHours: Double = 72.0): Double {
+    fun recencyWeight(hoursSincePost: Double, halfLifeHours: Double = 240.0): Double {
         if (hoursSincePost <= 0) return 1.0
         return exp(-ln2() / halfLifeHours * hoursSincePost)
     }
