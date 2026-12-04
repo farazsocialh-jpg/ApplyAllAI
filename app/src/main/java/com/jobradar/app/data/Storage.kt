@@ -6,6 +6,8 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import android.content.SharedPreferences
+import com.jobradar.app.OnboardingDraft
 import com.jobradar.core.audit.AuditPillar
 import com.jobradar.core.audit.CvAuditResult
 import com.jobradar.core.audit.Deduction
@@ -222,6 +224,10 @@ object ProfileCodec {
     fun encode(profile: Profile): String = buildJsonObject {
         put("fullName", profile.fullName)
         put("email", profile.contactEmail)
+        put("phone", profile.phone)
+        put("linkedin_url", profile.linkedinUrl)
+        put("location", profile.location)
+        put("summary", profile.summary)
         put("bullets", profile.bullets.asJsonArray())
         put("skills", profile.skills.asJsonArray())
         put("languages", profile.languages.asJsonArray())
@@ -255,6 +261,10 @@ object ProfileCodec {
         Profile(
             fullName = obj.string("fullName") ?: "Your name",
             contactEmail = obj.string("email").orEmpty(),
+            phone = obj.string("phone").orEmpty(),
+            linkedinUrl = obj.string("linkedin_url").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            summary = obj.string("summary").orEmpty(),
             bullets = obj.strings("bullets"),
             persona = Persona(
                 id = personaObj.string("id") ?: "p-local",
@@ -336,6 +346,12 @@ object ReviewCodec {
     fun encode(review: ReviewDraft): String = buildJsonObject {
         put("bullets", review.bullets.asJsonArray())
         put("contactEmail", review.contactEmail)
+        put("fullName", review.fullName)
+        put("phone", review.phone)
+        put("location", review.location)
+        put("linkedinUrl", review.linkedinUrl)
+        put("summary", review.summary)
+        put("skills", review.skills)
         put("languages", review.languages)
         put("extraSkills", review.extraSkills)
         put("experiences", review.experiences.asExperienceJsonArray())
@@ -360,6 +376,12 @@ object ReviewCodec {
         ReviewDraft(
             bullets = obj.strings("bullets"),
             contactEmail = obj.string("contactEmail").orEmpty(),
+            fullName = obj.string("fullName").orEmpty(),
+            phone = obj.string("phone").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            linkedinUrl = obj.string("linkedinUrl").orEmpty(),
+            summary = obj.string("summary").orEmpty(),
+            skills = obj.string("skills").orEmpty(),
             languages = obj.string("languages") ?: "English",
             extraSkills = obj.string("extraSkills").orEmpty(),
             experiences = obj.experiences("experiences"),
@@ -379,6 +401,84 @@ object ReviewCodec {
             spellingErrors = obj.int("spellingErrors"),
         )
     }.getOrDefault(ReviewDraft())
+}
+
+/**
+ * Onboarding draft persistence. Only non-secret answers are stored: the account
+ * password is deliberately never written to disk. This keeps a half-finished CV
+ * review after a process restart without turning onboarding into a fake wizard.
+ */
+object OnboardingStore {
+
+    private const val KEY = "onboarding_draft"
+
+    fun save(preferences: SharedPreferences, draft: OnboardingDraft) {
+        val json = buildJsonObject {
+            put("step", draft.step)
+            put("fullName", draft.fullName)
+            put("email", draft.email)
+            put("targetTitles", draft.targetTitles)
+            put("seniority", draft.seniority)
+            put("location", draft.location)
+            put("workMode", draft.workMode)
+            put("employmentTypes", JsonArray(draft.employmentTypes.map { JsonPrimitive(it) }))
+            put("salaryFloor", draft.salaryFloor)
+            put("exclusions", draft.exclusions)
+            put("cvText", draft.cvText)
+            put("importSource", draft.importSource)
+            put("uploadedFileName", draft.uploadedFileName)
+            put("parseStatus", draft.parseStatus)
+            put("parseStageLabel", draft.parseStageLabel)
+            put("parseError", draft.parseError)
+            put("backendStatus", draft.backendStatus)
+            put("backendStage", draft.backendStage)
+            put("diagnostics", JsonArray(draft.diagnostics.map { JsonPrimitive(it) }))
+            put("currency", draft.currency)
+            put("currencyAssumed", draft.currencyAssumed)
+            put("review", ReviewCodec.encode(draft.review))
+            put("notifications", draft.notifications)
+            put("firstMoverThreshold", draft.firstMoverThreshold.toDouble())
+            put("quietHours", draft.quietHours)
+            put("emailIntelOff", draft.emailIntelOff)
+        }.toString()
+        preferences.edit().putString(KEY, json).apply()
+    }
+
+    fun load(preferences: SharedPreferences): OnboardingDraft? = runCatching {
+        val raw = preferences.getString(KEY, null) ?: return@runCatching null
+        val obj = Json.parseToJsonElement(raw).jsonObject
+        OnboardingDraft(
+            step = obj.int("step").coerceIn(0, 8),
+            fullName = obj.string("fullName").orEmpty(),
+            email = obj.string("email").orEmpty(),
+            targetTitles = obj.string("targetTitles").orEmpty(),
+            seniority = obj.string("seniority").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            workMode = obj.string("workMode").orEmpty().ifBlank { "Remote" },
+            employmentTypes = obj.strings("employmentTypes").toSet().ifEmpty { setOf("Full-Time") },
+            salaryFloor = obj.string("salaryFloor").orEmpty(),
+            exclusions = obj.string("exclusions").orEmpty(),
+            cvText = obj.string("cvText").orEmpty(),
+            importSource = obj.string("importSource").orEmpty().ifBlank { "none" },
+            uploadedFileName = obj.string("uploadedFileName").orEmpty(),
+            parseStatus = obj.string("parseStatus").orEmpty().ifBlank { "idle" },
+            parseStageLabel = obj.string("parseStageLabel").orEmpty(),
+            parseError = obj.string("parseError").orEmpty(),
+            backendStatus = obj.string("backendStatus").orEmpty(),
+            backendStage = obj.string("backendStage").orEmpty(),
+            diagnostics = obj.strings("diagnostics"),
+            currency = obj.string("currency").orEmpty().ifBlank { "USD" },
+            currencyAssumed = obj.bool("currencyAssumed"),
+            review = obj.string("review")?.let { ReviewCodec.decode(it) } ?: ReviewDraft(),
+            notifications = obj.bool("notifications"),
+            firstMoverThreshold = obj["firstMoverThreshold"]?.jsonPrimitive?.content?.toFloatOrNull()
+                ?: 0.85f,
+            quietHours = obj.bool("quietHours"),
+            emailIntelOff = obj.bool("emailIntelOff"),
+        )
+    }.getOrNull()
+
+    fun clear(preferences: SharedPreferences) = preferences.edit().remove(KEY).apply()
 }
 
 class ProfileStore(private val db: RadarDatabase) {

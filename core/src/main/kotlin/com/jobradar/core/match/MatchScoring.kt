@@ -72,8 +72,8 @@ data class MatchDna(val skills: Double, val experience: Double, val domain: Doub
 
 object MatchScorer {
 
-    /** Spec 1.5: gamma*exp(-ln(2)/72 * delta_t_hrs). */
-    const val RECENCY_HALF_LIFE_HOURS = 72.0
+    /** 14-day recency half-life: recency = exp(-ln(2)/336 * delta_t_hrs). */
+    const val RECENCY_HALF_LIFE_HOURS = 336.0
 
     fun recency(postsAgoHours: Double, halfLifeHours: Double = RECENCY_HALF_LIFE_HOURS): Double {
         if (postsAgoHours <= 0.0) return 1.0
@@ -96,10 +96,11 @@ object MatchScorer {
             weights.delta * preference
 
         val eligible = gates.gElig == 1
-        // Spec 1.5: Score = G_elig * [...] — hard gates block the score, not just the badge.
-        val gated = if (eligible) blended.coerceIn(0.0, 1.0) else 0.0
+        // Hard gates are surfaced separately (eligible + blockers + blockedBadge).
+        // The suitability score is never zeroed: blocked listings stay in the feed
+        // with their real fit estimate so the UI can render them distinctly.
         return MatchScore(
-            score = gated,
+            score = blended.coerceIn(0.0, 1.0),
             eligible = eligible,
             blockers = gates.blockers,
             breakdown = MatchBreakdown(rerank, skill, recency, preference),

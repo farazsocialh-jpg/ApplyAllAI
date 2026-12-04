@@ -74,12 +74,47 @@ data class Profile(
     val education: List<EducationEntry> = emptyList(),
     val certifications: List<String> = emptyList(),
     val projects: List<String> = emptyList(),
+    // Optional structured identity fields, kept with defaults so all existing
+    // positional callers and the persisted codec stay source-compatible.
+    val phone: String = "",
+    val linkedinUrl: String = "",
+    val location: String = "",
+    val summary: String = "",
+)
+
+/**
+ * Structured CV data shared by the local text parser and the backend import
+ * client. Nothing here is a raw pasted header/contact line: every field is a
+ * typed, user-confirmable value.
+ */
+data class StructuredCvProfile(
+    val fullName: String = "",
+    val contactEmail: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val linkedinUrl: String = "",
+    val summary: String = "",
+    val experiences: List<ExperienceEntry> = emptyList(),
+    val education: List<EducationEntry> = emptyList(),
+    val certifications: List<String> = emptyList(),
+    val projects: List<String> = emptyList(),
+    val skills: List<String> = emptyList(),
+    val bullets: List<String> = emptyList(),
+    val diagnostics: List<String> = emptyList(),
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */
 data class ReviewDraft(
     val bullets: List<String> = emptyList(),
     val contactEmail: String = "",
+    /** Structured review fields; all are provenance=user-confirmed once shown. */
+    val fullName: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val linkedinUrl: String = "",
+    val summary: String = "",
+    /** Normalised skill labels (trimmed, lowercased), comma separated for editing. */
+    val skills: String = "",
     val languages: String = "English",
     /** Skills the user adds explicitly because text extraction cannot infer them. */
     val extraSkills: String = "",

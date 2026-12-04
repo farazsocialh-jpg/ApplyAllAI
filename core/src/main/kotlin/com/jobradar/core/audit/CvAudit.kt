@@ -114,8 +114,8 @@ data class CvAuditResult(val pillars: List<PillarScore>) {
 
 object CvAuditEngine {
 
-    /** Spec 1.2: 30 * min(1, quantified / max(1, 0.6 * total)). */
-    internal const val IMPACT_METRIC_RATIO = 0.6
+    /** Patched spec 1.2: 30 * min(1, quantified / max(1, 0.35 * total)). */
+    internal const val IMPACT_METRIC_RATIO = 0.35
 
     /** Partial credit for scope/stakeholder clarity "where metrics do not apply". */
     private const val IMPACT_SCOPE_CREDIT = 0.5
@@ -144,7 +144,7 @@ object CvAuditEngine {
                 add(
                     Deduction(
                         reason = "$quantified of $total bullets carry a number, %, currency, or scale " +
-                            "(target 60%). Scope/stakeholder-only bullets earn half credit.",
+                            "(target 35%). Scope/stakeholder-only bullets earn half credit.",
                         points = pillar.maxScore - score,
                     )
                 )

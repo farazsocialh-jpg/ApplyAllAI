@@ -10,6 +10,9 @@ import androidx.lifecycle.viewModelScope
 import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
+import com.jobradar.app.data.CvImportClient
+import com.jobradar.app.data.CvImportResult
+import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
@@ -20,6 +23,7 @@ import com.jobradar.app.data.IssueStatus
 import com.jobradar.app.data.Listing
 import com.jobradar.app.data.ORIGIN_CV_LAB
 import com.jobradar.app.data.ORIGIN_FIX_QUEUE
+import com.jobradar.app.data.OnboardingStore
 import com.jobradar.app.data.OutboxRepository
 import com.jobradar.app.data.OutboxTypes
 import com.jobradar.app.data.PdfExport
@@ -33,6 +37,7 @@ import com.jobradar.app.data.RankedListing
 import com.jobradar.app.data.RestoredState
 import com.jobradar.app.data.ReviewDecision
 import com.jobradar.app.data.ReviewDraft
+import com.jobradar.app.data.StructuredCvProfile
 import com.jobradar.app.data.SniperBulletState
 import com.jobradar.app.data.SniperCodec
 import com.jobradar.app.data.SniperContent
@@ -69,7 +74,6 @@ import com.jobradar.core.tailor.TailoringEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.put
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -84,24 +88,39 @@ enum class FeedMode { COMPACT_LIST, FOCUS_DECK }
 
 data class DismissUndo(val jobId: String, val reason: String)
 
+/**
+ * Nine-step onboarding draft (0..8). There are no pre-filled identities, roles,
+ * cities or sample CV text: every value is either inferred from what the user
+ * supplied or typed by the user. The sample is loaded only on an explicit tap.
+ */
 data class OnboardingDraft(
     val step: Int = 0,
     val fullName: String = "",
     val email: String = "",
     val password: String = "",
-    val targetTitles: String = "Staff Software Engineer, Backend Engineer",
-    val seniority: String = "Staff",
-    val location: String = "Berlin",
+    val targetTitles: String = "",
+    val seniority: String = "",
+    val location: String = "",
     val workMode: String = "Remote",
     val employmentTypes: Set<String> = setOf("Full-Time"),
-    val salaryFloor: String = "95000",
+    val salaryFloor: String = "",
     val exclusions: String = "",
-    val cvText: String = DemoData.SAMPLE_CV,
-    val parseRunning: Boolean = false,
-    val parseProgress: Float = 0f,
+    val cvText: String = "",
+    /** none | pasted | uploaded | backend | manual */
+    val importSource: String = "none",
+    val uploadedFileName: String = "",
+    /** idle | parsing | done | error */
+    val parseStatus: String = "idle",
     val parseStageLabel: String = "",
+    val parseError: String = "",
+    /** Verbatim stage/status reported by the import service, never simulated. */
+    val backendStatus: String = "",
+    val backendStage: String = "",
+    val diagnostics: List<String> = emptyList(),
+    val currency: String = "USD",
+    val currencyAssumed: Boolean = true,
     val review: ReviewDraft = ReviewDraft(),
-    val notifications: Boolean = true,
+    val notifications: Boolean = false,
     val firstMoverThreshold: Float = 0.85f,
     val quietHours: Boolean = true,
     val emailIntelOff: Boolean = true,
@@ -112,6 +131,7 @@ data class RadarUiState(
     val tab: RadarTab = RadarTab.RADAR,
     val theme: ThemeChoice = ThemeChoice.SWISS_LIGHT,
     val fontScale: Float = 1f,
+    val apiBaseUrl: String = CvImportClient.DEFAULT_BASE_URL,
     val onboarding: OnboardingDraft = OnboardingDraft(),
     val personas: List<Persona> = DemoData.personas,
     val activePersonaId: String = DemoData.personas.first().id,
@@ -177,13 +197,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     /** The tailored materials frozen at apply time, kept so "Save draft" can persist them. */
     private var pendingApplyDraft: CvDraftEntity? = null
 
+    private val savedOnboarding = OnboardingStore.load(preferences)
+    private val notificationOptIn = preferences.getBoolean("notifications", false)
+
     var state by mutableStateOf(
         RadarUiState(
             theme = if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK
             else ThemeChoice.SWISS_LIGHT,
             fontScale = preferences.getFloat("font_scale", 1f),
-            onboarding = OnboardingDraft(
-                notifications = preferences.getBoolean("notifications", true),
+            apiBaseUrl = CvImportClient.baseUrl(preferences),
+            onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
+                notifications = notificationOptIn,
             ),
         ),
     )
@@ -248,7 +272,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun update(transform: (RadarUiState) -> RadarUiState) {
-        state = transform(state)
+        val before = state
+        val next = transform(before)
+        state = next
+        // Draft answers survive process death; the account password never does.
+        if (next.stage == Stage.ONBOARDING && next.onboarding !== before.onboarding) {
+            OnboardingStore.save(preferences, next.onboarding)
+        }
     }
 
     fun consumeMessage() = update { it.copy(message = null) }
@@ -270,88 +300,253 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         updateOnboarding { it.copy(notifications = enabled) }
     }
 
-    fun goToStep(step: Int) = updateOnboarding { it.copy(step = step.coerceIn(0, 9)) }
+    fun goToStep(step: Int) = updateOnboarding { it.copy(step = step.coerceIn(0, 8)) }
 
     fun backStep() {
-        if (state.onboarding.parseRunning) return
+        if (state.onboarding.parseStatus == "parsing") return
         updateOnboarding { it.copy(step = (it.step - 1).coerceAtLeast(0)) }
     }
 
-    fun cancelParse() = updateOnboarding { it.copy(step = 3, parseRunning = false, parseProgress = 0f, parseStageLabel = "") }
+    fun cancelParse() = updateOnboarding {
+        it.copy(
+            step = 3,
+            parseStatus = "idle",
+            parseStageLabel = "",
+            parseError = "",
+            backendStatus = "",
+            backendStage = "",
+        )
+    }
 
-    fun canContinue(): Boolean = when (state.onboarding.step) {
-        1 -> state.onboarding.email.contains("@") &&
-            state.onboarding.password.length >= 8 &&
-            state.onboarding.fullName.isNotBlank()
-        2 -> state.onboarding.targetTitles.isNotBlank()
-        5 -> state.onboarding.review.bullets.any { it.isNotBlank() }
-        6 -> state.profile != null || state.audit != null
-        else -> true
+    /** Sample text appears only after the user taps "Load sample". */
+    fun loadSample() {
+        updateOnboarding {
+            it.copy(
+                cvText = DemoData.SAMPLE_CV,
+                importSource = "pasted",
+                parseStatus = "idle",
+                parseStageLabel = "",
+                parseError = "",
+                backendStatus = "",
+                backendStage = "",
+                diagnostics = emptyList(),
+            )
+        }
+        update { it.copy(message = "Sample loaded · replace it with your own CV") }
+    }
+
+    fun buildManually() = updateOnboarding {
+        it.copy(
+            step = 3,
+            importSource = "manual",
+            uploadedFileName = "",
+            parseStatus = "done",
+            parseStageLabel = "Manual entry · no parser was run",
+            parseError = "",
+            backendStatus = "",
+            backendStage = "",
+            diagnostics = listOf("Manual entry selected; confirm every field in Structured Review."),
+            review = if (it.review.experiences.isEmpty() && it.review.bullets.isEmpty()) {
+                it.review.copy(experiences = listOf(ExperienceEntry()), bullets = listOf(""))
+            } else it.review,
+        )
+    }
+
+    fun canContinue(): Boolean {
+        val draft = state.onboarding
+        val review = draft.review
+        return when (draft.step) {
+            1 -> draft.email.contains("@") && draft.password.length >= 8 &&
+                draft.fullName.isNotBlank()
+            3 -> draft.parseStatus == "done"
+            4 -> review.bullets.any { it.isNotBlank() } ||
+                review.experiences.any { it.title.isNotBlank() || it.employer.isNotBlank() } ||
+                review.summary.isNotBlank()
+            5 -> draft.targetTitles.isNotBlank()
+            6 -> state.audit != null
+            else -> true
+        }
     }
 
     fun next() {
         val step = state.onboarding.step
-        when {
-            step == 3 -> startParse()
-            step == 5 -> confirmProfile()
-            step == 9 -> enterRadar()
-            step < 9 && canContinue() -> goToStep(step + 1)
+        when (step) {
+            2 -> {
+                val draft = state.onboarding
+                when {
+                    draft.importSource == "manual" || draft.parseStatus == "done" -> goToStep(3)
+                    draft.cvText.isNotBlank() -> startParse()
+                    else -> update {
+                        it.copy(message = "Paste CV text, upload a file, or build the profile manually.")
+                    }
+                }
+            }
+
+            3 -> if (canContinue()) goToStep(4)
+            4 -> prepareProfile()
+            5 -> confirmProfile()
+            6 -> goToStep(7)
+            7 -> goToStep(8)
+            8 -> enterRadar()
+            else -> if (canContinue()) goToStep(step + 1)
         }
     }
 
     /**
-     * Local, deterministic text analysis. This is *not* the PDF/DOCX parser: the
-     * layout-aware PyMuPDF/Docling/PaddleOCR pipeline lives in the backend
-     * increment. The UI says so on screen.
+     * Local, deterministic pasted-text parsing. There are no fake progress
+     * timers: the result is applied in one step and the stage label says which
+     * parser produced it. Layout-aware PDF/DOCX parsing belongs to the backend.
      */
     fun startParse() {
-        if (state.onboarding.parseRunning) return
         val text = state.onboarding.cvText
         if (text.isBlank()) {
-            update { it.copy(message = "Add at least one bullet before parsing your CV.") }
+            update { it.copy(message = "Paste CV text first, or build the profile manually.") }
             return
         }
+        applyParsed(
+            cv = CvTextParser.parse(text),
+            source = "pasted",
+            status = "done",
+            stage = "Local section parser · deterministic",
+        )
+    }
+
+    /** Uploads the real file bytes and shows only the stage/status the client reports. */
+    fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
+        if (state.onboarding.parseStatus == "parsing") return
         updateOnboarding {
-            it.copy(step = 4, parseRunning = true, parseProgress = 0.05f, parseStageLabel = "Reading the pasted text")
+            it.copy(
+                step = 3,
+                importSource = "uploaded",
+                uploadedFileName = fileName,
+                parseStatus = "parsing",
+                parseStageLabel = "Uploading to the configured import service",
+                parseError = "",
+                backendStatus = "",
+                backendStage = "",
+                diagnostics = emptyList(),
+            )
         }
         viewModelScope.launch {
-            val stages = listOf(
-                "Segmenting sections" to 0.3f,
-                "Normalising bullet structure" to 0.6f,
-                "Running the 5-pillar audit" to 0.85f,
-                "Rendering the radar chart" to 1f,
-            )
-            stages.forEach { (label, progress) ->
-                delay(420)
-                updateOnboarding { it.copy(parseProgress = progress, parseStageLabel = label) }
-            }
-            val bullets = text.lines()
-                .map { line -> line.trim().removePrefix("- ").removePrefix("• ").trim() }
-                .filter { it.isNotEmpty() }
-            update {
-                it.copy(
-                    onboarding = it.onboarding.copy(
-                        step = 5,
-                        parseRunning = false,
-                        review = it.onboarding.review.copy(
-                            bullets = bullets,
-                            contactEmail = it.onboarding.email,
-                        ),
-                    ),
+            when (val result = CvImportClient.import(preferences, fileName, bytes, mimeType)) {
+                is CvImportResult.Success -> applyParsed(
+                    cv = result.cv,
+                    source = "uploaded",
+                    status = "done",
+                    stage = "Backend import",
+                    backendStatus = result.status,
+                    backendStage = result.stage,
+                    diagnostics = result.diagnostics,
+                    fileName = fileName,
                 )
+                is CvImportResult.Failure -> updateOnboarding {
+                    it.copy(
+                        step = 3,
+                        parseStatus = "error",
+                        parseStageLabel = "Import unavailable",
+                        parseError = result.error,
+                        backendStatus = "failed",
+                        diagnostics = listOf(result.error),
+                    )
+                }
             }
         }
     }
 
+    private fun applyParsed(
+        cv: StructuredCvProfile,
+        source: String,
+        status: String,
+        stage: String,
+        backendStatus: String = "",
+        backendStage: String = "",
+        diagnostics: List<String> = cv.diagnostics,
+        fileName: String? = null,
+    ) = updateOnboarding { draft ->
+        val review = draft.review
+        draft.copy(
+            step = 3,
+            fullName = draft.fullName.ifBlank { cv.fullName },
+            importSource = source,
+            uploadedFileName = fileName ?: draft.uploadedFileName,
+            parseStatus = status,
+            parseStageLabel = stage,
+            parseError = "",
+            backendStatus = backendStatus,
+            backendStage = backendStage,
+            diagnostics = diagnostics,
+            review = review.copy(
+                fullName = review.fullName.ifBlank { cv.fullName },
+                contactEmail = review.contactEmail.ifBlank { cv.contactEmail.ifBlank { draft.email } },
+                phone = review.phone.ifBlank { cv.phone },
+                location = review.location.ifBlank { cv.location },
+                linkedinUrl = review.linkedinUrl.ifBlank { cv.linkedinUrl },
+                summary = review.summary.ifBlank { cv.summary },
+                skills = review.skills.ifBlank { cv.skills.joinToString(", ") },
+                bullets = cv.bullets,
+                experiences = cv.experiences,
+                education = cv.education,
+                certifications = cv.certifications.joinToString(", "),
+                projects = cv.projects.joinToString(", "),
+            ),
+        )
+    }
+
+    /** Infer a persona from confirmed experience; never overwrite a user edit. */
+    fun suggestPersona() {
+        val draft = state.onboarding
+        val review = draft.review
+        val titles = review.experiences.map { it.title.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(3)
+            .ifEmpty { draft.targetTitles.split(",").map { it.trim() }.filter { it.isNotBlank() } }
+        val location = review.location.ifBlank { draft.location }
+        val evidence = listOf(
+            review.summary,
+            draft.cvText,
+            review.experiences.joinToString(" ") { "${it.title} ${it.employer} ${it.bullets.joinToString(" ")}" },
+        ).joinToString(" ")
+        val (currency, assumed) = when {
+            evidence.contains('€') -> "EUR" to false
+            evidence.contains('£') -> "GBP" to false
+            evidence.contains('$') -> "USD" to false
+            else -> "USD" to true
+        }
+        updateOnboarding { current ->
+            current.copy(
+                targetTitles = current.targetTitles.ifBlank { titles.joinToString(", ") },
+                seniority = current.seniority.ifBlank { inferSeniority(titles) },
+                location = current.location.ifBlank { location },
+                currency = if (current.currencyAssumed) currency else current.currency,
+                currencyAssumed = if (current.currencyAssumed) assumed else false,
+            )
+        }
+    }
+
+    private fun inferSeniority(titles: List<String>): String {
+        val joined = titles.joinToString(" ").lowercase()
+        return when {
+            "principal" in joined || "staff" in joined -> "Staff"
+            "lead" in joined || "head of" in joined -> "Lead"
+            "senior" in joined -> "Senior"
+            "junior" in joined || "intern" in joined -> "Junior"
+            else -> "Mid"
+        }
+    }
+
     private fun personaFromDraft(draft: OnboardingDraft): Persona {
-        val demand = (DemoData.personas.first().demandSkills + DemoData.personas.last().demandSkills).distinct()
+        val titles = draft.targetTitles.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        val confirmedSkills = (draft.review.skills + "," + draft.review.extraSkills)
+            .split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
+        val demand = (confirmedSkills + DemoData.personas.first().demandSkills).distinct().take(25)
         return DemoData.personas.first().copy(
             id = "p-draft",
-            name = draft.targetTitles.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "My persona" },
-            targetTitles = draft.targetTitles.split(",").map { it.trim() }.filter { it.isNotBlank() },
-            seniority = draft.seniority,
+            name = titles.firstOrNull() ?: "My persona",
+            targetTitles = titles,
+            seniority = draft.seniority.ifBlank { "Mid" },
             location = draft.location.ifBlank { "Anywhere" },
-            workMode = draft.workMode,
+            workMode = draft.workMode.ifBlank { "Remote" },
             employmentTypes = draft.employmentTypes.ifEmpty { setOf("Full-Time") },
             salaryFloor = draft.salaryFloor.toIntOrNull(),
             demandSkills = demand,
@@ -370,13 +565,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             "kotlin", "postgresql", "kubernetes", "terraform", "go", "java", "typescript",
             "graphql", "kafka", "docker", "aws", "observability", "system design",
         )
-        val explicit = review.extraSkills.split(",")
-            .map { it.trim() }
+        val explicit = (review.extraSkills + "," + review.skills).split(",")
+            .map { it.trim().lowercase() }
             .filter { it.isNotBlank() }
-        val explicitLower = explicit.map { it.lowercase() }.toSet()
+        val explicitLower = explicit.toSet()
         return (persona.demandSkills + extra + explicit)
-            .distinctBy { it.lowercase() }
-            .filter { skill -> skill.lowercase() in explicitLower || text.contains(skill.lowercase()) }
+            .map { it.trim().lowercase() }
+            .distinct()
+            .filter { skill -> skill in explicitLower || text.contains(skill) }
     }
 
     /**
@@ -485,13 +681,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         missingContact = review.missingContact,
     )
 
-    /** Spec 1.1 step 7: creates the immutable Master Profile version and persists it. */
-    fun confirmProfile() {
-        val draft = state.onboarding
-        val persona = personaFromDraft(draft)
+    private fun buildProfile(draft: OnboardingDraft, persona: Persona): Profile {
         val review = draft.review
-        val profile = Profile(
-            fullName = draft.fullName.ifBlank { "Your name" },
+        return Profile(
+            fullName = review.fullName.ifBlank { draft.fullName }.ifBlank { "Your name" },
             contactEmail = review.contactEmail.ifBlank { draft.email },
             bullets = review.bullets.filter { it.isNotBlank() },
             persona = persona,
@@ -504,7 +697,42 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             education = review.education.filter { it.institution.isNotBlank() || it.credential.isNotBlank() },
             certifications = review.certifications.split(",").map { it.trim() }.filter { it.isNotBlank() },
             projects = review.projects.split(",").map { it.trim() }.filter { it.isNotBlank() },
+            phone = review.phone,
+            linkedinUrl = review.linkedinUrl,
+            location = review.location.ifBlank { draft.location },
+            summary = review.summary,
         )
+    }
+
+    /**
+     * Structured Review -> Auto-Suggested Persona. The profile and audit are
+     * prepared for the persona suggestions, but nothing is frozen until the
+     * user confirms the suggested persona on the next step.
+     */
+    fun prepareProfile() {
+        suggestPersona()
+        val draft = state.onboarding
+        val persona = personaFromDraft(draft)
+        val profile = buildProfile(draft, persona)
+        val audit = buildAudit(draft.review, persona)
+        update {
+            it.copy(
+                profile = profile,
+                audit = audit,
+                review = draft.review,
+                personas = listOf(persona) + it.personas.filter { existing -> existing.id != persona.id },
+                activePersonaId = persona.id,
+                onboarding = draft.copy(step = 5),
+            )
+        }
+    }
+
+    /** Spec 1.1: freezes the immutable Master Profile version with the confirmed persona. */
+    fun confirmProfile() {
+        val draft = state.onboarding
+        val persona = personaFromDraft(draft)
+        val review = draft.review
+        val profile = buildProfile(draft, persona)
         val audit = buildAudit(review, persona)
         val versionId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
@@ -514,7 +742,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 profile = profile,
                 audit = audit,
                 review = review,
-                personas = listOf(persona) + it.personas,
+                personas = listOf(persona) + it.personas.filter { existing -> existing.id != persona.id },
                 activePersonaId = persona.id,
                 onboarding = draft.copy(step = 6),
                 versions = listOf(
@@ -1158,17 +1386,31 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             ?: "The edit adds an unsupported ${result.rejected.first().kind.label}."
     }
 
+    /**
+     * Live, deterministic Fit Estimate: kept changes nudge it up, reverted or
+     * skipped ones nudge it down. It is an estimate, never the employer's score.
+     */
+    private fun estimateFit(sniper: SniperState): Int {
+        val cards = sniper.cards()
+        val kept = cards.count { it.decision == ReviewDecision.KEEP } +
+            sniper.coverParagraphs.count { it.decision == ReviewDecision.KEEP }
+        val dropped = cards.count {
+            it.decision == ReviewDecision.REVERTED || it.decision == ReviewDecision.SKIPPED
+        } + sniper.coverParagraphs.count {
+            it.decision == ReviewDecision.REVERTED || it.decision == ReviewDecision.SKIPPED
+        }
+        val delta = ((kept - dropped) * 2).coerceIn(-15, 15)
+        return (sniper.fitBefore + delta).coerceIn(0, 100)
+    }
+
     private fun mutateSniper(transform: (SniperState) -> SniperState) = update {
         val sniper = it.sniper ?: return@update it
         val next = transform(sniper)
-        val hasKept = next.cards().any { card -> card.decision == ReviewDecision.KEEP } ||
-            next.coverParagraphs.any { it.decision == ReviewDecision.KEEP }
-        val adjusted = if (hasKept) next else next.copy(fitAfter = next.fitBefore)
-        it.copy(sniper = adjusted)
+        it.copy(sniper = next.copy(fitAfter = estimateFit(next)))
     }
 
     private fun SniperState.withCard(cardId: String, decision: ReviewDecision, edited: String?): SniperState {
-        if (decisionsUnchanged(cardId, decision)) return this
+        if (edited == null && decisionsUnchanged(cardId, decision)) return this
         return when {
             cardId == "summary" -> copy(summaryDecision = decision, summaryEdited = edited ?: summaryEdited, cvRevision = cvRevision + 1)
             cardId.startsWith("bullet-") -> {
@@ -1589,6 +1831,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val clamped = scale.coerceIn(0.85f, 1.3f)
         preferences.edit().putFloat("font_scale", clamped).apply()
         update { it.copy(fontScale = clamped) }
+    }
+
+    /** Backend base URL for CV import; only http(s) origins are accepted. */
+    fun setApiBaseUrl(value: String) {
+        val candidate = value.trim().trimEnd('/')
+        val valid = runCatching { java.net.URL(candidate) }.getOrNull()?.let { url ->
+            url.protocol in setOf("http", "https") && url.host.isNotBlank()
+        } == true
+        if (!valid) {
+            update { it.copy(message = "Enter an http(s) API base URL, e.g. ${CvImportClient.DEFAULT_BASE_URL}") }
+            return
+        }
+        preferences.edit().putString(CvImportClient.PREFS_KEY, candidate).apply()
+        update { it.copy(apiBaseUrl = candidate, message = "Import service set to $candidate") }
     }
 
     fun openSettings() = update { it.copy(showSettings = true) }

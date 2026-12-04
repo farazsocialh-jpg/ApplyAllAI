@@ -1,6 +1,7 @@
 package com.jobradar.core.discovery
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +42,17 @@ class DuplicateDetectorTest {
     fun `jaccard handles empty sets`() {
         assertEquals(1.0, MinHash.jaccard(emptySet(), emptySet()), 1e-9)
         assertEquals(0.0, MinHash.jaccard(setOf(1), emptySet()), 1e-9)
+    }
+
+    @Test
+    fun `boilerplate and EEO footers are stripped before shingling`() {
+        val stripped = MinHash.stripBoilerplate(
+            "Own the billing platform. Equal opportunity employer. Apply now to join our team.",
+        )
+        assertTrue(stripped.contains("Own the billing platform"))
+        assertFalse(stripped.contains("Equal opportunity", ignoreCase = true))
+        assertFalse(stripped.contains("Apply now", ignoreCase = true))
+        assertTrue(MinHash.tokens(stripped).contains("billing"))
     }
 
     @Test

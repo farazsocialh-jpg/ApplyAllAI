@@ -57,6 +57,10 @@ object ExperienceMath {
     fun totalMonths(intervals: List<ExperienceInterval>): Int =
         merge(intervals).sumOf { it.end.index - it.start.index + 1 }
 
+    /**
+     * Informational chronology context only. Long gaps are surfaced to the user
+     * but must never be turned into a CHRONOLOGY_GAP penalty or score deduction.
+     */
     fun gaps(intervals: List<ExperienceInterval>, thresholdMonths: Int = 6): List<ExperienceGap> {
         val merged = merge(intervals)
         val result = mutableListOf<ExperienceGap>()

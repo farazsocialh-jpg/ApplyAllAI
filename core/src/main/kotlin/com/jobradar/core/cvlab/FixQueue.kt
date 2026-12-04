@@ -61,6 +61,7 @@ data class FixQueueInputs(
     val bullets: List<String>,
     val demandSkills: List<String>,
     val profileSkills: List<String>,
+    /** Informational context only; it does not create a CHRONOLOGY_GAP issue. */
     val inconsistentDates: Int = 0,
     val scannedPdf: Boolean = false,
     val scrambledColumns: Boolean = false,
@@ -165,16 +166,8 @@ object FixQueue {
             if (issue != null) issues += issue
         }
 
-        if (inputs.inconsistentDates > 0) {
-            issues += FixIssue(
-                id = "chronology",
-                kind = FixKind.CHRONOLOGY_GAP,
-                pillar = AuditPillar.HYGIENE_AND_CONSISTENCY,
-                title = "Chronology gap",
-                detail = "${inputs.inconsistentDates} date format(s) do not line up across roles.",
-                question = MicroQuestion(QuestionKind.DATE, "Which date format is correct for each role?"),
-            )
-        }
+        // Date-format inconsistencies and experience gaps > 6 months are informational
+        // context only. They never auto-create a CHRONOLOGY_GAP card or a deduction.
 
         if (inputs.scannedPdf || inputs.scrambledColumns || inputs.nonStandardHeaders > 0 || inputs.missingContact) {
             issues += FixIssue(

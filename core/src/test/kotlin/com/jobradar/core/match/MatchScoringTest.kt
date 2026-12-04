@@ -17,15 +17,28 @@ class MatchScoringTest {
     ) = MatchSignals(rerank, skill, hours, preference)
 
     @Test
-    fun `blocked listing is gated to zero score`() {
+    fun `blocked listing keeps its suitability score`() {
         val gates = HardGates(clearanceRequirementMet = false)
         val result = MatchScorer.score(gates, signals())
         assertFalse(result.eligible)
-        // Spec 1.5: Score = G_elig * [...] so blocked listings score 0.
-        assertEquals(0.0, result.score, 1e-9)
-        assertEquals(0, result.percent)
+        // Gates are reported separately; the blended suitability score is preserved.
+        val expected = 0.45 * 0.8 + 0.25 * 0.6 + 0.20 * 1.0 + 0.10 * 0.7
+        assertEquals(expected, result.score, 1e-9)
+        assertEquals((expected * 100).roundToInt(), result.percent)
         assertEquals(listOf("Security clearance not held"), result.blockers)
         assertEquals("Blocked: Security clearance not held", result.blockedBadge)
+    }
+
+    @Test
+    fun `multiple blockers are named in the blocked badge`() {
+        val gates = HardGates(visaRequirementMet = false, languageRequirementMet = false)
+        val result = MatchScorer.score(gates, signals())
+        assertFalse(result.eligible)
+        assertEquals(
+            "Blocked: Work authorisation / visa requirement not met, Language requirement not met",
+            result.blockedBadge,
+        )
+        assertTrue(result.score > 0.0)
     }
 
     @Test
@@ -38,11 +51,19 @@ class MatchScoringTest {
     }
 
     @Test
-    fun `recency halves after 72 hours`() {
-        // Spec 1.5: gamma * exp(-ln(2)/72 * delta_t_hrs)
-        assertEquals(0.5, MatchScorer.recency(72.0), 1e-9)
-        assertEquals(0.25, MatchScorer.recency(144.0), 1e-9)
+    fun `recency halves after fourteen days`() {
+        assertEquals(336.0, MatchScorer.RECENCY_HALF_LIFE_HOURS, 1e-9)
+        assertEquals(0.5, MatchScorer.recency(336.0), 1e-9)
+        assertEquals(0.25, MatchScorer.recency(672.0), 1e-9)
         assertEquals(1.0, MatchScorer.recency(-5.0), 1e-9)
+    }
+
+    @Test
+    fun `eligible listings have no blocked badge`() {
+        val result = MatchScorer.score(HardGates(), signals())
+        assertTrue(result.eligible)
+        assertTrue(result.blockers.isEmpty())
+        assertEquals(null, result.blockedBadge)
     }
 
     @Test

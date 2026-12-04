@@ -39,6 +39,20 @@ class ExperienceMathTest {
     }
 
     @Test
+    fun `summarize exposes gaps as context not as a score penalty`() {
+        val summary = ExperienceMath.summarize(
+            listOf(
+                ExperienceInterval(MonthIndex(2018, 1), MonthIndex(2019, 1)),
+                ExperienceInterval(MonthIndex(2020, 6), MonthIndex(2021, 6)),
+            ),
+        )
+        assertEquals(1, summary.gaps.size)
+        assertEquals(16, summary.gaps.single().months)
+        // The summary is informational; it carries no deduction or penalty field.
+        assertEquals(2, summary.mergedIntervals.size)
+    }
+
+    @Test
     fun `short gaps are ignored`() {
         val gaps = ExperienceMath.gaps(
             listOf(

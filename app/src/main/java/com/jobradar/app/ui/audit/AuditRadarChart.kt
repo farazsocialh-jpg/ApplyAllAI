@@ -11,12 +11,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jobradar.app.ui.theme.MonoTextStyle
 import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.core.audit.AuditPillar
 import com.jobradar.core.audit.PillarScore
@@ -47,7 +47,7 @@ fun AuditRadarChart(
     val resolvedInk = inkColor ?: MaterialTheme.colorScheme.onBackground
     val resolvedGrid = gridColor ?: MaterialTheme.colorScheme.outline
     val measurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = resolvedInk)
+    val labelStyle = MonoTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = resolvedInk)
     Canvas(modifier = modifier.fillMaxWidth().height(260.dp)) {
         val topInset = 6.dp.toPx()
         val labelInset = 34.dp.toPx()

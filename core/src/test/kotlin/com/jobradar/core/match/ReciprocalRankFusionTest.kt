@@ -7,6 +7,7 @@ class ReciprocalRankFusionTest {
 
     @Test
     fun `fuses with k equals sixty and one based ranks`() {
+        assertEquals(60, ReciprocalRankFusion.K)
         val fused = ReciprocalRankFusion.fuse(
             listOf(
                 WeightedRanking(1.0, listOf("a", "b")),

@@ -46,6 +46,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     val extras = LocalRadarColors.current
     var confirmDelete by remember { mutableStateOf(false) }
     var deletePhrase by remember { mutableStateOf("") }
+    var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
 
     BackHandler { vm.closeSettings() }
 
@@ -105,6 +106,30 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         onValueChange = vm::setFontScale,
                         valueRange = 0.85f..1.3f,
                         steps = 8,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Backend import service", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = apiUrl,
+                        onValueChange = { apiUrl = it },
+                        label = { Text("API base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.setApiBaseUrl(apiUrl) }) { Text("Save URL") }
+                        TextButton(onClick = {
+                            apiUrl = com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL
+                            vm.setApiBaseUrl(apiUrl)
+                        }) { Text("Use emulator default") }
+                    }
+                    Text(
+                        "Only http(s) origins are accepted. With no reachable service, CV import " +
+                            "falls back to pasted text or manual entry; listings stay demo fixtures.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
                     )
                 }
 

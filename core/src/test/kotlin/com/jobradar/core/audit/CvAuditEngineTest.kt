@@ -59,19 +59,36 @@ class CvAuditEngineTest {
     }
 
     @Test
-    fun `impact uses the 60 percent metric target`() {
-        // 2 quantified => 2 / (0.6 * 10) = 0.333… => 30 * 0.333… = 10
+    fun `impact uses the 35 percent metric target`() {
+        // 2 quantified => 2 / (0.35 * 10) = 0.5714… => 30 * 0.5714… = 17.142857…
         val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 2)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
-        assertEquals(30.0 * 2.0 / 6.0, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+        assertEquals(30.0 * 2.0 / 3.5, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+        assertEquals(0.35, CvAuditEngine.IMPACT_METRIC_RATIO, 1e-9)
     }
 
     @Test
-    fun `impact reaches full credit at the 60 percent target`() {
-        // 6 of 10 bullets carry a metric, which clears 0.6 * 10 = 6.
-        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 6)
+    fun `impact reaches full credit at the 35 percent target`() {
+        // 4 of 10 bullets carry a metric, which clears 0.35 * 10 = 3.5.
+        val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 4)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
         assertEquals(30.0, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+    }
+
+    @Test
+    fun `scope and stakeholder bullets earn half credit without a metric`() {
+        // 4 scope-only bullets count as 4 * 0.5 = 2 quantified bullets.
+        val impact = ImpactSignals(
+            totalBullets = 10,
+            quantifiedBullets = 0,
+            scopeOrStakeholderBullets = 4,
+        )
+        val pillar = CvAuditEngine.score(cleanSignals().copy(impact = impact))
+            .pillar(AuditPillar.QUANTIFIABLE_IMPACT)
+        assertEquals(30.0 * 2.0 / 3.5, pillar.score, 1e-6)
+        assertTrue(pillar.score > 0.0)
+        assertTrue(pillar.deductions.any { it.reason.contains("target 35%") })
+        assertTrue(pillar.deductions.any { it.reason.contains("half credit") })
     }
 
     @Test
@@ -91,6 +108,7 @@ class CvAuditEngineTest {
 
     @Test
     fun `market fit decays with the 36 month half life`() {
+        assertEquals(36.0, MarketFitSignals(emptyList(), emptyMap()).halfLifeMonths, 1e-9)
         val signals = MarketFitSignals(
             demandSkills = listOf("kotlin", "postgresql"),
             lastUsedMonthsAgo = mapOf("kotlin" to 0, "postgresql" to 36),

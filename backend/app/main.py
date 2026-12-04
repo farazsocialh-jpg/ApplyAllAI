@@ -1,0 +1,269 @@
+"""Modular FastAPI application.
+
+FastAPI is imported lazily inside ``create_app()`` so the pure helpers and the
+service modules remain importable in a minimal environment (only pydantic and
+pytest installed).  Deploy with::
+
+    uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+
+Logging never includes CV text, names, e-mails, phone numbers or filenames.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from contextvars import ContextVar
+from typing import Any
+
+from .http_helpers import (
+    FileValidationError,
+    IdempotencyStore,
+    SSRFError,
+    assert_public_url,
+    check_optimistic_concurrency,
+    compute_etag,
+    etag_weak_match,
+    new_correlation_id,
+    safe_log_fields,
+    valid_correlation_id,
+    validate_upload,
+)
+from .services.cv_parser import CvEnsembleParser
+from .services.discovery import SPECS, scan
+
+logger = logging.getLogger("applyallai.api")
+
+#: Correlation ID for the current request (never contains user data).
+correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")
+
+idempotency_store = IdempotencyStore()
+parser = CvEnsembleParser()
+
+# In-memory ETag bookkeeping for the single current profile version.  In a
+# multi-worker deployment back this with Redis / a version column in Postgres.
+_CURRENT_PROFILE_ETAG: dict[str, str] = {}
+_PROFILE_SCOPE = "profile:current"
+
+_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_ETAG_JSON = dict(sort_keys=True, separators=(",", ":"))
+
+
+def request_etag(body: Any) -> str:
+    """ETag helper for a JSON body."""
+    return compute_etag(json.dumps(body, **_ETAG_JSON))
+
+
+def assert_not_modified(if_none_match: str | None, etag: str) -> bool:
+    """True when the client already has the current representation."""
+    return etag_weak_match(if_none_match, etag)
+
+
+def idempotent(scope: str, key: str | None, producer: Any) -> tuple[int, Any, str, bool]:
+    """Run ``producer`` once per Idempotency-Key within the TTL.
+
+    Returns ``(status_code, body, etag, replayed)``.  Only non-PII metadata is
+    logged.
+    """
+    if not key:
+        body, status = producer()
+        return status, body, request_etag(body), False
+
+    existing = idempotency_store.get(scope, key)
+    if existing is not None:
+        return existing.status_code, existing.body, existing.etag, True
+    if not idempotency_store.reserve(scope, key):
+        raise _http_conflict("duplicate in-flight request")
+    try:
+        body, status = producer()
+        etag = request_etag(body)
+        idempotency_store.put(scope, key, etag=etag, status_code=status, body=body)
+        return status, body, etag, False
+    except Exception:
+        idempotency_store.release(scope, key)
+        raise
+
+
+def _http_conflict(message: str) -> Exception:
+    """Create an HTTPException lazily without importing fastapi at module load."""
+    from fastapi import HTTPException  # lazy
+
+    return HTTPException(status_code=409, detail=message)
+
+
+def guard_source_url(url: str, connector: str) -> str:
+    """SSRF guard utility: validate an external source URL before any fetch."""
+    spec = SPECS.get(connector)
+    hosts = frozenset({spec.host}) if spec else None
+    return assert_public_url(url, allowed_hosts=hosts)
+
+
+def create_app() -> Any:
+    """Build the FastAPI application. Imports FastAPI only when called."""
+    from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+
+    app = FastAPI(
+        title="ApplyAllAI Backend",
+        version="0.1.0",
+        docs_url="/api/v1/docs",
+        openapi_url="/api/v1/openapi.json",
+    )
+
+    @app.middleware("http")
+    async def correlation_middleware(request: Request, call_next: Any) -> Response:
+        incoming = request.headers.get("x-correlation-id")
+        cid = incoming if valid_correlation_id(incoming) else new_correlation_id()
+        token = correlation_id_var.set(cid)
+        started = time.monotonic()
+        response: Response | None = None
+        try:
+            response = await call_next(request)
+            return response
+        finally:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            if response is not None:
+                response.headers["X-Correlation-ID"] = cid
+            logger.info(
+                "request_complete",
+                extra=safe_log_fields(
+                    correlation_id=cid,
+                    method=request.method,
+                    path=request.url.path,
+                    status_code=response.status_code if response is not None else 500,
+                    duration_ms=duration_ms,
+                ),
+            )
+            correlation_id_var.reset(token)
+
+    @app.get("/api/v1/health")
+    async def health() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.post("/api/v1/profiles/import")
+    async def import_profile(
+        request: Request,
+        file: UploadFile | None = File(default=None),
+        raw_text: str | None = Form(default=None),
+    ) -> Response:
+        key = request.headers.get("idempotency-key")
+
+        # Resolve a JSON body before entering the synchronous producer: async
+        # awaits are not allowed inside it.
+        json_text: str | None = None
+        if file is None and raw_text is None:
+            try:
+                payload = await request.json()
+            except Exception:  # noqa: BLE001 - malformed JSON handled below
+                payload = None
+            if isinstance(payload, dict):
+                candidate = payload.get("raw_text")
+                if isinstance(candidate, str):
+                    json_text = candidate
+
+        def producer() -> tuple[dict[str, Any], int]:
+            if file is not None:
+                data = _read_upload_sync(file)
+                try:
+                    validated = validate_upload(
+                        filename=file.filename,
+                        content_type=file.content_type,
+                        data=data,
+                        max_bytes=_MAX_UPLOAD_BYTES,
+                    )
+                except FileValidationError as exc:
+                    raise HTTPException(status_code=415, detail=str(exc)) from exc
+                if validated.kind == "pdf":
+                    result = parser.parse(pdf_bytes=data)
+                else:
+                    result = parser.parse(docx_bytes=data)
+            else:
+                text = raw_text if raw_text is not None else json_text
+                if not isinstance(text, str) or not text.strip():
+                    raise HTTPException(status_code=400, detail="raw_text or file is required")
+                if len(text.encode("utf-8")) > _MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="text too large")
+                text = text[: _MAX_UPLOAD_BYTES]
+                result = parser.parse(raw_text=text)
+            return result.as_dict(), 200
+
+        status, body, etag, replayed = idempotent("profiles:import", key, producer)
+
+        if status == 200 and assert_not_modified(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers={"ETag": etag})
+
+        if status == 200:
+            current = _CURRENT_PROFILE_ETAG.get(_PROFILE_SCOPE)
+            if_match = request.headers.get("if-match")
+            if current and if_match and not check_optimistic_concurrency(if_match, current):
+                raise HTTPException(status_code=412, detail="profile version conflict")
+            _CURRENT_PROFILE_ETAG[_PROFILE_SCOPE] = etag
+
+        logger.info(
+            "profile_import",
+            extra=safe_log_fields(
+                correlation_id=correlation_id_var.get(),
+                status_code=status,
+                idempotency_replayed=replayed,
+                engine=body.get("diagnostics", {}).get("engine") if isinstance(body, dict) else None,
+                llm_structured=body.get("diagnostics", {}).get("llm_structured") if isinstance(body, dict) else None,
+            ),
+        )
+        return Response(
+            content=json.dumps(body, **_ETAG_JSON),
+            status_code=status,
+            media_type="application/json",
+            headers={"ETag": etag},
+        )
+
+    @app.post("/api/v1/discovery/scan")
+    async def discovery_scan(request: Request, connector: str, board: str) -> dict[str, Any]:
+        if connector not in SPECS:
+            raise HTTPException(status_code=400, detail="unknown connector")
+        endpoint = SPECS[connector].endpoint.format(slug=board)
+        try:
+            guard_source_url(endpoint, connector)
+        except SSRFError as exc:
+            raise HTTPException(status_code=400, detail="source_url rejected") from exc
+        try:
+            result = scan(connector, board)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid board") from exc
+        return result.as_dict()
+
+    @app.get("/api/v1/discovery/url-check")
+    async def url_check(source_url: str, connector: str) -> dict[str, bool]:
+        """Expose the SSRF guard for diagnostics (never fetches the URL)."""
+        try:
+            guard_source_url(source_url, connector)
+        except SSRFError as exc:
+            raise HTTPException(status_code=400, detail="source_url rejected") from exc
+        return {"allowed": True}
+
+    return app
+
+
+# ---------------------------------------------------------------------------
+# Small sync helpers used inside the async endpoint
+# ---------------------------------------------------------------------------
+
+
+def _read_upload_sync(upload: Any) -> bytes:
+    """Read an UploadFile's bytes; kept separate for easy test fakes."""
+    data = upload.file.read()
+    return data if isinstance(data, bytes) else bytes(data)
+
+
+async def await_request_json(request: Any) -> dict[str, Any]:
+    """Read and validate a JSON request body (no fastapi import)."""
+    payload = await request.json()
+    if not isinstance(payload, dict):
+        raise ValueError("expected a JSON object")
+    return payload
+
+
+try:  # pragma: no cover - exercised only when FastAPI is installed
+    app = create_app()
+except ImportError:  # pragma: no cover - minimal test environment
+    app = None

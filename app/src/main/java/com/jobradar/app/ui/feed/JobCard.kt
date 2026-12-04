@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
@@ -78,6 +79,28 @@ fun TrustPill(trust: TrustAssessment, modifier: Modifier = Modifier) {
     }
 }
 
+/** Blocked-state badge, following the same icon + text pill pattern as TrustPill. */
+@Composable
+fun BlockedPill(badge: String, modifier: Modifier = Modifier) {
+    val danger = LocalRadarColors.current.danger
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(danger.copy(alpha = 0.14f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(Icons.Filled.Warning, contentDescription = null, modifier = Modifier.size(12.dp), tint = danger)
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall,
+                color = danger,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
 @Composable
 fun MatchDnaStrip(dna: MatchDna, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -121,8 +144,9 @@ fun MatchScoreBadge(percent: Int, blocked: Boolean = false, modifier: Modifier =
         horizontalAlignment = Alignment.End,
     ) {
         Text(
-            text = if (blocked) "—" else "$percent%",
-            style = MaterialTheme.typography.headlineSmall,
+            // The suitability score is retained even when a hard gate blocks the role.
+            text = "$percent%",
+            style = MaterialTheme.typography.headlineSmall.merge(MonoTextStyle),
             fontWeight = FontWeight.Bold,
             color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurface,
         )
@@ -222,7 +246,7 @@ fun JobCard(
                             )
                             Text(
                                 "${draft.fitAfter} Fit Estimate · tap to review before applying",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.merge(MonoTextStyle),
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                         }
@@ -231,13 +255,7 @@ fun JobCard(
                 }
             }
 
-            if (!ranked.score.eligible) {
-                Text(
-                    "Blocked: ${ranked.score.blockers.joinToString(", ")}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LocalRadarColors.current.danger,
-                )
-            }
+            ranked.score.blockedBadge?.let { BlockedPill(badge = it) }
             if (applied) {
                 Text("Applied", style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.success)
             }

@@ -28,7 +28,8 @@ data class TemplateValidation(
     val passes: Boolean,
     val findings: List<TemplateFinding>,
 ) {
-    val label: String get() = if (passes) "Passed internal parser checks" else "Issues found by internal parser checks"
+    /** Never claims a pass; structural checks are always reported as tested, with findings. */
+    val label: String get() = "Tested against internal parser checks"
 }
 
 /**

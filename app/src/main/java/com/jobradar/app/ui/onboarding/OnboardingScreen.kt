@@ -23,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -56,14 +57,13 @@ import com.jobradar.core.audit.AuditPillar
 private val stepTitles = listOf(
     "Welcome",
     "Account",
-    "Persona",
-    "Career history",
-    "Parse",
-    "Review",
-    "Confirm",
-    "Baseline audit",
+    "CV Import",
+    "Parse & Diagnose",
+    "Structured Review",
+    "Suggested Persona",
+    "Baseline Audit",
     "Preferences",
-    "Initial radar",
+    "Radar",
 )
 
 @Composable
@@ -100,13 +100,12 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
             when (draft.step) {
                 0 -> WelcomeStep()
                 1 -> AccountStep(draft, vm)
-                2 -> PersonaStep(draft, vm)
-                3 -> HistoryStep(draft, vm)
-                4 -> ParseStep(draft, vm)
-                5 -> ReviewStep(draft, vm)
-                6 -> ConfirmStep(state)
-                7 -> AuditStep(state)
-                8 -> PreferencesStep(draft, vm)
+                2 -> CvImportStep(state, draft, vm)
+                3 -> ParseDiagnoseStep(draft, vm)
+                4 -> ReviewStep(draft, vm)
+                5 -> PersonaSuggestionStep(state, draft, vm)
+                6 -> AuditStep(state)
+                7 -> PreferencesStep(draft, vm)
                 else -> InitialFeedStep(state)
             }
             Box(Modifier.height(4.dp))
@@ -120,7 +119,7 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (draft.step > 0 && !draft.parseRunning) {
+            if (draft.step > 0 && draft.parseStatus != "parsing") {
                 TextButton(onClick = vm::backStep) { Text("Back") }
             }
             Button(
@@ -131,10 +130,12 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
                 Text(
                     when (draft.step) {
                         0 -> "Start"
-                        3 -> "Parse & diagnose"
-                        5 -> "Confirm Master Profile v1"
-                        7 -> "Continue"
-                        9 -> "Enter Radar"
+                        2 -> "Parse & diagnose"
+                        3 -> "Review extracted profile"
+                        4 -> "Suggest persona"
+                        5 -> "Confirm & run audit"
+                        7 -> "Open radar"
+                        8 -> "Enter radar"
                         else -> "Continue"
                     },
                 )
@@ -218,8 +219,166 @@ private fun AccountStep(draft: OnboardingDraft, vm: RadarViewModel) {
 }
 
 @Composable
-private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
-    StepTitle("First career persona", "Hard exclusions here are applied before ranking, so excluded jobs never reach the feed.")
+private fun CvImportStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarViewModel) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val extras = LocalRadarColors.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "cv"
+        val mime = resolver.getType(uri)?.lowercase().orEmpty()
+        val allowed = mime in setOf(
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "text/plain", "text/markdown",
+        ) || name.endsWith(".pdf", ignoreCase = true) ||
+            name.endsWith(".docx", ignoreCase = true) ||
+            name.endsWith(".txt", ignoreCase = true) ||
+            name.endsWith(".md", ignoreCase = true)
+        if (!allowed) {
+            android.widget.Toast.makeText(
+                context,
+                "Use a PDF, DOCX, TXT or MD file.",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            return@rememberLauncherForActivityResult
+        }
+        val bytes = runCatching {
+            resolver.openInputStream(uri)?.use { stream -> stream.readBytes() }
+        }.getOrNull()
+        if (bytes == null) {
+            android.widget.Toast.makeText(
+                context,
+                "That file could not be read. Paste the CV text instead.",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            return@rememberLauncherForActivityResult
+        }
+        vm.importCvFile(bytes, name, mime)
+    }
+
+    StepTitle(
+        "Import your career history",
+        "Upload a CV for real backend parsing, paste text for local parsing, or enter details manually. " +
+            "No role, city, salary or sample text is pre-filled.",
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = {
+                launcher.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "text/plain", "text/markdown",
+                    ),
+                )
+            },
+        ) { Text("Upload PDF / DOCX") }
+        OutlinedButton(onClick = vm::loadSample) { Text("Load sample") }
+    }
+    TextButton(onClick = vm::buildManually) { Text("Build manually instead") }
+    OutlinedTextField(
+        value = draft.cvText,
+        onValueChange = { value -> vm.updateOnboarding { it.copy(cvText = value, importSource = "pasted") } },
+        label = { Text("Paste CV text") },
+        supportingText = { Text("Section headings such as Experience and Education improve the local parse.") },
+        modifier = Modifier.fillMaxWidth().height(240.dp),
+    )
+    if (draft.uploadedFileName.isNotBlank()) {
+        Text("Selected file: ${draft.uploadedFileName}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+    }
+    Text(
+        "Import service: ${state.apiBaseUrl} · configure this in Settings. " +
+            "If the service is offline, paste text or build manually; no fake parse stage is shown.",
+        style = MaterialTheme.typography.labelSmall,
+        color = extras.muted,
+    )
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun ChipRow(
+    label: String,
+    options: List<String>,
+    multi: Boolean = false,
+    selected: Set<String> = emptySet(),
+    selectedValue: String? = null,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            options.forEach { option ->
+                FilterChip(
+                    selected = if (multi) option in selected else option == selectedValue,
+                    onClick = { onSelect(option) },
+                    label = { Text(option) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParseDiagnoseStep(draft: OnboardingDraft, vm: RadarViewModel) {
+    val extras = LocalRadarColors.current
+    StepTitle(
+        "Parse & diagnose",
+        "Real parser status only. No timed progress bar and no invented stages; " +
+            "diagnostics tell you exactly what the parser could and could not see.",
+    )
+    when (draft.parseStatus) {
+        "parsing" -> Text(
+            "Uploading and parsing: ${draft.parseStageLabel.ifBlank { "contacting the import service" }}",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        "error" -> {
+            Text("Import failed: ${draft.parseError}", style = MaterialTheme.typography.bodyMedium, color = extras.danger)
+            Text(
+                "You can still paste CV text and parse it locally, or enter the profile manually.",
+                style = MaterialTheme.typography.labelSmall,
+                color = extras.muted,
+            )
+            TextButton(onClick = vm::startParse) { Text("Parse pasted text locally") }
+        }
+        "done" -> Text("Complete: ${draft.parseStageLabel}", style = MaterialTheme.typography.bodyMedium)
+        else -> Text("Nothing has been parsed yet. Go back and import or paste a CV.", style = MaterialTheme.typography.bodyMedium)
+    }
+    if (draft.backendStatus.isNotBlank()) {
+        Text("Backend status: ${draft.backendStatus}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+    }
+    if (draft.backendStage.isNotBlank()) {
+        Text("Backend stage: ${draft.backendStage}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+    }
+    if (draft.parseStatus == "parsing") {
+        TextButton(onClick = vm::cancelParse) { Text("Cancel import") }
+    }
+    draft.diagnostics.forEach { line ->
+        Text("• $line", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+    }
+    Text(
+        "Pasted text cannot reveal scanned pages or scrambled columns; use the self-checks in Structured Review.",
+        style = MaterialTheme.typography.labelSmall,
+        color = extras.muted,
+    )
+}
+
+@Composable
+private fun PersonaSuggestionStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarViewModel) {
+    val extras = LocalRadarColors.current
+    StepTitle(
+        "Suggested persona",
+        "Inferred from confirmed roles, location and explicit currency clues. " +
+            "Nothing is pre-filled from a hardcoded developer/city template.",
+    )
+    state.profile?.let { profile ->
+        Text(
+            "Based on ${profile.experiences.size} dated role(s), ${profile.bullets.size} bullet(s) " +
+                "and ${profile.skills.size} confirmed skill(s).",
+            style = MaterialTheme.typography.labelSmall,
+            color = extras.muted,
+        )
+    }
     OutlinedTextField(
         value = draft.targetTitles,
         onValueChange = { value -> vm.updateOnboarding { it.copy(targetTitles = value) } },
@@ -251,10 +410,19 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
     OutlinedTextField(
         value = draft.salaryFloor,
         onValueChange = { value -> vm.updateOnboarding { it.copy(salaryFloor = value.filter { c -> c.isDigit() }) } },
-        label = { Text("Salary floor (EUR / year)") },
+        label = { Text("Salary floor (${draft.currency} / year)") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+        if (draft.currencyAssumed) {
+            "Currency is an assumption (${draft.currency}) because no currency symbol was found."
+        } else {
+            "Currency ${draft.currency} was inferred from a symbol in your CV."
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = extras.muted,
     )
     OutlinedTextField(
         value = draft.exclusions,
@@ -265,110 +433,61 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun ChipRow(
-    label: String,
-    options: List<String>,
-    multi: Boolean = false,
-    selected: Set<String> = emptySet(),
-    selectedValue: String? = null,
-    onSelect: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            options.forEach { option ->
-                FilterChip(
-                    selected = if (multi) option in selected else option == selectedValue,
-                    onClick = { onSelect(option) },
-                    label = { Text(option) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HistoryStep(draft: OnboardingDraft, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val resolver = context.contentResolver
-        val name = uri.lastPathSegment.orEmpty().lowercase()
-        val mime = resolver.getType(uri).orEmpty().lowercase()
-        val isText = mime == "text/plain" || mime == "text/markdown" ||
-            name.endsWith(".txt") || name.endsWith(".md")
-        if (isText) {
-            runCatching {
-                resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { text ->
-                vm.updateOnboarding { it.copy(cvText = text) }
-                vm.startParse()
-            }
-        } else {
-            // PDF/DOCX are offered because the server-side parser is specified,
-            // but this increment only reads plain text. Tell the user instead of
-            // silently leaving the field unchanged.
-            android.widget.Toast.makeText(
-                context,
-                "PDF/DOCX parsing arrives with the server pipeline. Paste your CV text for now.",
-                android.widget.Toast.LENGTH_LONG,
-            ).show()
-        }
-    }
-    StepTitle(
-        "Career history",
-        "Paste your CV text, or build the profile manually in the next screen. " +
-            "PDF/DOCX parsing runs server-side; this increment analyses pasted text locally.",
-    )
-    OutlinedTextField(
-        value = draft.cvText,
-        onValueChange = { value -> vm.updateOnboarding { it.copy(cvText = value) } },
-        label = { Text("One bullet per line") },
-        modifier = Modifier.fillMaxWidth().height(300.dp),
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { launcher.launch(arrayOf("text/plain", "text/markdown", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) {
-            Text("Upload CV")
-        }
-        TextButton(onClick = { vm.goToStep(5) }) { Text("Build profile manually") }
-    }
-    Text(
-        "Sample text is pre-filled and labelled as sample; replace it with your own bullets.",
-        style = MaterialTheme.typography.labelSmall,
-        color = extras.muted,
-    )
-}
-
-@Composable
-private fun ParseStep(draft: OnboardingDraft, vm: RadarViewModel) {
-    StepTitle("Parse & diagnose", "Local text analysis now; the layout-aware PDF/DOCX pipeline is the backend increment.")
-    LinearProgressIndicator(
-        progress = { draft.parseProgress },
-        modifier = Modifier.fillMaxWidth().height(6.dp),
-        color = SignalLime,
-        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-    )
-    Text(draft.parseStageLabel.ifBlank { "Preparing…" }, style = MaterialTheme.typography.bodyMedium)
-    Button(onClick = vm::cancelParse) { Text("Cancel") }
-    Text(
-        "Scanned pages, scrambled columns and hidden text are not detectable from pasted text — " +
-            "use the self-check toggles on the review screen.",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
 private fun ReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
     val review = draft.review
-    StepTitle("Profile review", "Correct anything the parse got wrong. Everything saved here is provenance=user-confirmed.")
+    StepTitle(
+        "Structured profile review",
+        "Every value here is provenance=user-confirmed. Nothing is a raw header line, and no " +
+            "skill or metric is added unless it came from your CV or your answer.",
+    )
+    draft.diagnostics.forEach { line ->
+        Text("• $line", style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.muted)
+    }
+    OutlinedTextField(
+        value = review.fullName,
+        onValueChange = { value -> vm.updateReview { it.copy(fullName = value) } },
+        label = { Text("Full name") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
     OutlinedTextField(
         value = review.contactEmail,
         onValueChange = { value -> vm.updateReview { it.copy(contactEmail = value) } },
         label = { Text("Contact email") },
         singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.phone,
+        onValueChange = { value -> vm.updateReview { it.copy(phone = value) } },
+        label = { Text("Phone") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.location,
+        onValueChange = { value -> vm.updateReview { it.copy(location = value) } },
+        label = { Text("Location") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.linkedinUrl,
+        onValueChange = { value -> vm.updateReview { it.copy(linkedinUrl = value) } },
+        label = { Text("LinkedIn URL") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.summary,
+        onValueChange = { value -> vm.updateReview { it.copy(summary = value) } },
+        label = { Text("Professional summary") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = review.skills,
+        onValueChange = { value -> vm.updateReview { it.copy(skills = value) } },
+        label = { Text("Normalised skills (comma separated)") },
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedTextField(

@@ -95,6 +95,9 @@ object RadarRanker {
                 return@mapNotNull null
             }
 
+            // Hard gates mark the listing; they never remove it from the ranked feed.
+            // MatchScoring keeps the blended suitability score and exposes blockers +
+            // blockedBadge so the card can render blocked roles separately.
             val gates = HardGates(
                 visaRequirementMet = listing.visaSponsorship || !profile.needsSponsorship,
                 mandatoryLicenseMet = !listing.requiresLicense || profile.holdsLicense,
@@ -132,6 +135,7 @@ object RadarRanker {
                 else append("Adjacent to your persona")
                 append(" · ")
                 append(trust.status.label)
+                score.blockedBadge?.let { append(" · ").append(it) }
             }
 
             val ranked = RankedListing(

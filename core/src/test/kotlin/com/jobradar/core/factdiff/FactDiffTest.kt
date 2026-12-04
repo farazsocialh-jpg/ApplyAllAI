@@ -65,4 +65,54 @@ class FactDiffTest {
         assertTrue(result.rejected.any { it.kind == ClaimKind.CAUSAL })
         assertTrue(result.questions.any { it.claim == "because" })
     }
+
+    @Test
+    fun `engineering and BI analytics tools are both recognised case insensitively`() {
+        val tools = ClaimExtractor.claims(
+            "Used Kafka and Power BI with Tableau, Looker, Excel, Qlik and SAS",
+        ).filter { it.kind == ClaimKind.TOOL }.map { it.normalized }.toSet()
+        assertTrue(
+            tools.containsAll(
+                setOf("kafka", "powerbi", "tableau", "looker", "excel", "qlik", "sas"),
+            ),
+        )
+    }
+
+    @Test
+    fun `power bi phrase variants normalise to the same tool`() {
+        listOf("Built Power BI dashboards", "Built powerbi dashboards", "Built POWER BI dashboards").forEach { text ->
+            val tool = ClaimExtractor.claims(text).single { it.kind == ClaimKind.TOOL && it.normalized == "powerbi" }
+            assertEquals("powerbi", tool.normalized)
+        }
+        assertEquals(
+            1,
+            ClaimExtractor.claims("Built Power BI dashboards")
+                .count { it.kind == ClaimKind.TOOL && it.normalized == "powerbi" },
+        )
+    }
+
+    @Test
+    fun `a grounded BI tool passes both stages while an unsupported one is questioned`() {
+        val grounded = FactDiffGuard.verify(
+            "Built dashboards in Power BI",
+            listOf("Built dashboards in Power BI"),
+        )
+        assertTrue(grounded.supported)
+        assertTrue(grounded.questions.isEmpty())
+
+        val invented = verify("Built billing dashboards in Power BI")
+        assertFalse(invented.supported)
+        assertTrue(invented.rejected.any { it.kind == ClaimKind.TOOL && it.value == "Power BI" })
+        assertTrue(invented.questions.any { it.claim == "Power BI" })
+    }
+
+    @Test
+    fun `unsupported metric and causal claims are routed to clarification questions`() {
+        val result = verify("Cut latency by 55% because of caching")
+        assertFalse(result.supported)
+        assertTrue(result.rejected.any { it.kind == ClaimKind.NUMBER && it.value == "55%" })
+        assertTrue(result.questions.any { it.claim == "55%" })
+        assertTrue(result.rejected.any { it.kind == ClaimKind.CAUSAL })
+        assertTrue(result.questions.any { it.claim == "because" })
+    }
 }
