@@ -2,6 +2,8 @@ package com.jobradar.app.ui.onboarding
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,9 +23,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +68,7 @@ private val stepTitles = listOf(
 fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
     val draft = state.onboarding
     val extras = LocalRadarColors.current
+    androidx.activity.compose.BackHandler { vm.backStep() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -93,7 +100,7 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
                 1 -> AccountStep(draft, vm)
                 2 -> PersonaStep(draft, vm)
                 3 -> HistoryStep(draft, vm)
-                4 -> ParseStep(draft)
+                4 -> ParseStep(draft, vm)
                 5 -> ReviewStep(draft, vm)
                 6 -> ConfirmStep(state)
                 7 -> AuditStep(state)
@@ -217,7 +224,7 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
         label = { Text("Target titles (comma separated)") },
         modifier = Modifier.fillMaxWidth(),
     )
-    ChipRow("Seniority", listOf("Junior", "Mid", "Senior", "Staff", "Lead")) { value ->
+    ChipRow("Seniority", listOf("Junior", "Mid", "Senior", "Staff", "Lead"), selectedValue = draft.seniority) { value ->
         vm.updateOnboarding { it.copy(seniority = value) }
     }
     OutlinedTextField(
@@ -227,7 +234,7 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    ChipRow("Work mode", listOf("Remote", "Hybrid", "On-site")) { value ->
+    ChipRow("Work mode", listOf("Remote", "Hybrid", "On-site"), selectedValue = draft.workMode) { value ->
         vm.updateOnboarding { it.copy(workMode = value) }
     }
     ChipRow(
@@ -256,19 +263,21 @@ private fun PersonaStep(draft: OnboardingDraft, vm: RadarViewModel) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun ChipRow(
     label: String,
     options: List<String>,
     multi: Boolean = false,
     selected: Set<String> = emptySet(),
+    selectedValue: String? = null,
     onSelect: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             options.forEach { option ->
                 FilterChip(
-                    selected = if (multi) option in selected else false,
+                    selected = if (multi) option in selected else option == selectedValue,
                     onClick = { onSelect(option) },
                     label = { Text(option) },
                 )
@@ -280,6 +289,22 @@ private fun ChipRow(
 @Composable
 private fun HistoryStep(draft: OnboardingDraft, vm: RadarViewModel) {
     val extras = LocalRadarColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        val name = uri.lastPathSegment.orEmpty().lowercase()
+        if (name.endsWith(".txt") || name.endsWith(".md")) {
+            runCatching {
+                resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { text ->
+                vm.updateOnboarding { it.copy(cvText = text) }
+                vm.startParse()
+            }
+        } else {
+            vm.updateOnboarding { it.copy(cvText = it.cvText) }
+        }
+    }
     StepTitle(
         "Career history",
         "Paste your CV text, or build the profile manually in the next screen. " +
@@ -291,6 +316,12 @@ private fun HistoryStep(draft: OnboardingDraft, vm: RadarViewModel) {
         label = { Text("One bullet per line") },
         modifier = Modifier.fillMaxWidth().height(300.dp),
     )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { launcher.launch(arrayOf("text/plain", "text/markdown", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) }) {
+            Text("Upload CV")
+        }
+        TextButton(onClick = { vm.goToStep(5) }) { Text("Build profile manually") }
+    }
     Text(
         "Sample text is pre-filled and labelled as sample; replace it with your own bullets.",
         style = MaterialTheme.typography.labelSmall,
@@ -299,7 +330,7 @@ private fun HistoryStep(draft: OnboardingDraft, vm: RadarViewModel) {
 }
 
 @Composable
-private fun ParseStep(draft: OnboardingDraft) {
+private fun ParseStep(draft: OnboardingDraft, vm: RadarViewModel) {
     StepTitle("Parse & diagnose", "Local text analysis now; the layout-aware PDF/DOCX pipeline is the backend increment.")
     LinearProgressIndicator(
         progress = { draft.parseProgress },
@@ -308,6 +339,7 @@ private fun ParseStep(draft: OnboardingDraft) {
         trackColor = MaterialTheme.colorScheme.surfaceVariant,
     )
     Text(draft.parseStageLabel.ifBlank { "Preparing…" }, style = MaterialTheme.typography.bodyMedium)
+    Button(onClick = vm::cancelParse) { Text("Cancel") }
     Text(
         "Scanned pages, scrambled columns and hidden text are not detectable from pasted text — " +
             "use the self-check toggles on the review screen.",
@@ -505,6 +537,12 @@ private fun PreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
     Toggle("Radar notifications (First-Mover threshold)", draft.notifications) { value ->
         vm.updateOnboarding { it.copy(notifications = value) }
     }
+    Text("First-Mover alert threshold: ${(draft.firstMoverThreshold * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+    Slider(
+        value = draft.firstMoverThreshold,
+        onValueChange = { value -> vm.updateOnboarding { it.copy(firstMoverThreshold = value.coerceIn(0.7f, 0.95f)) } },
+        valueRange = 0.7f..0.95f,
+    )
     Toggle("Quiet hours", draft.quietHours) { value ->
         vm.updateOnboarding { it.copy(quietHours = value) }
     }
