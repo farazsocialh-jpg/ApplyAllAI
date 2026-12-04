@@ -146,7 +146,7 @@ private fun WelcomeStep() {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Broad discovery. No fabricated listings.", style = MaterialTheme.typography.displayMedium)
         Text(
-            "Personal Job Radar reads public ATS feeds and sitemaps, checks every listing's " +
+            "APPLYALLAI reads public ATS feeds and sitemaps, checks every listing's " +
                 "trust evidence, and ranks what is actually worth your time.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
