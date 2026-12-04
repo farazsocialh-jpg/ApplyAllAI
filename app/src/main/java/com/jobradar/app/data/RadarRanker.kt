@@ -7,6 +7,8 @@ import com.jobradar.core.match.HardGates
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScorer
 import com.jobradar.core.match.MatchSignals
+import com.jobradar.core.match.ReciprocalRankFusion
+import com.jobradar.core.match.WeightedRanking
 import com.jobradar.core.trust.FeedVisibility
 import com.jobradar.core.trust.TrustEngine
 
@@ -144,9 +146,18 @@ object RadarRanker {
                 FeedFilter.HIGH_MATCH -> ranked.percent >= 85
             }
             if (matchesFilter) ranked else null
-        }.sortedWith(
-            compareByDescending<RankedListing> { it.percent }.thenBy { it.listing.postedHoursAgo },
-        )
+        }.let { ranked ->
+            val byPercent = ranked.sortedByDescending { it.percent }.map { it.listing.id }
+            val byRecency = ranked.sortedBy { it.listing.postedHoursAgo }.map { it.listing.id }
+            val fused = ReciprocalRankFusion.fuse(
+                listOf(
+                    WeightedRanking(1.0, byPercent),
+                    WeightedRanking(0.5, byRecency),
+                ),
+            )
+            val rank = fused.mapIndexed { index, (id, _) -> id to index }.toMap()
+            ranked.sortedBy { rank[it.listing.id] ?: Int.MAX_VALUE }
+        }
     }
 
     private fun preferenceScore(listing: Listing, persona: Persona): Double {

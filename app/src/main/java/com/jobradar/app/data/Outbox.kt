@@ -51,7 +51,7 @@ interface OutboxDao {
         ExportRecordEntity::class,
     ],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
     abstract fun outboxDao(): OutboxDao
@@ -64,7 +64,6 @@ abstract class RadarDatabase : RoomDatabase() {
     companion object {
         fun build(context: Context): RadarDatabase =
             Room.databaseBuilder(context.applicationContext, RadarDatabase::class.java, "radar.db")
-                .fallbackToDestructiveMigration()
                 .build()
     }
 }
@@ -79,7 +78,12 @@ object OutboxTypes {
     const val APPLICATION_SKIPPED = "application_skipped"
 }
 
-data class Feedback(val saved: Set<String>, val dismissed: Map<String, String>)
+data class Feedback(
+    val saved: Set<String>,
+    val dismissed: Map<String, String>,
+    val reported: Set<String> = emptySet(),
+    val applied: Set<String> = emptySet(),
+)
 
 class OutboxRepository(private val dao: OutboxDao) {
 
@@ -98,15 +102,19 @@ class OutboxRepository(private val dao: OutboxDao) {
     suspend fun loadFeedback(): Feedback {
         val saved = linkedSetOf<String>()
         val dismissed = linkedMapOf<String, String>()
+        val reported = linkedSetOf<String>()
+        val applied = linkedSetOf<String>()
         dao.all().forEach { event ->
             when (event.type) {
                 OutboxTypes.SAVE -> saved.add(event.jobId)
                 OutboxTypes.UNSAVE -> saved.remove(event.jobId)
                 OutboxTypes.DISMISS -> dismissed[event.jobId] = event.reason ?: "Unspecified"
                 OutboxTypes.UNDO_DISMISS -> dismissed.remove(event.jobId)
+                OutboxTypes.REPORT -> reported.add(event.jobId)
+                OutboxTypes.APPLICATION_COMPLETED -> applied.add(event.jobId)
             }
         }
-        return Feedback(saved = saved, dismissed = dismissed)
+        return Feedback(saved = saved, dismissed = dismissed, reported = reported, applied = applied)
     }
 
     suspend fun pendingCount(): Int = dao.count()

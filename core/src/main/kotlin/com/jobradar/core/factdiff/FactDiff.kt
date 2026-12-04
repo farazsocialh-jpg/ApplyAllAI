@@ -75,7 +75,7 @@ object ClaimExtractor {
         "unblock", "helped", "help", "worked", "work", "responsible", "partnered", "partner",
         "collaborated", "collaborate", "established", "establish", "supported", "support",
         "section", "experience", "education", "skills", "summary", "profile", "employer", "role",
-        "current", "previous", "present", "recently", "today", "those", "there",
+        "current", "previous", "present", "recently", "today", "this", "those", "there",
     )
 
     private val TOOLS = setOf(
@@ -85,7 +85,8 @@ object ClaimExtractor {
         "iceberg", "pandas", "figma", "snowflake", "dbt", "airflow", "jenkins", "git", "linux",
         "sql", "nosql", "node", "nodejs", "spring", "django", "flask", "grpc", "kinesis",
         "datadog", "grafana", "prometheus", "temporal", "rabbitmq", "s3", "ecs", "eks", "helm",
-        "ansible", "openapi", "swagger", "jira", "confluence",
+        "ansible", "openapi", "swagger", "jira", "confluence", "tableau", "looker", "excel", "qlik",
+        "sas", "powerbi",
     )
 
     private val CACHE = java.util.concurrent.ConcurrentHashMap<String, List<ExtractedClaim>>()
@@ -142,7 +143,11 @@ object ClaimExtractor {
             }
         }
 
-        val result = claims.distinctBy { claim -> claim.kind to claim.normalized }
+        val result = claims.distinctBy { claim -> claim.kind to claim.normalized }.toMutableList()
+        val lower = text.lowercase()
+        if (lower.contains("power bi") && result.none { it.kind == ClaimKind.TOOL && it.normalized == "powerbi" }) {
+            result += ExtractedClaim("Power BI", "powerbi", ClaimKind.TOOL)
+        }
         CACHE[text] = result
         return result
     }
@@ -202,28 +207,65 @@ object FactDiffGuard {
             }
         }
 
-        // Stage (b): causal claims must be entailed by one evidence sentence that
-        // carries a causal connector and every entity the proposal sentence names.
+        // Stage (b): source-bullet entities in a single proposal sentence must
+        // co-occur in one source bullet (blocks recombining an action from Bullet 1
+        // with a metric/tool from Bullet 2). Causal links additionally require a
+        // causal connector in that same source bullet.
         ClaimExtractor.sentences(proposalText).forEach { sentence ->
-            val connector = ClaimExtractor.causalConnector(sentence) ?: return@forEach
             val entities = ClaimExtractor.sentenceEntities(sentence)
-            val supported = evidence.any { evidenceText ->
-                ClaimExtractor.hasCausalConnector(evidenceText) &&
-                    entities.all { entity -> entity in ClaimExtractor.sentenceEntities(evidenceText) }
+            if (entities.isEmpty()) return@forEach
+            val hasCausal = ClaimExtractor.causalConnector(sentence) != null
+            val connector = ClaimExtractor.causalConnector(sentence)
+            val sourceEntities = entities.filter { entity ->
+                sourceBullets.any { bullet -> entity in ClaimExtractor.sentenceEntities(bullet) }
             }
-            if (!supported) {
-                val claim = ExtractedClaim(connector, connector, ClaimKind.CAUSAL)
-                rejected += RejectedClaim(
-                    claim.value,
-                    claim.kind,
-                    "The causal link \"$connector\" is not stated in the source bullet or your answers.",
-                )
-                questions += ClarificationQuestion(
-                    id = "q-causal-${questions.size}",
-                    claim = connector,
-                    question = "The source bullet does not state that \"$connector\". " +
-                        "What did the evidence actually connect? Answer the fix question or remove the causal claim.",
-                )
+            if (sourceEntities.isNotEmpty()) {
+                val cooccur = sourceBullets.any { bullet ->
+                    val ev = ClaimExtractor.sentenceEntities(bullet)
+                    sourceEntities.all { it in ev } &&
+                        (!hasCausal || ClaimExtractor.hasCausalConnector(bullet))
+                }
+                if (!cooccur) {
+                    if (hasCausal && connector != null) {
+                        val claim = ExtractedClaim(connector, connector, ClaimKind.CAUSAL)
+                        rejected += RejectedClaim(
+                            claim.value,
+                            claim.kind,
+                            "The causal link \"$connector\" is not stated in the source bullet or your answers.",
+                        )
+                        questions += ClarificationQuestion(
+                            id = "q-causal-${questions.size}",
+                            claim = connector,
+                            question = "The source bullet does not state that \"$connector\". " +
+                                "What did the evidence actually connect? Answer the fix question or remove the causal claim.",
+                        )
+                    }
+                    sourceEntities.forEach { (kind, norm) ->
+                        val claim = ClaimExtractor.claims(proposalText)
+                            .firstOrNull { it.kind == kind && it.normalized == norm } ?: return@forEach
+                        reject(claim, "These entities are not stated together in any single source bullet.")
+                    }
+                }
+            }
+            // Causal claims that rely only on extra evidence still need a connector.
+            if (hasCausal && sourceEntities.isEmpty()) {
+                val causalSupported = evidence.any { evidenceText ->
+                    ClaimExtractor.hasCausalConnector(evidenceText)
+                }
+                if (!causalSupported && connector != null) {
+                    val claim = ExtractedClaim(connector, connector, ClaimKind.CAUSAL)
+                    rejected += RejectedClaim(
+                        claim.value,
+                        claim.kind,
+                        "The causal link \"$connector\" is not stated in the source bullet or your answers.",
+                    )
+                    questions += ClarificationQuestion(
+                        id = "q-causal-${questions.size}",
+                        claim = connector,
+                        question = "The source bullet does not state that \"$connector\". " +
+                            "What did the evidence actually connect? Answer the fix question or remove the causal claim.",
+                    )
+                }
             }
         }
 
