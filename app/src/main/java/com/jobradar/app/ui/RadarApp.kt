@@ -1,21 +1,48 @@
 package com.jobradar.app.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Modifier
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
+import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
+import com.jobradar.app.Stage
 import com.jobradar.app.ThemeChoice
+import com.jobradar.app.data.RadarTab
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.feed.RadarFeedScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
@@ -23,49 +50,210 @@ import com.jobradar.app.ui.onboarding.OnboardingScreen
 import com.jobradar.app.ui.settings.SettingsScreen
 import com.jobradar.app.ui.sniper.SniperReviewSheet
 import com.jobradar.app.ui.theme.JobRadarTheme
+import com.jobradar.app.ui.theme.LocalRadarColors
+
+private val dismissReasons = listOf(
+    "Role", "Salary", "Location", "Employer", "Seniority", "Work mode", "Industry", "Duplicate",
+)
+
+private val reportReasons = listOf(
+    "Scam signal", "Expired / removed", "Incorrect employer", "Incorrect details", "Other",
+)
 
 @Composable
-fun RadarApp(state: RadarUiState, vm: RadarViewModel) {
+fun RadarApp(vm: RadarViewModel) {
+    val state = vm.state
     val darkTheme = when (state.theme) {
-        ThemeChoice.SYSTEM -> false // placeholder; actual system resolution handled by activity
+        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
         ThemeChoice.SWISS_LIGHT -> false
         ThemeChoice.OLED_DARK -> true
     }
-    JobRadarTheme(darkTheme = darkTheme, fontScale = state.fontScale) {
-        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            val navController = rememberNavController()
-            var showSniper by remember { mutableStateOf(false) }
-            NavHost(navController = navController, startDestination = "onboarding") {
-                composable("onboarding") {
-                    OnboardingScreen(state = state, vm = vm, onEnterRadar = { navController.navigate("radar") })
+    JobRadarTheme(
+        darkTheme = darkTheme,
+        fontScale = state.fontScale,
+    ) {
+        val snackbarHostState = remember { SnackbarHostState() }
+        val listStates = remember { mutableStateMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
+        val undo = state.undoDismiss
+
+        LaunchedEffect(state.message) {
+            val message = state.message ?: return@LaunchedEffect
+            snackbarHostState.showSnackbar(message)
+            vm.consumeMessage()
+        }
+
+        LaunchedEffect(undo) {
+            val pending = undo ?: return@LaunchedEffect
+            val result = snackbarHostState.showSnackbar(
+                message = "Dismissed · ${pending.reason}",
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) vm.undoDismiss() else vm.clearUndo()
+        }
+
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize()) {
+                when (state.stage) {
+                    Stage.ONBOARDING -> OnboardingScreen(state, vm)
+                    Stage.RADAR -> Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f)) {
+                            when (state.tab) {
+                                RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
+                                RadarTab.CV_LAB -> {
+                                    androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    CvLabScreen(state, vm)
+                                }
+                            }
+                        }
+                        RadarTabBar(state, vm)
+                    }
                 }
-                composable("radar") {
-                    RadarFeedScreen(
-                        state = state,
-                        vm = vm,
-                        listStates = listOf("all", "saved", "dismissed"),
-                        dismissReasons = listOf("Not relevant", "Low fit", "Already applied"),
-                        reportReasons = listOf("Spam", "Misleading", "Duplicate"),
-                    )
+
+                val open = state.feed.firstOrNull { it.listing.id == state.openJobId }
+                if (open != null && state.stage == Stage.RADAR) {
+                    JobDeepDiveScreen(open, state, vm)
+                    val sniper = state.sniper
+                    if (sniper != null && sniper.jobId == open.listing.id) {
+                        SniperReviewSheet(sniper, state, vm)
+                    }
                 }
-                composable("job/{id}") { backStackEntry ->
-                    val id = backStackEntry.arguments?.getString("id")
-                    JobDeepDiveScreen(state = state, vm = vm, jobId = id)
+
+                if (state.showSettings) {
+                    SettingsScreen(state, vm)
                 }
-                composable("cvlab") {
-                    CvLabScreen(state = state, vm = vm)
-                }
-            }
-            if (showSniper && state.sniper != null) {
-                SniperReviewSheet(sniper = state.sniper!!, state = state, vm = vm)
-            }
-            // trigger sniper sheet when sniper state present
-            if (state.sniper != null && !showSniper) {
-                showSniper = true
-            }
-            if (state.sniper == null) {
-                showSniper = false
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                )
             }
         }
+
+        val dismissId = state.pendingDismissId
+        if (dismissId != null) {
+            BackHandler { vm.cancelDismiss() }
+            AlertDialog(
+                onDismissRequest = vm::cancelDismiss,
+                title = { Text("Why dismiss this role?") },
+                text = {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "The reason tags the outbox event so the local Rocchio update can learn " +
+                                "which attribute subspace to move.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        FlowReasons(dismissReasons) { reason -> vm.dismissPending(reason) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = vm::cancelDismiss) { Text("Cancel") }
+                },
+            )
+        }
+
+        val reportId = state.reportingJobId
+        if (reportId != null) {
+            BackHandler { vm.cancelReport() }
+            AlertDialog(
+                onDismissRequest = vm::cancelReport,
+                title = { Text("Report this listing") },
+                text = {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FlowReasons(reportReasons) { reason -> vm.report(reason) }
+                        Text(
+                            "Reports are append-only outbox events with a deduplicated event id.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = vm::cancelReport) { Text("Cancel") }
+                },
+            )
+        }
+
+        val applyPrompt = state.applyReturnPrompt
+        if (applyPrompt != null) {
+            BackHandler { vm.completeApplication(false) }
+            AlertDialog(
+                onDismissRequest = { vm.completeApplication(false) },
+                title = { Text("Did you complete your application?") },
+                confirmButton = { },
+                dismissButton = { },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit, " +
+                                "and a frozen snapshot is already linked to this job.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { vm.completeApplication(true) }) { Text("Applied") }
+                            TextButton(onClick = { vm.completeApplication(false) }) { Text("Not yet") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { vm.saveDraftForJob(applyPrompt) }) { Text("Save draft") }
+                            TextButton(onClick = { vm.reportBrokenLink(applyPrompt) }) { Text("Report broken link") }
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
+    val extras = LocalRadarColors.current
+    NavigationBar {
+        NavigationBarItem(
+            selected = state.tab == RadarTab.RADAR,
+            onClick = { vm.openTab(RadarTab.RADAR) },
+            icon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            label = { Text("Radar") },
+        )
+        NavigationBarItem(
+            selected = state.tab == RadarTab.CV_LAB,
+            onClick = { vm.openTab(RadarTab.CV_LAB) },
+            icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+            label = {
+                Box {
+                    Text("CV Lab")
+                    val open = state.fixQueue.count { state.fixStates[it.id]?.status ==
+                        com.jobradar.app.data.IssueStatus.PENDING }
+                    if (open > 0 && state.tab != RadarTab.CV_LAB) {
+                        Text(
+                            " $open",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.warning,
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun FlowReasons(reasons: List<String>, onSelect: (String) -> Unit) {
+    var selected by remember { mutableStateOf<String?>(null) }
+    reasons.forEach { reason ->
+        FilterChip(
+            selected = selected == reason,
+            onClick = {
+                selected = reason
+                onSelect(reason)
+            },
+            label = { Text(reason) },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
