@@ -35,10 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.LocalContext
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ThemeChoice
@@ -51,6 +47,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deletePhrase by remember { mutableStateOf("") }
     var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
+    val onboarding = state.onboarding
 
     BackHandler { vm.closeSettings() }
 
@@ -168,23 +165,48 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("First mover threshold", style = MaterialTheme.typography.labelSmall, color = extras.muted)
-                        Slider(
-                            value = firstMoverThreshold,
-                            onValueChange = { value -> firstMoverThreshold = value },
-                            valueRange = 70f..95f,
-                            steps = 25,
-                            modifier = Modifier.fillMaxWidth(),
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "First mover threshold",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                            modifier = Modifier.weight(1f),
                         )
-                        Text("${firstMoverThreshold}%", style = MaterialTheme.typography.labelSmall, color = extras.muted)
-                    },
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Quiet hours", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                        Text(
+                            "${(onboarding.firstMoverThreshold * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    Slider(
+                        value = onboarding.firstMoverThreshold * 100f,
+                        onValueChange = { value ->
+                            vm.updateOnboarding { draft ->
+                                draft.copy(
+                                    firstMoverThreshold = (value / 100f).coerceIn(0.7f, 0.95f),
+                                )
+                            }
+                        },
+                        valueRange = 70f..95f,
+                        steps = 24,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Quiet hours",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                            modifier = Modifier.weight(1f),
+                        )
                         Switch(
-                            checked = quietHours,
-                            onCheckedChange = { quietHours = it },
-                            modifier = Modifier.fillMaxWidth(),
+                            checked = onboarding.quietHours,
+                            onCheckedChange = { enabled ->
+                                vm.updateOnboarding { draft -> draft.copy(quietHours = enabled) }
+                            },
                         )
                     }
                 }

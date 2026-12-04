@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -77,9 +78,11 @@ object CvImportClient {
                 .ifBlank { "application/octet-stream" }
             connection.outputStream.use { output ->
                 output.write(
-                    "--$boundary\r\n" +
-                        "Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n" +
-                        "Content-Type: $safeMime\r\n\r\n",
+                    (
+                        "--$boundary\r\n" +
+                            "Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n" +
+                            "Content-Type: $safeMime\r\n\r\n"
+                        ).toByteArray(Charsets.UTF_8),
                 )
                 output.write(bytes)
                 output.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
@@ -91,7 +94,7 @@ object CvImportClient {
                     "Import failed (HTTP $code). Paste CV text or enter details manually.",
                 )
             }
-            val body = connection.inputStream.use { it.readBytes(2_000_000) }
+            val body = connection.inputStream.use { it.readBytes() }
             parseResponse(String(body, Charsets.UTF_8))
         } catch (_: Exception) {
             CvImportResult.Failure(
