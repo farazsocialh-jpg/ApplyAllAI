@@ -92,7 +92,7 @@ data class MatchDna(val skills: Double, val experience: Double, val domain: Doub
 
 object MatchScorer {
 
-    const val RECENCY_HALF_LIFE_HOURS = 240.0
+    const val RECENCY_HALF_LIFE_HOURS = 336.0
 
     fun recency(postsAgoHours: Double, halfLifeHours: Double = RECENCY_HALF_LIFE_HOURS): Double {
         if (postsAgoHours <= 0.0) return 1.0
