@@ -1,0 +1,134 @@
+package com.jobradar.app.data
+
+import com.jobradar.core.discovery.MinHash
+import com.jobradar.core.match.HardGates
+import com.jobradar.core.match.MatchDna
+import com.jobradar.core.match.MatchScorer
+import com.jobradar.core.match.MatchSignals
+import com.jobradar.core.trust.FeedVisibility
+import com.jobradar.core.trust.TrustEngine
+
+/**
+ * Phase 1 ranking on-device.
+ *
+ * The spec's hybrid retrieval (ParadeDB BM25 + pgvector HNSW + Qwen3-Reranker) runs
+ * server-side. This local pipeline applies the same *shape*: hard gates, then the
+ * calibrated blend with a deterministic rerank proxy, then the trust gate and feed
+ * filters. Nothing here is a model score and the UI labels the proxy as such.
+ */
+object RadarRanker {
+
+    private const val PREF_EMPLOYMENT = 0.4
+    private const val PREF_SALARY = 0.3
+    private const val PREF_LOCATION = 0.3
+
+    fun rank(
+        listings: List<Listing>,
+        persona: Persona,
+        profile: Profile,
+        search: String,
+        filter: FeedFilter,
+        showPlausible: Boolean,
+    ): List<RankedListing> {
+        val query = search.trim().lowercase()
+        val profileTokens = MinHash.tokens(
+            profile.bullets.joinToString(" ") + " " + persona.demandSkills.joinToString(" "),
+        ).toSet()
+        val targetTitleTokens = persona.targetTitles
+            .flatMap { MinHash.tokens(it) }
+            .toSet()
+
+        return listings.mapNotNull { listing ->
+            val trust = TrustEngine.evaluate(listing.trust)
+            when (trust.visibility) {
+                FeedVisibility.HIDDEN_PENDING_REVIEW,
+                FeedVisibility.TRACKER_ONLY,
+                FeedVisibility.RESTRICTED,
+                -> return@mapNotNull null
+
+                FeedVisibility.OPT_IN_WITH_CAUTION -> if (!showPlausible) return@mapNotNull null
+                FeedVisibility.PROMINENT -> Unit
+            }
+
+            if (query.isNotEmpty() &&
+                !listing.title.lowercase().contains(query) &&
+                !listing.employer.lowercase().contains(query)
+            ) {
+                return@mapNotNull null
+            }
+
+            val gates = HardGates(
+                visaRequirementMet = listing.visaSponsorship || !profile.needsSponsorship,
+                mandatoryLicenseMet = !listing.requiresLicense || profile.holdsLicense,
+                languageRequirementMet = listing.languageRequirement == null ||
+                    profile.languages.any { it.equals(listing.languageRequirement, ignoreCase = true) },
+                clearanceRequirementMet = !listing.requiresClearance || profile.holdsClearance,
+            )
+
+            val hits = listing.skills.filter { skill -> profile.skills.any { it.equals(skill, true) } }
+            val skillScore = if (listing.skills.isEmpty()) 0.5 else hits.size.toDouble() / listing.skills.size
+
+            val jobTokens = MinHash.tokens("${listing.title} ${listing.description}").toSet()
+            val rerank = MatchScorer.localRerankProxy(
+                targetTitles = persona.targetTitles,
+                jobTitle = listing.title,
+                descriptionTokens = jobTokens,
+                profileTokens = profileTokens,
+            )
+
+            val preference = preferenceScore(listing, persona)
+            val score = MatchScorer.score(gates, MatchSignals(rerank, skillScore, listing.postedHoursAgo, preference))
+
+            val titleLower = listing.title.lowercase()
+            val experience = when {
+                titleLower.contains(persona.seniority.lowercase()) -> 1.0
+                listOf("senior", "staff", "lead", "principal", "head", "director")
+                    .any { titleLower.contains(it) } -> 0.6
+                else -> 0.3
+            }
+            val domain = if (targetTitleTokens.isEmpty()) 0.0 else
+                targetTitleTokens.count { it in jobTokens }.toDouble() / targetTitleTokens.size
+
+            val why = buildString {
+                if (hits.isNotEmpty()) append("Matches ").append(hits.take(3).joinToString(", "))
+                else append("Adjacent to your persona")
+                append(" · ")
+                append(trust.status.label)
+            }
+
+            val ranked = RankedListing(
+                listing = listing,
+                score = score,
+                trust = trust,
+                dna = MatchDna(skills = skillScore, experience = experience, domain = domain),
+                whyMatch = why,
+                skillHits = hits,
+            )
+
+            val matchesFilter = when (filter) {
+                FeedFilter.ALL -> true
+                FeedFilter.FULL_TIME -> listing.employmentType == "Full-Time"
+                FeedFilter.FRACTIONAL -> listing.employmentType == "Fractional"
+                FeedFilter.HIGH_MATCH -> ranked.percent >= 85
+            }
+            if (matchesFilter) ranked else null
+        }.sortedWith(
+            compareByDescending<RankedListing> { it.percent }.thenBy { it.listing.postedHoursAgo },
+        )
+    }
+
+    private fun preferenceScore(listing: Listing, persona: Persona): Double {
+        var score = 0.0
+        if (listing.employmentType in persona.employmentTypes) score += PREF_EMPLOYMENT
+        val floor = persona.salaryFloor
+        if (floor != null && listing.salaryMax != null) {
+            if (listing.salaryMax >= floor) score += PREF_SALARY
+        } else {
+            score += PREF_SALARY / 2 // incomplete information, partial credit
+        }
+        if (listing.remote || persona.location.contains(listing.location, ignoreCase = true)) {
+            score += PREF_LOCATION
+        }
+        return score.coerceIn(0.0, 1.0)
+    }
+}

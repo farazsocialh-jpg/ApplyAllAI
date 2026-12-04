@@ -1,0 +1,99 @@
+package com.jobradar.app.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import java.util.UUID
+
+/**
+ * Spec 0.4: Save / Dismiss / Report are append-only outbox events; the server
+ * deduplicates idempotently by event_id UUID. Local restore replays the log, so
+ * nothing is lost if the process dies before the events reach the server.
+ */
+@Entity(tableName = "outbox_events")
+data class OutboxEventEntity(
+    @PrimaryKey val eventId: String,
+    val type: String,
+    val jobId: String,
+    val reason: String?,
+    val createdAt: Long,
+)
+
+@Dao
+interface OutboxDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(event: OutboxEventEntity)
+
+    @Query("SELECT * FROM outbox_events ORDER BY createdAt ASC")
+    suspend fun all(): List<OutboxEventEntity>
+
+    @Query("SELECT COUNT(*) FROM outbox_events")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM outbox_events")
+    suspend fun clear()
+}
+
+@Database(entities = [OutboxEventEntity::class], version = 1, exportSchema = false)
+abstract class RadarDatabase : RoomDatabase() {
+    abstract fun outboxDao(): OutboxDao
+
+    companion object {
+        fun build(context: Context): RadarDatabase =
+            Room.databaseBuilder(context.applicationContext, RadarDatabase::class.java, "radar.db")
+                .fallbackToDestructiveMigration()
+                .build()
+    }
+}
+
+object OutboxTypes {
+    const val SAVE = "save"
+    const val UNSAVE = "unsave"
+    const val DISMISS = "dismiss"
+    const val UNDO_DISMISS = "undo_dismiss"
+    const val REPORT = "report"
+    const val APPLICATION_COMPLETED = "application_completed"
+    const val APPLICATION_SKIPPED = "application_skipped"
+}
+
+data class Feedback(val saved: Set<String>, val dismissed: Map<String, String>)
+
+class OutboxRepository(private val dao: OutboxDao) {
+
+    suspend fun append(type: String, jobId: String, reason: String? = null) {
+        dao.insert(
+            OutboxEventEntity(
+                eventId = UUID.randomUUID().toString(),
+                type = type,
+                jobId = jobId,
+                reason = reason,
+                createdAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun loadFeedback(): Feedback {
+        val saved = linkedSetOf<String>()
+        val dismissed = linkedMapOf<String, String>()
+        dao.all().forEach { event ->
+            when (event.type) {
+                OutboxTypes.SAVE -> saved.add(event.jobId)
+                OutboxTypes.UNSAVE -> saved.remove(event.jobId)
+                OutboxTypes.DISMISS -> dismissed[event.jobId] = event.reason ?: "Unspecified"
+                OutboxTypes.UNDO_DISMISS -> dismissed.remove(event.jobId)
+            }
+        }
+        return Feedback(saved = saved, dismissed = dismissed)
+    }
+
+    suspend fun pendingCount(): Int = dao.count()
+
+    suspend fun clear() = dao.clear()
+}
