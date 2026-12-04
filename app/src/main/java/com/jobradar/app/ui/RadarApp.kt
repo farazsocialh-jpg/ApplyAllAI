@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
@@ -61,8 +63,13 @@ private val reportReasons = listOf(
 @Composable
 fun RadarApp(vm: RadarViewModel) {
     val state = vm.state
+    val darkTheme = when (state.theme) {
+        ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+        ThemeChoice.SWISS_LIGHT -> false
+        ThemeChoice.OLED_DARK -> true
+    }
     JobRadarTheme(
-        darkTheme = state.theme == ThemeChoice.OLED_DARK,
+        darkTheme = darkTheme,
         fontScale = state.fontScale,
     ) {
         val snackbarHostState = remember { SnackbarHostState() }
@@ -179,18 +186,24 @@ fun RadarApp(vm: RadarViewModel) {
             AlertDialog(
                 onDismissRequest = { vm.completeApplication(false) },
                 title = { Text("Did you complete your application?") },
+                confirmButton = { },
+                dismissButton = { },
                 text = {
-                    Text(
-                        "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit, " +
-                            "and a frozen snapshot is already linked to this job.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = { vm.completeApplication(true) }) { Text("Yes, completed") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { vm.completeApplication(false) }) { Text("Not yet") }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit, " +
+                                "and a frozen snapshot is already linked to this job.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { vm.completeApplication(true) }) { Text("Applied") }
+                            TextButton(onClick = { vm.completeApplication(false) }) { Text("Not yet") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { vm.saveDraftForJob(applyPrompt) }) { Text("Save draft") }
+                            TextButton(onClick = { vm.reportBrokenLink(applyPrompt) }) { Text("Report broken link") }
+                        }
+                    }
                 },
             )
         }

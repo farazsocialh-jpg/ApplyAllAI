@@ -15,6 +15,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,9 +25,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.size
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.theme.LocalRadarColors
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Warning
 import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.trust.TrustAssessment
@@ -49,18 +55,26 @@ fun TrustPill(trust: TrustAssessment, modifier: Modifier = Modifier) {
         TrustStatus.QUARANTINED -> extras.danger.copy(alpha = 0.14f) to extras.danger
         TrustStatus.CLOSED_OR_REMOVED -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val icon = when (trust.status) {
+        TrustStatus.VERIFIED_DIRECT -> Icons.Filled.CheckCircle
+        TrustStatus.VERIFIED_BOARD_AGENCY -> Icons.Filled.Info
+        else -> Icons.Filled.Warning
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(background)
             .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
-        Text(
-            text = trust.status.label,
-            style = MaterialTheme.typography.labelSmall,
-            color = content,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(12.dp), tint = content)
+            Text(
+                text = trust.status.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = content,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 

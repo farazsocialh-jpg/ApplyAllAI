@@ -71,6 +71,15 @@ object RadarRanker {
 
         return listings.mapNotNull { listing ->
             if (listing.id in duplicateOf) return@mapNotNull null
+            val excluded = persona.exclusions.any { ex ->
+                ex.isNotBlank() && (
+                    listing.employer.contains(ex, ignoreCase = true) ||
+                        listing.title.contains(ex, ignoreCase = true) ||
+                        listing.description.contains(ex, ignoreCase = true) ||
+                        listing.skills.any { it.contains(ex, ignoreCase = true) }
+                    )
+            }
+            if (excluded) return@mapNotNull null
 
             val trust = TrustEngine.evaluate(listing.trust)
             when (trust.visibility) {
@@ -147,12 +156,14 @@ object RadarRanker {
             }
             if (matchesFilter) ranked else null
         }.let { ranked ->
-            val byPercent = ranked.sortedByDescending { it.percent }.map { it.listing.id }
-            val byRecency = ranked.sortedBy { it.listing.postedHoursAgo }.map { it.listing.id }
+            val lexicalOrder = ranked.sortedByDescending { it.score.breakdown.rerank }.map { it.listing.id }
+            val skillOrder = ranked.sortedByDescending { r ->
+                if (r.listing.skills.isEmpty()) 0.0 else r.skillHits.size.toDouble() / r.listing.skills.size
+            }.map { it.listing.id }
             val fused = ReciprocalRankFusion.fuse(
                 listOf(
-                    WeightedRanking(1.0, byPercent),
-                    WeightedRanking(0.5, byRecency),
+                    WeightedRanking(1.2, lexicalOrder),
+                    WeightedRanking(1.0, skillOrder),
                 ),
             )
             val rank = fused.mapIndexed { index, (id, _) -> id to index }.toMap()

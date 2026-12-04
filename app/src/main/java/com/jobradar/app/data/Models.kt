@@ -15,6 +15,7 @@ data class Persona(
     val employmentTypes: Set<String>,
     val salaryFloor: Int?,
     val demandSkills: List<String>,
+    val exclusions: List<String> = emptyList(),
 )
 
 data class Listing(

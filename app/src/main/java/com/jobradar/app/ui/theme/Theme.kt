@@ -16,20 +16,26 @@ import androidx.compose.ui.unit.sp
 // Spec design system: Matte Ink #141416 + Signal Lime #A3E635.
 val MatteInk = Color(0xFF141416)
 val SignalLime = Color(0xFFA3E635)
-val SwissPaper = Color(0xFFF5F5F7)
-val CrispChalk = Color(0xFFF5F5F7)
-val SwissSurface = Color(0xFFFFFFFF)
-val SwissOutline = Color(0xFFD9D9D2)
-val SwissMuted = Color(0xFF6E6E73)
-val OledBlack = Color(0xFF000000)
-val OledSurface = Color(0xFF111113)
-val OledOutline = Color(0xFF2C2C30)
-val OledMuted = Color(0xFF9A9AA0)
-val LimeWash = Color(0xFFEAF8C8)
-val LimeInk = Color(0xFF1B2B05)
+val AlabasterCanvas = Color(0xFFF5F5F7)
+val PureWhite = Color(0xFFFFFFFF)
+val SoftStone = Color(0xFFEBEBEF)
+val LightBorder = Color(0xFFE2E2E7)
+val MutedSlate = Color(0xFF6B6B73)
+val DeepMoss = Color(0xFF3F6212)
+val LimeWash = Color(0xFFECFCCB)
+val LimeInk = Color(0xFF141416)
 val WarningAmber = Color(0xFFB45309)
+val WarningBgLight = Color(0xFFFEF3C7)
 val DangerRed = Color(0xFFB91C1C)
-val MossGreen = Color(0xFF4D7C0F)
+val CrispChalk = Color(0xFFF5F5F7)
+val OledBlack = Color(0xFF000000)
+val MatteCarbon = Color(0xFF111113)
+val Graphite = Color(0xFF1C1C20)
+val DarkBorder = Color(0xFF26262B)
+val CoolAsh = Color(0xFF8E8E98)
+val WarningAmberDark = Color(0xFFFBBF24)
+val WarningBgDark = Color(0xFF29200B)
+val MossGreen = DeepMoss
 
 data class RadarExtraColors(
     val muted: Color,
@@ -37,11 +43,18 @@ data class RadarExtraColors(
     val warning: Color,
     val danger: Color,
     val success: Color,
+    val warningBg: Color,
 )
 
 val LocalRadarColors = staticCompositionLocalOf {
-    RadarExtraColors(SwissMuted, LimeWash, WarningAmber, DangerRed, MossGreen)
+    RadarExtraColors(MutedSlate, LimeWash, WarningAmber, DangerRed, DeepMoss, WarningBgLight)
 }
+
+val MonoTextStyle = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontWeight = FontWeight.Medium,
+    fontFeatureSettings = "tnum",
+)
 
 private val LightScheme = lightColorScheme(
     primary = MatteInk,
@@ -54,39 +67,39 @@ private val LightScheme = lightColorScheme(
     onSecondaryContainer = LimeInk,
     tertiary = SignalLime,
     onTertiary = LimeInk,
-    background = SwissPaper,
+    background = AlabasterCanvas,
     onBackground = MatteInk,
-    surface = SwissSurface,
+    surface = PureWhite,
     onSurface = MatteInk,
-    surfaceVariant = Color(0xFFEFEFEA),
-    onSurfaceVariant = SwissMuted,
-    outline = SwissOutline,
-    outlineVariant = Color(0xFFE8E8E2),
+    surfaceVariant = SoftStone,
+    onSurfaceVariant = MutedSlate,
+    outline = LightBorder,
+    outlineVariant = LightBorder,
     error = DangerRed,
     onError = Color.White,
 )
 
 private val DarkScheme = darkColorScheme(
     primary = CrispChalk,
-    onPrimary = LimeInk,
+    onPrimary = OledBlack,
     primaryContainer = LimeInk,
     onPrimaryContainer = SignalLime,
-    secondary = Color(0xFFE8E8E4),
-    onSecondary = MatteInk,
+    secondary = CrispChalk,
+    onSecondary = OledBlack,
     secondaryContainer = Color(0xFF26340C),
     onSecondaryContainer = SignalLime,
     tertiary = SignalLime,
     onTertiary = LimeInk,
     background = OledBlack,
-    onBackground = Color(0xFFF2F2EF),
-    surface = OledSurface,
-    onSurface = Color(0xFFF2F2EF),
-    surfaceVariant = Color(0xFF1F1F22),
-    onSurfaceVariant = OledMuted,
-    outline = OledOutline,
-    outlineVariant = Color(0xFF242428),
+    onBackground = CrispChalk,
+    surface = MatteCarbon,
+    onSurface = CrispChalk,
+    surfaceVariant = Graphite,
+    onSurfaceVariant = CoolAsh,
+    outline = DarkBorder,
+    outlineVariant = DarkBorder,
     error = Color(0xFFF87171),
-    onError = MatteInk,
+    onError = OledBlack,
 )
 
 private fun radarTypography(scale: Float): Typography {
@@ -146,9 +159,9 @@ fun JobRadarTheme(
     content: @Composable () -> Unit,
 ) {
     val extras = if (darkTheme) {
-        RadarExtraColors(OledMuted, Color(0xFF26340C), Color(0xFFFBBF24), Color(0xFFF87171), SignalLime)
+        RadarExtraColors(CoolAsh, Color(0xFF26340C), WarningAmberDark, Color(0xFFF87171), SignalLime, WarningBgDark)
     } else {
-        RadarExtraColors(SwissMuted, LimeWash, WarningAmber, DangerRed, MossGreen)
+        RadarExtraColors(MutedSlate, LimeWash, WarningAmber, DangerRed, DeepMoss, WarningBgLight)
     }
     CompositionLocalProvider(LocalRadarColors provides extras) {
         MaterialTheme(

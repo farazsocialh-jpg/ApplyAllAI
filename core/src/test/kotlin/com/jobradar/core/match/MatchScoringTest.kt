@@ -37,9 +37,9 @@ class MatchScoringTest {
     }
 
     @Test
-    fun `recency halves after 240 hours`() {
-        assertEquals(0.5, MatchScorer.recency(240.0), 1e-9)
-        assertEquals(0.25, MatchScorer.recency(480.0), 1e-9)
+    fun `recency halves after 336 hours`() {
+        assertEquals(0.5, MatchScorer.recency(336.0), 1e-9)
+        assertEquals(0.25, MatchScorer.recency(672.0), 1e-9)
         assertEquals(1.0, MatchScorer.recency(-5.0), 1e-9)
     }
 

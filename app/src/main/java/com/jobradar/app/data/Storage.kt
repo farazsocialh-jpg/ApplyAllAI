@@ -94,6 +94,30 @@ data class ExportRecordEntity(
     val jobId: String?,
 )
 
+@Entity(tableName = "personas")
+data class PersonaEntity(
+    @PrimaryKey val personaId: String,
+    val name: String,
+    val personaJson: String,
+    val createdAt: Long,
+    val isActive: Boolean = false,
+)
+
+@Dao
+interface PersonaDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(persona: PersonaEntity)
+
+    @Query("SELECT * FROM personas ORDER BY createdAt DESC")
+    suspend fun all(): List<PersonaEntity>
+
+    @Query("SELECT * FROM personas WHERE personaId = :personaId")
+    suspend fun byId(personaId: String): PersonaEntity?
+
+    @Query("DELETE FROM personas WHERE personaId = :personaId")
+    suspend fun delete(personaId: String)
+}
+
 @Dao
 interface ProfileVersionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -228,6 +252,7 @@ object ProfileCodec {
                 put("employment_types", profile.persona.employmentTypes.asJsonArray())
                 profile.persona.salaryFloor?.let { put("salary_floor", it) }
                 put("demand_skills", profile.persona.demandSkills.asJsonArray())
+                put("exclusions", profile.persona.exclusions.asJsonArray())
             },
         )
     }.toString()
@@ -249,6 +274,7 @@ object ProfileCodec {
                 employmentTypes = personaObj.strings("employment_types").toSet(),
                 salaryFloor = personaObj["salary_floor"]?.jsonPrimitive?.intOrNull,
                 demandSkills = personaObj.strings("demand_skills"),
+                exclusions = personaObj.strings("exclusions"),
             ),
             skills = obj.strings("skills"),
             languages = obj.strings("languages"),

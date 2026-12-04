@@ -182,7 +182,7 @@ fun JobDeepDiveScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     BreakdownRow("Skill overlap (ESCO labels)", ranked.score.breakdown.skill)
                     BreakdownRow("Rerank (local proxy)", ranked.score.breakdown.rerank)
-                    BreakdownRow("Recency · 72h half-life", ranked.score.breakdown.recency)
+                    BreakdownRow("Recency · 14d half-life", ranked.score.breakdown.recency)
                     BreakdownRow("Persona preference", ranked.score.breakdown.preference)
                     Text(
                         "The Qwen3 cross-encoder, BM25 and pgvector stages run server-side; " +

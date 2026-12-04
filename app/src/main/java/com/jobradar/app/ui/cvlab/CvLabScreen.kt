@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,7 +46,6 @@ import com.jobradar.app.ui.audit.AuditRadarChart
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.MossGreen
 import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.core.cvlab.FixIssue
 import com.jobradar.core.cvlab.FixKind
@@ -305,7 +305,7 @@ private fun FixCard(
                         textDecoration = TextDecoration.LineThrough,
                     )
                 }
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     Box(
                         Modifier
                             .padding(end = 8.dp)

@@ -74,7 +74,7 @@ import java.net.URL
 import java.util.UUID
 
 enum class Stage { ONBOARDING, RADAR }
-enum class ThemeChoice { SWISS_LIGHT, OLED_DARK }
+enum class ThemeChoice { SYSTEM, SWISS_LIGHT, OLED_DARK }
 enum class FeedMode { COMPACT_LIST, FOCUS_DECK }
 
 data class DismissUndo(val jobId: String, val reason: String)
@@ -97,6 +97,7 @@ data class OnboardingDraft(
     val parseStageLabel: String = "",
     val review: ReviewDraft = ReviewDraft(),
     val notifications: Boolean = true,
+    val firstMoverThreshold: Float = 0.85f,
     val quietHours: Boolean = true,
     val emailIntelOff: Boolean = true,
 )
@@ -121,6 +122,7 @@ data class RadarUiState(
     val dismissed: Map<String, String> = emptyMap(),
     val reported: Set<String> = emptySet(),
     val applied: Set<String> = emptySet(),
+    val brokenLinks: Set<String> = emptySet(),
     val openJobId: String? = null,
     val showSettings: Boolean = false,
     val reportingJobId: String? = null,
@@ -190,6 +192,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     dismissed = feedback.dismissed,
                     reported = feedback.reported,
                     applied = feedback.applied,
+                    brokenLinks = feedback.brokenLinks,
                     pendingOutbox = pending,
                     exports = exportRows,
                     drafts = draftRows.associate { row ->
@@ -252,6 +255,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         if (state.onboarding.parseRunning) return
         updateOnboarding { it.copy(step = (it.step - 1).coerceAtLeast(0)) }
     }
+
+    fun cancelParse() = updateOnboarding { it.copy(step = 3, parseRunning = false, parseProgress = 0f, parseStageLabel = "") }
 
     fun canContinue(): Boolean = when (state.onboarding.step) {
         1 -> state.onboarding.email.contains("@") &&
@@ -325,6 +330,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             employmentTypes = draft.employmentTypes.ifEmpty { setOf("Full-Time") },
             salaryFloor = draft.salaryFloor.toIntOrNull(),
             demandSkills = demand,
+            exclusions = draft.exclusions.split(",").map { it.trim() }.filter { it.isNotBlank() },
         )
     }
 
@@ -591,27 +597,42 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun revalidate(url: String): UrlCheck = withContext(Dispatchers.IO) {
-        val parsed = runCatching { URL(url) }.getOrNull()
-            ?: return@withContext UrlCheck(false, "Malformed URL")
-        if (parsed.protocol != "https") {
-            return@withContext UrlCheck(false, "Only https links are allowed")
+    fun saveDraftForJob(jobId: String) {
+        update { it.copy(message = "Draft preserved") }
+    }
+
+    fun reportBrokenLink(jobId: String) {
+        update { it.copy(brokenLinks = it.brokenLinks + jobId, message = "Broken link reported") }
+        viewModelScope.launch {
+            outbox.append(OutboxTypes.BROKEN_LINK, jobId, "Broken link")
+            val pending = outbox.pendingCount()
+            update { it.copy(pendingOutbox = pending) }
         }
-        fun check(method: String): Pair<Int, String?> = runCatching {
-            val connection = parsed.openConnection() as HttpURLConnection
-            connection.requestMethod = method
-            connection.connectTimeout = 6000
-            connection.readTimeout = 6000
-            connection.instanceFollowRedirects = false
-            connection.useCaches = false
-            connection.setRequestProperty("User-Agent", "APPLYALLAI/0.2 link-check")
-            if (method == "GET") connection.setRequestProperty("Range", "bytes=0-0")
-            val code = connection.responseCode
-            val location = connection.getHeaderField("Location")
-            connection.disconnect()
-            code to location
-        }.getOrElse { -1 to null }
-        runCatching {
+    }
+
+    private suspend fun revalidate(url: String): UrlCheck = withContext(Dispatchers.IO) {
+        var current = url
+        for (redirect in 0..3) {
+            val parsed = runCatching { URL(current) }.getOrNull()
+                ?: return@withContext UrlCheck(false, "Malformed URL")
+            if (parsed.protocol != "https") {
+                return@withContext UrlCheck(false, "Only https links are allowed")
+            }
+            fun check(method: String): Pair<Int, String?> = runCatching {
+                val connection = parsed.openConnection() as HttpURLConnection
+                connection.requestMethod = method
+                connection.connectTimeout = 6000
+                connection.readTimeout = 6000
+                connection.instanceFollowRedirects = false
+                connection.useCaches = false
+                connection.setRequestProperty("User-Agent", "APPLYALLAI/0.2 link-check")
+                if (method == "GET") connection.setRequestProperty("Range", "bytes=0-0")
+                val code = connection.responseCode
+                val location = connection.getHeaderField("Location")
+                try { connection.inputStream.close() } catch (_: Exception) { }
+                connection.disconnect()
+                code to location
+            }.getOrElse { -1 to null }
             var (code, location) = check("HEAD")
             if (code == 403 || code == 405 || code < 0) {
                 val (gCode, gLocation) = check("GET")
@@ -620,13 +641,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     location = gLocation
                 }
             }
-            UrlCheck(code in 200..399, buildString {
+            if (code in 300..399 && !location.isNullOrBlank()) {
+                val redirectUrl = runCatching { URL(parsed, location).toString() }.getOrNull()
+                    ?: return@withContext UrlCheck(false, "Bad redirect")
+                if (!redirectUrl.startsWith("https://")) {
+                    return@withContext UrlCheck(false, "Redirect target is not https")
+                }
+                current = redirectUrl
+                continue
+            }
+            return@withContext UrlCheck(code in 200..399, buildString {
                 append("HTTP ").append(code)
                 if (!location.isNullOrBlank()) append(" → ").append(location)
             })
-        }.getOrElse { error ->
-            UrlCheck(false, error.message ?: "Network error")
         }
+        UrlCheck(false, "Too many redirects")
     }
 
     // ------------------------------------------------------------------- CV Lab
@@ -1310,7 +1339,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 openJobId = jobId,
                 sniper = sniper.copy(jobId = jobId, jobTitle = info.jobTitle),
-                drafts = it.drafts - jobId,
                 tab = RadarTab.RADAR,
             )
         }

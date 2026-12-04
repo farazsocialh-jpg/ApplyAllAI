@@ -42,9 +42,10 @@ fun AuditRadarChart(
     pillars: List<PillarScore>,
     modifier: Modifier = Modifier,
     inkColor: Color? = null,
-    gridColor: Color = Color(0xFFD9D9D2),
+    gridColor: Color? = null,
 ) {
-    val resolvedInk = inkColor ?: MaterialTheme.colorScheme.onSurface
+    val resolvedInk = inkColor ?: MaterialTheme.colorScheme.onBackground
+    val resolvedGrid = gridColor ?: MaterialTheme.colorScheme.outline
     val measurer = rememberTextMeasurer()
     val labelStyle = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = resolvedInk)
     Canvas(modifier = modifier.fillMaxWidth().height(260.dp)) {
@@ -71,10 +72,10 @@ fun AuditRadarChart(
                 if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
             }
             path.close()
-            drawPath(path, color = gridColor, style = Stroke(width = 1f))
+            drawPath(path, color = resolvedGrid, style = Stroke(width = 1f))
         }
         for (i in 0 until count) {
-            drawLine(gridColor, center, point(i, 1f), strokeWidth = 1f)
+            drawLine(resolvedGrid, center, point(i, 1f), strokeWidth = 1f)
         }
 
         // Value polygon.
