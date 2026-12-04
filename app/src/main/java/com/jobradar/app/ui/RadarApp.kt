@@ -155,7 +155,7 @@ fun RadarApp(vm: RadarViewModel) {
                 title = { Text("Did you complete your application?") },
                 text = {
                     Text(
-                        "Only you can say. Job Radar never infers \"Applied\" from a page visit.",
+                        "Only you can say. APPLYALLAI never infers \"Applied\" from a page visit.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 },
