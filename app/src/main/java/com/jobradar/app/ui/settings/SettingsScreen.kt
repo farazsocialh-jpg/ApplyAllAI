@@ -1,0 +1,208 @@
+package com.jobradar.app.ui.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.jobradar.app.RadarUiState
+import com.jobradar.app.RadarViewModel
+import com.jobradar.app.ThemeChoice
+import com.jobradar.app.data.DemoData
+import com.jobradar.app.ui.theme.LocalRadarColors
+
+@Composable
+fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
+    val extras = LocalRadarColors.current
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deletePhrase by remember { mutableStateOf("") }
+
+    BackHandler { vm.closeSettings() }
+
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { vm.closeSettings() }) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Text("Profile & settings", style = MaterialTheme.typography.titleMedium)
+            }
+
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .navigationBarsPadding(),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Theme", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = state.theme == ThemeChoice.SWISS_LIGHT,
+                            onClick = { vm.setTheme(ThemeChoice.SWISS_LIGHT) },
+                            label = { Text("Swiss Light") },
+                        )
+                        FilterChip(
+                            selected = state.theme == ThemeChoice.OLED_DARK,
+                            onClick = { vm.setTheme(ThemeChoice.OLED_DARK) },
+                            label = { Text("OLED Dark") },
+                        )
+                    }
+                    Text(
+                        "Switches immediately; the choice is stored on this device.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Text("Type scale", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text("${(state.fontScale * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Slider(
+                        value = state.fontScale,
+                        onValueChange = vm::setFontScale,
+                        valueRange = 0.85f..1.3f,
+                        steps = 8,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Trust gate", style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Show opt-in 'Plausible' listings",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = state.plausibleOptIn,
+                            onCheckedChange = vm::setPlausibleOptIn,
+                        )
+                    }
+                    Text(
+                        "Quarantined, uncertain and closed listings never enter the feed; " +
+                            "closed ones stay in the tracker history.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Offline outbox", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${state.pendingOutbox} event(s) queued locally · appended with an event_id UUID, " +
+                            "replayed after a restart, and deduplicated by the server once it exists.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Export", style = MaterialTheme.typography.titleMedium)
+                    OutlinedButton(onClick = vm::exportData) { Text("Export JSON (profile + audit)") }
+                    Text(
+                        "Writes radar-export.json into this app's private files directory.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Delete everything", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Removes the local outbox log, Master Profile, audit and preferences. " +
+                            "Once the backend exists this becomes an authenticated multi-store deletion.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(
+                        onClick = { confirmDelete = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Delete local data", color = extras.danger) }
+                }
+
+                Text(
+                    DemoData.DEMO_NOTICE,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extras.muted,
+                )
+                Text(
+                    "Phase 1 · v0.1.0 · no analytics, no third-party trackers.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extras.muted,
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete local data?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This cannot be undone. Type DELETE to confirm.")
+                    OutlinedTextField(
+                        value = deletePhrase,
+                        onValueChange = { deletePhrase = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        deletePhrase = ""
+                        vm.deleteEverything()
+                    },
+                    enabled = deletePhrase == "DELETE",
+                ) { Text("Delete", color = extras.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false; deletePhrase = "" }) { Text("Cancel") }
+            },
+        )
+    }
+}
