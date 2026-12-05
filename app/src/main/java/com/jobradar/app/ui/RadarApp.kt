@@ -104,6 +104,10 @@ fun RadarApp(vm: RadarViewModel) {
                                     androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
                                     CvLabScreen(state, vm)
                                 }
+                                RadarTab.WAR_ROOM -> {
+                                    androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
+                                }
                             }
                         }
                         RadarTabBar(state, vm)
@@ -232,6 +236,23 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
                     if (open > 0 && state.tab != RadarTab.CV_LAB) {
                         Text(
                             " $open",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.warning,
+                        )
+                    }
+                }
+            },
+        )
+        NavigationBarItem(
+            selected = state.tab == RadarTab.WAR_ROOM,
+            onClick = { vm.openTab(RadarTab.WAR_ROOM) },
+            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+            label = {
+                Box {
+                    Text("War Room")
+                    if (state.dueFollowUps.isNotEmpty() && state.tab != RadarTab.WAR_ROOM) {
+                        Text(
+                            " ${state.dueFollowUps.size}",
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.warning,
                         )

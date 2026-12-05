@@ -7,7 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.jobradar.app.data.ApplicationEntity
+import com.jobradar.app.data.ApplicationEventEntity
 import com.jobradar.app.data.ApplySnapshotEntity
+import com.jobradar.app.data.InterviewNoteEntity
+import com.jobradar.app.data.OfferEntity
+import com.jobradar.app.data.OutreachDraftEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.DemoData
@@ -57,6 +62,12 @@ import com.jobradar.core.cvlab.SkillConfirmation
 import com.jobradar.core.cvlab.SkillProficiency
 import com.jobradar.core.templates.AtsTemplate
 import com.jobradar.core.templates.AtsTemplateStudio
+import com.jobradar.core.warroom.ApplicationStage
+import com.jobradar.core.warroom.InterviewPrepEngine
+import com.jobradar.core.warroom.InterviewPrepDossier
+import com.jobradar.core.warroom.OutreachDraft
+import com.jobradar.core.warroom.OutreachEngine
+import com.jobradar.core.warroom.WarRoomTransitions
 import com.jobradar.core.tailor.ChangeKind
 import com.jobradar.core.tailor.CoverLetterWriter
 import com.jobradar.core.tailor.CoverTone
@@ -149,6 +160,13 @@ data class RadarUiState(
     val exports: List<ExportSummary> = emptyList(),
     val drafts: Map<String, CvDraftInfo> = emptyMap(),
     val sniper: SniperState? = null,
+    // Phase 3 war room
+    val applications: List<ApplicationEntity> = emptyList(),
+    val applicationEvents: Map<String, List<ApplicationEventEntity>> = emptyMap(),
+    val outreachDrafts: Map<String, List<OutreachDraftEntity>> = emptyMap(),
+    val interviewNotes: Map<String, List<InterviewNoteEntity>> = emptyMap(),
+    val offers: Map<String, List<OfferEntity>> = emptyMap(),
+    val dueFollowUps: List<ApplicationEntity> = emptyList(),
 ) {
     val activePersona: Persona
         get() = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
@@ -185,6 +203,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val restored = withContext(Dispatchers.IO) { store.restore() }
             val draftRows = withContext(Dispatchers.IO) { store.allDrafts() }
             val exportRows = withContext(Dispatchers.IO) { store.exports() }
+            val applicationRows = withContext(Dispatchers.IO) { store.allApplications() }
+            val eventMap = applicationRows.associate { app ->
+                app.applicationId to withContext(Dispatchers.IO) { store.applicationEvents(app.applicationId) }
+            }
+            val draftMap = applicationRows.associate { app ->
+                app.applicationId to withContext(Dispatchers.IO) { store.outreachDrafts(app.applicationId) }
+            }
+            val noteMap = applicationRows.associate { app ->
+                app.applicationId to withContext(Dispatchers.IO) { store.interviewNotes(app.applicationId) }
+            }
+            val offerMap = applicationRows.associate { app ->
+                app.applicationId to withContext(Dispatchers.IO) { store.offers(app.applicationId) }
+            }
 
             update { current ->
                 var next = current.copy(
@@ -204,6 +235,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                             json = row.sniperJson,
                         )
                     },
+                    applications = applicationRows,
+                    applicationEvents = eventMap,
+                    outreachDrafts = draftMap,
+                    interviewNotes = noteMap,
+                    offers = offerMap,
+                    dueFollowUps = computeDueFollowUps(applicationRows),
                 )
                 if (restored != null) {
                     val profile = restored.current.profile
@@ -498,6 +535,26 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             outbox.append(if (saved) OutboxTypes.UNSAVE else OutboxTypes.SAVE, id)
             val pending = outbox.pendingCount()
             update { it.copy(pendingOutbox = pending) }
+            if (!saved) {
+                // save -> SHORTLISTED
+                val listing = state.ranked(id)?.listing
+                val now = System.currentTimeMillis()
+                val app = ApplicationEntity(
+                    applicationId = UUID.randomUUID().toString(),
+                    jobId = id,
+                    jobTitle = listing?.title ?: id,
+                    employer = listing?.employer ?: "",
+                    stage = ApplicationStage.SHORTLISTED.name,
+                    applyUrl = listing?.applyUrl,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                withContext(Dispatchers.IO) { store.saveApplication(app) }
+                update { current ->
+                    val apps = current.applications + app
+                    current.copy(applications = apps, dueFollowUps = computeDueFollowUps(apps))
+                }
+            }
         }
     }
 
@@ -594,6 +651,74 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             )
             val pending = outbox.pendingCount()
             update { it.copy(pendingOutbox = pending) }
+            if (completed) {
+                val now = System.currentTimeMillis()
+                val followUp = now + 4L * 24 * 60 * 60 * 1000
+                val listing = state.ranked(jobId)?.listing
+                val profile = state.profile
+                val app = withContext(Dispatchers.IO) { store.applicationByJob(jobId) }
+                val applicationId = app?.applicationId ?: UUID.randomUUID().toString()
+                val entity = ApplicationEntity(
+                    applicationId = applicationId,
+                    jobId = jobId,
+                    jobTitle = app?.jobTitle ?: (listing?.title ?: jobId),
+                    employer = app?.employer ?: (listing?.employer ?: ""),
+                    stage = ApplicationStage.APPLIED.name,
+                    snapshotId = app?.snapshotId,
+                    applyUrl = app?.applyUrl ?: listing?.applyUrl,
+                    notes = app?.notes,
+                    nextFollowUpAt = followUp,
+                    createdAt = app?.createdAt ?: now,
+                    updatedAt = now,
+                    version = (app?.version ?: 0) + 1,
+                )
+                withContext(Dispatchers.IO) { store.saveApplication(entity) }
+                // generate 3-touch outreach drafts
+                if (profile != null && listing != null) {
+                    val target = TailorTarget(
+                        jobTitle = listing.title,
+                        employer = listing.employer,
+                        description = listing.description,
+                        skills = listing.skills,
+                    )
+                    val seq = OutreachEngine.buildSequence(
+                        profileName = profile.fullName,
+                        bullets = profile.bullets,
+                        skills = profile.skills,
+                        target = target,
+                    )
+                    withContext(Dispatchers.IO) {
+                        store.outreachDrafts(applicationId).forEach { d ->
+                            // replace existing
+                        }
+                        seq.forEach { d ->
+                            store.saveOutreachDraft(
+                                OutreachDraftEntity(
+                                    draftId = UUID.randomUUID().toString(),
+                                    applicationId = applicationId,
+                                    touchDay = d.touchDay,
+                                    channel = "email",
+                                    subject = d.subject,
+                                    body = d.body,
+                                    status = "draft",
+                                    scheduledAt = now + d.touchDay.toLong() * 24 * 60 * 60 * 1000,
+                                    updatedAt = now,
+                                ),
+                            )
+                        }
+                    }
+                }
+                val apps = state.applications.filter { it.applicationId != applicationId } + entity
+                val draftsMap = state.outreachDrafts.toMutableMap()
+                draftsMap[applicationId] = withContext(Dispatchers.IO) { store.outreachDrafts(applicationId) }
+                update { current ->
+                    current.copy(
+                        applications = apps,
+                        outreachDrafts = draftsMap,
+                        dueFollowUps = computeDueFollowUps(apps),
+                    )
+                }
+            }
         }
     }
 
@@ -959,6 +1084,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
+        viewModelScope.launch {
+            upsertApplicationStage(state.openJobId ?: return@launch, ApplicationStage.CV_DRAFT, null)
+        }
     }
 
     fun setSniperTab(index: Int) = update {
@@ -1281,6 +1409,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) {
                 store.saveSnapshot(snapshot)
                 store.deleteDraft(sniper.jobId)
+                upsertApplicationStageSync(sniper.jobId, ApplicationStage.READY_TO_APPLY, null, snapshot.snapshotId)
             }
             update {
                 it.copy(
@@ -1415,6 +1544,215 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // ---- Phase 3 war room helpers & methods
+
+    private fun computeDueFollowUps(apps: List<ApplicationEntity>): List<ApplicationEntity> {
+        val now = System.currentTimeMillis()
+        return apps.filter {
+            (it.stage == ApplicationStage.APPLIED.name || it.stage == ApplicationStage.ACKNOWLEDGED.name) &&
+                (it.nextFollowUpAt ?: Long.MAX_VALUE) <= now
+        }
+    }
+
+    private suspend fun upsertApplicationStageSync(
+        jobId: String,
+        next: ApplicationStage,
+        note: String?,
+        snapshotId: String? = null,
+    ) {
+        val app = store.applicationByJob(jobId)
+        val now = System.currentTimeMillis()
+        val listing = state.ranked(jobId)?.listing
+        val entity = if (app == null) {
+            ApplicationEntity(
+                applicationId = UUID.randomUUID().toString(),
+                jobId = jobId,
+                jobTitle = listing?.title ?: jobId,
+                employer = listing?.employer ?: "",
+                stage = next.name,
+                snapshotId = snapshotId,
+                applyUrl = listing?.applyUrl,
+                notes = note,
+                createdAt = now,
+                updatedAt = now,
+            )
+        } else {
+            app.copy(
+                stage = next.name,
+                snapshotId = snapshotId ?: app.snapshotId,
+                notes = note ?: app.notes,
+                updatedAt = now,
+                version = app.version + 1,
+            )
+        }
+        store.saveApplication(entity)
+        val event = ApplicationEventEntity(
+            eventId = UUID.randomUUID().toString(),
+            applicationId = entity.applicationId,
+            fromStage = app?.stage,
+            toStage = next.name,
+            note = note,
+            createdAt = now,
+        )
+        store.addApplicationEvent(event)
+        val apps = state.applications.filter { it.applicationId != entity.applicationId } + entity
+        val eventsMap = state.applicationEvents.toMutableMap()
+        eventsMap[entity.applicationId] = (eventsMap[entity.applicationId] ?: emptyList()) + event
+        update { current ->
+            current.copy(
+                applications = apps,
+                applicationEvents = eventsMap,
+                dueFollowUps = computeDueFollowUps(apps),
+            )
+        }
+    }
+
+    private fun upsertApplicationStage(jobId: String, next: ApplicationStage, note: String?) {
+        viewModelScope.launch {
+            upsertApplicationStageSync(jobId, next, note)
+        }
+    }
+
+    fun transitionApplication(appId: String, nextStage: ApplicationStage, note: String?) {
+        viewModelScope.launch {
+            val app = store.applicationById(appId) ?: return@launch
+            val from = ApplicationStage.valueOf(app.stage)
+            if (!WarRoomTransitions.canTransition(from, nextStage)) {
+                update { it.copy(message = "Transition ${from.label} → ${nextStage.label} not allowed") }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val entity = app.copy(stage = nextStage.name, notes = note ?: app.notes, updatedAt = now, version = app.version + 1)
+            withContext(Dispatchers.IO) { store.saveApplication(entity) }
+            val event = ApplicationEventEntity(
+                eventId = UUID.randomUUID().toString(),
+                applicationId = appId,
+                fromStage = from.name,
+                toStage = nextStage.name,
+                note = note,
+                createdAt = now,
+            )
+            withContext(Dispatchers.IO) { store.addApplicationEvent(event) }
+            val apps = state.applications.filter { it.applicationId != appId } + entity
+            val eventsMap = state.applicationEvents.toMutableMap()
+            eventsMap[appId] = (eventsMap[appId] ?: emptyList()) + event
+            update { current ->
+                current.copy(
+                    applications = apps,
+                    applicationEvents = eventsMap,
+                    dueFollowUps = computeDueFollowUps(apps),
+                )
+            }
+        }
+    }
+
+    fun updateOutreachDraft(draftId: String, subject: String, body: String, status: String) {
+        viewModelScope.launch {
+            val draft = store.outreachDraftById(draftId) ?: return@launch
+            val now = System.currentTimeMillis()
+            val updated = draft.copy(subject = subject, body = body, status = status, updatedAt = now)
+            withContext(Dispatchers.IO) { store.saveOutreachDraft(updated) }
+            val appId = draft.applicationId
+            val drafts = state.outreachDrafts.toMutableMap()
+            drafts[appId] = (drafts[appId] ?: emptyList()).map { if (it.draftId == draftId) updated else it }
+            update { it.copy(outreachDrafts = drafts) }
+        }
+    }
+
+    fun generateInterviewPrep(appId: String) {
+        viewModelScope.launch {
+            val app = store.applicationById(appId) ?: return@launch
+            val listing = state.ranked(app.jobId)?.listing
+            val profile = state.profile ?: return@launch
+            val target = if (listing != null) TailorTarget(
+                jobTitle = listing.title,
+                employer = listing.employer,
+                description = listing.description,
+                skills = listing.skills,
+            ) else TailorTarget(jobTitle = app.jobTitle, employer = app.employer, description = "", skills = emptyList())
+            val dossier: InterviewPrepDossier = InterviewPrepEngine.build(
+                bullets = profile.bullets,
+                skills = profile.skills,
+                target = target,
+            )
+            val prepJson = buildString {
+                append("{\"roleBrief\":\"")
+                append(dossier.roleBrief.replace("\"", "\\\""))
+                append("\",\"gapQuestions\":[")
+                append(dossier.gapQuestions.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" })
+                append("],\"starCards\":[")
+                append(dossier.starCards.map { it.toString() }.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" })
+                append("],\"interviewerQuestions\":[")
+                append(dossier.interviewerQuestions.joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" })
+                append("]}")
+            }
+            val now = System.currentTimeMillis()
+            val note = InterviewNoteEntity(
+                interviewId = UUID.randomUUID().toString(),
+                applicationId = appId,
+                stageLabel = app.stage,
+                prepJson = prepJson,
+                updatedAt = now,
+            )
+            withContext(Dispatchers.IO) { store.saveInterviewNote(note) }
+            val notesMap = state.interviewNotes.toMutableMap()
+            notesMap[appId] = (notesMap[appId] ?: emptyList()) + note
+            update { it.copy(interviewNotes = notesMap) }
+        }
+    }
+
+    fun saveInterviewNotes(appId: String, stageLabel: String, notes: String, outcome: String) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = store.interviewNotes(appId).firstOrNull()
+            val note = InterviewNoteEntity(
+                interviewId = existing?.interviewId ?: UUID.randomUUID().toString(),
+                applicationId = appId,
+                stageLabel = stageLabel,
+                notes = notes,
+                outcome = outcome,
+                prepJson = existing?.prepJson,
+                scheduledAt = existing?.scheduledAt,
+                updatedAt = now,
+            )
+            withContext(Dispatchers.IO) { store.saveInterviewNote(note) }
+            val notesMap = state.interviewNotes.toMutableMap()
+            notesMap[appId] = listOf(note) + (notesMap[appId] ?: emptyList()).filter { it.interviewId != note.interviewId }
+            update { it.copy(interviewNotes = notesMap) }
+        }
+    }
+
+    fun saveOffer(appId: String, baseSalary: Long, currency: String, bonusOrEquity: String, notes: String, decision: String) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val offer = OfferEntity(
+                offerId = UUID.randomUUID().toString(),
+                applicationId = appId,
+                baseSalary = baseSalary,
+                currency = currency,
+                bonusOrEquity = bonusOrEquity,
+                notes = notes,
+                decision = decision,
+                updatedAt = now,
+            )
+            withContext(Dispatchers.IO) { store.saveOffer(offer) }
+            val offersMap = state.offers.toMutableMap()
+            offersMap[appId] = (offersMap[appId] ?: emptyList()) + offer
+            update { it.copy(offers = offersMap) }
+        }
+    }
+
+    fun shouldFireFirstMoverAlert(listing: com.jobradar.app.data.Listing): Boolean =
+        listing.postedHoursAgo <= 24.0
+
+    fun shouldFireFirstMoverAlert(jobId: String): Boolean {
+        val listing = state.ranked(jobId)?.listing ?: return false
+        return shouldFireFirstMoverAlert(listing)
+    }
+
+    fun shouldFireFirstMoverAlert(listing: com.jobradar.app.data.Listing, thresholdHours: Float): Boolean =
+        listing.postedHoursAgo <= thresholdHours
 
     fun demoListings(): List<Listing> = DemoData.listings
 

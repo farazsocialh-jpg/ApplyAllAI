@@ -53,8 +53,13 @@ interface OutboxDao {
         CvDraftEntity::class,
         ApplySnapshotEntity::class,
         ExportRecordEntity::class,
+        ApplicationEntity::class,
+        ApplicationEventEntity::class,
+        OutreachDraftEntity::class,
+        InterviewNoteEntity::class,
+        OfferEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -65,6 +70,11 @@ abstract class RadarDatabase : RoomDatabase() {
     abstract fun cvDraftDao(): CvDraftDao
     abstract fun applySnapshotDao(): ApplySnapshotDao
     abstract fun exportRecordDao(): ExportRecordDao
+    abstract fun applicationDao(): ApplicationDao
+    abstract fun applicationEventDao(): ApplicationEventDao
+    abstract fun outreachDraftDao(): OutreachDraftDao
+    abstract fun interviewNoteDao(): InterviewNoteDao
+    abstract fun offerDao(): OfferDao
 
     companion object {
         val MIGRATION_2_3 = object : Migration(2, 3) {
@@ -81,9 +91,72 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS applications (" +
+                        "applicationId TEXT NOT NULL PRIMARY KEY, " +
+                        "jobId TEXT NOT NULL, " +
+                        "jobTitle TEXT NOT NULL, " +
+                        "employer TEXT NOT NULL, " +
+                        "stage TEXT NOT NULL, " +
+                        "snapshotId TEXT, " +
+                        "applyUrl TEXT, " +
+                        "notes TEXT, " +
+                        "nextFollowUpAt INTEGER, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL, " +
+                        "version INTEGER NOT NULL DEFAULT 0)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS application_events (" +
+                        "eventId TEXT NOT NULL PRIMARY KEY, " +
+                        "applicationId TEXT NOT NULL, " +
+                        "fromStage TEXT, " +
+                        "toStage TEXT NOT NULL, " +
+                        "note TEXT, " +
+                        "createdAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS outreach_drafts (" +
+                        "draftId TEXT NOT NULL PRIMARY KEY, " +
+                        "applicationId TEXT NOT NULL, " +
+                        "touchDay INTEGER NOT NULL, " +
+                        "channel TEXT NOT NULL DEFAULT 'email', " +
+                        "subject TEXT NOT NULL, " +
+                        "body TEXT NOT NULL, " +
+                        "status TEXT NOT NULL DEFAULT 'draft', " +
+                        "scheduledAt INTEGER, " +
+                        "updatedAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS interview_notes (" +
+                        "interviewId TEXT NOT NULL PRIMARY KEY, " +
+                        "applicationId TEXT NOT NULL, " +
+                        "stageLabel TEXT NOT NULL, " +
+                        "scheduledAt INTEGER, " +
+                        "prepJson TEXT, " +
+                        "notes TEXT, " +
+                        "outcome TEXT, " +
+                        "updatedAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS offers (" +
+                        "offerId TEXT NOT NULL PRIMARY KEY, " +
+                        "applicationId TEXT NOT NULL, " +
+                        "baseSalary INTEGER, " +
+                        "currency TEXT, " +
+                        "bonusOrEquity TEXT, " +
+                        "notes TEXT, " +
+                        "decision TEXT, " +
+                        "updatedAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
         fun build(context: Context): RadarDatabase =
             Room.databaseBuilder(context.applicationContext, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_2_3)
+                .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

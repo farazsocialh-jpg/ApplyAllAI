@@ -103,6 +103,161 @@ data class PersonaEntity(
     val isActive: Boolean = false,
 )
 
+// ------------------------------------------------------------------ Phase 3 war room entities
+
+@Entity(tableName = "applications")
+data class ApplicationEntity(
+    @PrimaryKey val applicationId: String,
+    val jobId: String,
+    val jobTitle: String,
+    val employer: String,
+    val stage: String,
+    val snapshotId: String? = null,
+    val applyUrl: String? = null,
+    val notes: String? = null,
+    val nextFollowUpAt: Long? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val version: Int = 0,
+)
+
+@Entity(tableName = "application_events")
+data class ApplicationEventEntity(
+    @PrimaryKey val eventId: String,
+    val applicationId: String,
+    val fromStage: String?,
+    val toStage: String,
+    val note: String? = null,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "outreach_drafts")
+data class OutreachDraftEntity(
+    @PrimaryKey val draftId: String,
+    val applicationId: String,
+    val touchDay: Int,
+    val channel: String = "email",
+    val subject: String,
+    val body: String,
+    val status: String = "draft",
+    val scheduledAt: Long? = null,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "interview_notes")
+data class InterviewNoteEntity(
+    @PrimaryKey val interviewId: String,
+    val applicationId: String,
+    val stageLabel: String,
+    val scheduledAt: Long? = null,
+    val prepJson: String? = null,
+    val notes: String? = null,
+    val outcome: String? = null,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "offers")
+data class OfferEntity(
+    @PrimaryKey val offerId: String,
+    val applicationId: String,
+    val baseSalary: Long? = null,
+    val currency: String? = null,
+    val bonusOrEquity: String? = null,
+    val notes: String? = null,
+    val decision: String? = null,
+    val updatedAt: Long,
+)
+
+@Dao
+interface ApplicationDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(application: ApplicationEntity)
+
+    @Query("SELECT * FROM applications ORDER BY updatedAt DESC")
+    suspend fun all(): List<ApplicationEntity>
+
+    @Query("SELECT * FROM applications WHERE applicationId = :applicationId")
+    suspend fun byId(applicationId: String): ApplicationEntity?
+
+    @Query("SELECT * FROM applications WHERE jobId = :jobId")
+    suspend fun byJob(jobId: String): ApplicationEntity?
+
+    @Query("DELETE FROM applications WHERE applicationId = :applicationId")
+    suspend fun delete(applicationId: String)
+
+    @Query("DELETE FROM applications")
+    suspend fun clear()
+}
+
+@Dao
+interface ApplicationEventDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(event: ApplicationEventEntity)
+
+    @Query("SELECT * FROM application_events WHERE applicationId = :applicationId ORDER BY createdAt ASC")
+    suspend fun byApplication(applicationId: String): List<ApplicationEventEntity>
+
+    @Query("DELETE FROM application_events WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM application_events")
+    suspend fun clear()
+}
+
+@Dao
+interface OutreachDraftDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(draft: OutreachDraftEntity)
+
+    @Query("SELECT * FROM outreach_drafts WHERE applicationId = :applicationId ORDER BY touchDay ASC")
+    suspend fun byApplication(applicationId: String): List<OutreachDraftEntity>
+
+    @Query("SELECT * FROM outreach_drafts WHERE draftId = :draftId")
+    suspend fun byId(draftId: String): OutreachDraftEntity?
+
+    @Query("DELETE FROM outreach_drafts WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM outreach_drafts")
+    suspend fun clear()
+}
+
+@Dao
+interface InterviewNoteDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(note: InterviewNoteEntity)
+
+    @Query("SELECT * FROM interview_notes WHERE applicationId = :applicationId ORDER BY updatedAt DESC")
+    suspend fun byApplication(applicationId: String): List<InterviewNoteEntity>
+
+    @Query("SELECT * FROM interview_notes WHERE interviewId = :interviewId")
+    suspend fun byId(interviewId: String): InterviewNoteEntity?
+
+    @Query("DELETE FROM interview_notes WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM interview_notes")
+    suspend fun clear()
+}
+
+@Dao
+interface OfferDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(offer: OfferEntity)
+
+    @Query("SELECT * FROM offers WHERE applicationId = :applicationId ORDER BY updatedAt DESC")
+    suspend fun byApplication(applicationId: String): List<OfferEntity>
+
+    @Query("SELECT * FROM offers WHERE offerId = :offerId")
+    suspend fun byId(offerId: String): OfferEntity?
+
+    @Query("DELETE FROM offers WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM offers")
+    suspend fun clear()
+}
+
 @Dao
 interface PersonaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -384,6 +539,11 @@ class ProfileStore(private val db: RadarDatabase) {
     private val drafts = db.cvDraftDao()
     private val snapshots = db.applySnapshotDao()
     private val exports = db.exportRecordDao()
+    private val applications = db.applicationDao()
+    private val applicationEvents = db.applicationEventDao()
+    private val outreachDrafts = db.outreachDraftDao()
+    private val interviewNotes = db.interviewNoteDao()
+    private val offers = db.offerDao()
 
     suspend fun restore(): RestoredState? {
         val storedMeta = meta.get() ?: return null
@@ -466,7 +626,49 @@ class ProfileStore(private val db: RadarDatabase) {
         drafts.clear()
         exports.all().forEach { record -> exports.delete(record.exportId) }
         snapshots.all().forEach { snapshot -> snapshots.delete(snapshot.snapshotId) }
+        applications.all().forEach { row -> applications.delete(row.applicationId) }
+        applicationEvents.clear()
+        outreachDrafts.clear()
+        interviewNotes.clear()
+        offers.clear()
     }
+
+    // ---- Phase 3 war room helpers
+
+    suspend fun allApplications(): List<ApplicationEntity> = applications.all()
+
+    suspend fun applicationById(id: String): ApplicationEntity? = applications.byId(id)
+
+    suspend fun applicationByJob(jobId: String): ApplicationEntity? = applications.byJob(jobId)
+
+    suspend fun saveApplication(application: ApplicationEntity) = applications.insert(application)
+
+    suspend fun deleteApplication(id: String) = applications.delete(id)
+
+    suspend fun applicationEvents(applicationId: String): List<ApplicationEventEntity> =
+        applicationEvents.byApplication(applicationId)
+
+    suspend fun addApplicationEvent(event: ApplicationEventEntity) = applicationEvents.insert(event)
+
+    suspend fun outreachDrafts(applicationId: String): List<OutreachDraftEntity> =
+        outreachDrafts.byApplication(applicationId)
+
+    suspend fun saveOutreachDraft(draft: OutreachDraftEntity) = outreachDrafts.insert(draft)
+
+    suspend fun outreachDraftById(id: String): OutreachDraftEntity? = outreachDrafts.byId(id)
+
+    suspend fun interviewNotes(applicationId: String): List<InterviewNoteEntity> =
+        interviewNotes.byApplication(applicationId)
+
+    suspend fun saveInterviewNote(note: InterviewNoteEntity) = interviewNotes.insert(note)
+
+    suspend fun interviewNoteById(id: String): InterviewNoteEntity? = interviewNotes.byId(id)
+
+    suspend fun offers(applicationId: String): List<OfferEntity> = offers.byApplication(applicationId)
+
+    suspend fun saveOffer(offer: OfferEntity) = offers.insert(offer)
+
+    suspend fun offerById(id: String): OfferEntity? = offers.byId(id)
 
     private fun encodeRow(
         versionId: String,
