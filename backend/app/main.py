@@ -21,8 +21,8 @@ import time
 from contextvars import ContextVar
 from typing import Any
 
-from .auth import AuthStore, decode_jwt
-from .db import TenantStore
+from .auth import create_auth_store, decode_jwt
+from .db import create_tenant_store
 from .http_helpers import (
     FileValidationError,
     IdempotencyStore,
@@ -66,8 +66,8 @@ correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")
 
 idempotency_store = IdempotencyStore()
 parser = CvEnsembleParser()
-auth_store = AuthStore()
-tenant_store = TenantStore()
+auth_store = create_auth_store()
+tenant_store = create_tenant_store()
 
 # In-memory ETag bookkeeping for the single current profile version, scoped by
 # authenticated caller so concurrent tenants never collide on If-Match.  In a
@@ -206,6 +206,12 @@ def create_app() -> Any:
         docs_url="/api/v1/docs",
         openapi_url="/api/v1/openapi.json",
     )
+
+    if hasattr(tenant_store, "init_schema"):
+        try:
+            tenant_store.init_schema()
+        except Exception:  # noqa: BLE001 - database may be unavailable at boot
+            logger.warning("tenant_schema_init_failed")
 
     async def json_object(request: Request, *, allow_empty: bool = False) -> dict[str, Any]:
         try:
