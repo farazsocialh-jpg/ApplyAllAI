@@ -223,14 +223,10 @@ def _caller_scope(caller_id: str) -> str:
 def _require_auth(request: Request) -> str:
     """Resolve the caller from an access JWT or the static API token.
 
-    A valid access JWT wins and maps to ``user:<sub>``, which is what the Android
-    client sends after ``/auth/login``.  Otherwise the request must carry
-    ``API_AUTH_TOKEN``, which is required in production.  When no token is
-    configured outside production, callers fall back to a per-IP ``dev:``
-    identity so the unauthenticated local discovery flow keeps working.
-
-    This is the only definition; an earlier duplicate used to shadow it and
-    silently disabled JWT authentication.
+    A valid access JWT wins and maps to ``user:<sub>``. ``API_AUTH_TOKEN`` is
+    accepted when configured (service/local tooling). Missing or invalid
+    credentials yield 401, except in non-production when no API token is
+    configured we fall back to a per-IP dev identity for local discovery flows.
     """
     authorization = str(request.headers.get("authorization", "")).strip()
     scheme, separator, supplied = authorization.partition(" ")
@@ -239,7 +235,7 @@ def _require_auth(request: Request) -> str:
     if token:
         payload = decode_jwt(token, expected_type="access")
         if payload and payload.get("sub"):
-            return f"user:{payload['sub']}"
+            return f"user:{payload['sub']}" 
 
     expected = os.environ.get("API_AUTH_TOKEN", "").strip()
     production = os.environ.get("APP_ENV", "").strip().lower() == "production"
@@ -247,8 +243,9 @@ def _require_auth(request: Request) -> str:
         if token and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
             return "token:" + _caller_scope(token)
         raise _http_unauthorized("missing or invalid bearer token")
-    if production:
+    if token or production:
         raise _http_unauthorized("missing or invalid bearer token")
+
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) or "anonymous"
     return "dev:" + _caller_scope(str(host))

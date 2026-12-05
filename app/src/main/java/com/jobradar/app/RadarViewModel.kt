@@ -2951,7 +2951,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = com.jobradar.app.data.AuthClient.authenticate(preferences, register, email, password, fullName, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     scheduleOutboxSync()
-                    refreshLiveFeed()
                     update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend") }
                     refreshLiveFeed()
                 }
@@ -2978,7 +2977,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     refreshLiveFeed()
-                    checkFirstMoverAlerts()
                 }
                 is com.jobradar.app.data.DiscoveryResult.Failure -> update {
                     it.copy(discoveryInFlight = false, message = res.error)
