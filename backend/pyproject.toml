@@ -24,6 +24,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+prod = [
+    "argon2-cffi>=23.1,<24",
+    "pyjwt>=2.9,<3",
+    "psycopg[binary]>=3.2,<4",
+]
 # Heavy / model-backed engines are optional and imported lazily at runtime.
 # They are never required for the unit tests or for the raw-text-only path.
 docling = [

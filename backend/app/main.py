@@ -11,13 +11,17 @@ Logging never includes CV text, names, e-mails, phone numbers or filenames.
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
+import os
 import re
 import time
 from contextvars import ContextVar
 from typing import Any
 
+from .auth import AuthStore, decode_jwt
+from .db import TenantStore
 from .http_helpers import (
     FileValidationError,
     IdempotencyStore,
@@ -41,6 +45,8 @@ correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")
 
 idempotency_store = IdempotencyStore()
 parser = CvEnsembleParser()
+auth_store = AuthStore()
+tenant_store = TenantStore()
 
 # In-memory ETag bookkeeping for the single current profile version.  In a
 # multi-worker deployment back this with Redis / a version column in Postgres.
@@ -93,6 +99,37 @@ def _http_conflict(message: str) -> Exception:
     return HTTPException(status_code=409, detail=message)
 
 
+def _http_unauthorized(message: str) -> Exception:
+    """Create an HTTPException lazily without importing fastapi at module load."""
+    from fastapi import HTTPException  # lazy
+
+    return HTTPException(status_code=401, detail=message)
+
+
+def _require_auth(request: Any) -> str:
+    """Resolve the caller from an access JWT or the static API token.
+
+    JWT wins. When neither a token nor ``API_AUTH_TOKEN`` is configured (local
+    dev and tests), callers share the stable ``user:anonymous`` identity so the
+    existing unauthenticated discovery flow keeps working.
+    """
+    header = str(request.headers.get("authorization", "")).strip()
+    token = ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            payload = decode_jwt(token, expected_type="access")
+            if payload and payload.get("sub"):
+                return f"user:{payload['sub']}"
+
+    configured = os.environ.get("API_AUTH_TOKEN", "").strip()
+    if configured:
+        if token and hmac.compare_digest(token, configured):
+            return "api:configured"
+        raise _http_unauthorized("authentication required")
+    return "user:anonymous"
+
+
 def guard_source_url(url: str, connector: str) -> str:
     """SSRF guard utility: validate an external source URL before any fetch."""
     spec = SPECS.get(connector)
@@ -110,6 +147,19 @@ def create_app() -> Any:
         docs_url="/api/v1/docs",
         openapi_url="/api/v1/openapi.json",
     )
+
+    async def json_object(request: Request, *, allow_empty: bool = False) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except Exception as exc:  # noqa: BLE001 - malformed body handled below
+            if allow_empty:
+                return {}
+            raise HTTPException(status_code=400, detail="valid JSON object required") from exc
+        if not isinstance(payload, dict):
+            if allow_empty:
+                return {}
+            raise HTTPException(status_code=400, detail="valid JSON object required")
+        return payload
 
     @app.middleware("http")
     async def correlation_middleware(request: Request, call_next: Any) -> Response:
@@ -140,6 +190,71 @@ def create_app() -> Any:
     @app.get("/api/v1/health")
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.post("/api/v1/auth/register", status_code=201)
+    async def auth_register(request: Request) -> dict[str, Any]:
+        payload = await json_object(request)
+        try:
+            user, access_token, refresh_token = auth_store.register(
+                str(payload.get("email") or ""),
+                str(payload.get("password") or ""),
+                str(payload.get("full_name") or ""),
+            )
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "user_id": user.user_id,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+        }
+
+    @app.post("/api/v1/auth/login")
+    async def auth_login(request: Request) -> dict[str, Any]:
+        payload = await json_object(request)
+        result = auth_store.login(
+            str(payload.get("email") or ""),
+            str(payload.get("password") or ""),
+        )
+        if result is None:
+            raise HTTPException(status_code=401, detail="invalid credentials")
+        user_id, access_token, refresh_token = result
+        return {
+            "user_id": user_id,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+        }
+
+    @app.post("/api/v1/auth/refresh")
+    async def auth_refresh(request: Request) -> dict[str, Any]:
+        payload = await json_object(request)
+        tokens = auth_store.refresh(str(payload.get("refresh_token") or ""))
+        if tokens is None:
+            raise HTTPException(status_code=401, detail="invalid or revoked refresh token")
+        access_token, refresh_token = tokens
+        return {"access_token": access_token, "refresh_token": refresh_token}
+
+    @app.post("/api/v1/auth/logout", status_code=204)
+    async def auth_logout(request: Request) -> Response:
+        payload = await json_object(request, allow_empty=True)
+        auth_store.logout(str(payload.get("refresh_token") or ""))
+        return Response(status_code=204)
+
+    @app.post("/api/v1/outbox/replay")
+    async def outbox_replay(request: Request) -> dict[str, Any]:
+        caller = _require_auth(request)
+        payload = await json_object(request)
+        events = payload.get("events", [])
+        if not isinstance(events, list):
+            raise HTTPException(status_code=400, detail="events must be a list")
+        acked = tenant_store.replay_outbox(caller, events)
+        return {"acked_ids": acked}
+
+    @app.get("/api/v1/radar/feed")
+    async def radar_feed(request: Request) -> dict[str, Any]:
+        caller = _require_auth(request)
+        return {"listings": tenant_store.get_feed(caller)}
 
     @app.post("/api/v1/profiles/import")
     async def import_profile(
@@ -219,6 +334,7 @@ def create_app() -> Any:
 
     @app.post("/api/v1/discovery/scan")
     async def discovery_scan(request: Request, connector: str, board: str) -> dict[str, Any]:
+        caller = _require_auth(request)
         if connector not in SPECS:
             raise HTTPException(status_code=400, detail="unknown connector")
         endpoint = SPECS[connector].endpoint.format(slug=board)
@@ -230,6 +346,7 @@ def create_app() -> Any:
             result = scan(connector, board)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="invalid board") from exc
+        tenant_store.save_feed(caller, [item.as_dict() for item in result.listings])
         return result.as_dict()
 
     @app.get("/api/v1/discovery/url-check")
