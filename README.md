@@ -12,7 +12,7 @@ implemented here yet.
 ## Status at a glance
 
 - Radar, trust assessment, ranking, dedupe, and hard-eligibility gates: implemented against demo fixtures.
-- CV audit (Impact, Market Fit, ATS, Language, Hygiene): implemented locally over pasted text.
+- CV audit (Impact, Market Fit, ATS, Language, Hygiene): implemed locally over pasted text.
 - Fix Queue, Sniper review, cover-letter tones, single-column PDF export: implemented.
 - Structured profile (dated roles, education, certifications, projects) feeds skill recency and the chronology check: implemented.
 - Room is encrypted with SQLCipher; the passphrase is random and wrapped by a non-exportable Android Keystore key.
@@ -89,8 +89,9 @@ See the Phase 0–2 audit findings for the full list. The largest remaining item
 are:
 
 1. Real discovery/crawlers and a server feed (Tier 1–3 connectors).
-2. Server-side PDF/DOCX parsing, so structured experience is entered manually
-   rather than extracted, and PyMuPDF/Typst export validation.
-3. Authentication (Argon2id, JWT, Google OIDC) and backend RLS.
+2. Server-side PDF/DOCX parsing, so structured experience is en
+tered manually
+rather than extracted, and PyMuPDF/Typst export validation.
+3. Authentication (Argonid, JWT, Google OIDC) and backend RLS.
 4. WorkManager outbox replay and the First-Mover notification engine.
 5. OCR fallback and zoom/multi-page review beyond the local PDF preview.
