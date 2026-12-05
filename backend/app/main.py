@@ -11,6 +11,7 @@ Logging never includes CV text, names, e-mails, phone numbers or filenames.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -25,6 +26,7 @@ from .db import TenantStore
 from .http_helpers import (
     FileValidationError,
     IdempotencyStore,
+    SlidingWindowRateLimiter,
     SSRFError,
     assert_public_url,
     check_optimistic_concurrency,
@@ -38,6 +40,14 @@ from .http_helpers import (
 from .services.cv_parser import CvEnsembleParser
 from .services.discovery import SPECS, scan
 
+# FastAPI is optional in the minimal test environment; importing it here keeps
+# the endpoint annotations resolvable (PEP 563 defers them to module globals)
+# while still allowing this module to import without it.
+try:  # pragma: no cover - the fallback is only used without FastAPI installed
+    from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+except ImportError:  # pragma: no cover
+    Depends = FastAPI = File = Form = HTTPException = Request = Response = UploadFile = None  # type: ignore[assignment,misc]
+
 logger = logging.getLogger("applyallai.api")
 
 #: Correlation ID for the current request (never contains user data).
@@ -48,12 +58,17 @@ parser = CvEnsembleParser()
 auth_store = AuthStore()
 tenant_store = TenantStore()
 
-# In-memory ETag bookkeeping for the single current profile version.  In a
+# In-memory ETag bookkeeping for the single current profile version, scoped by
+# authenticated caller so concurrent tenants never collide on If-Match.  In a
 # multi-worker deployment back this with Redis / a version column in Postgres.
 _CURRENT_PROFILE_ETAG: dict[str, str] = {}
-_PROFILE_SCOPE = "profile:current"
+_PROFILE_SCOPE_PREFIX = "profile:current:"
 
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+rate_limiter = SlidingWindowRateLimiter()
+_RATE_LIMIT_REQUESTS = 30
+_RATE_LIMIT_WINDOW_SECONDS = 60.0
 _ETAG_JSON = dict(sort_keys=True, separators=(",", ":"))
 
 
@@ -128,6 +143,60 @@ def _require_auth(request: Any) -> str:
             return "api:configured"
         raise _http_unauthorized("authentication required")
     return "user:anonymous"
+def _caller_scope(caller_id: str) -> str:
+    """Stable, non-reversible tenant key used for ETags and idempotency."""
+    return hashlib.sha256(caller_id.encode("utf-8")).hexdigest()[:16]
+
+
+def _require_auth(request: Request) -> str:
+    """Authenticate a Bearer token and return an opaque caller identifier.
+
+    ``API_AUTH_TOKEN`` is required in production and optional in local/dev; when
+    it is unset outside production requests fall back to a per-IP caller so
+    ETags and rate limits are still isolated.  Raw tokens are never logged or
+    returned.
+    """
+    from fastapi import HTTPException  # lazy
+
+    expected = os.environ.get("API_AUTH_TOKEN")
+    production = os.environ.get("APP_ENV", "").strip().lower() == "production"
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied = authorization.partition(" ")
+    supplied = supplied.strip()
+    authenticated = (
+        bool(separator)
+        and scheme.lower() == "bearer"
+        and bool(supplied)
+        and bool(expected)
+        and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+    )
+    if authenticated:
+        return "token:" + _caller_scope(supplied)
+    if expected is None and not production:
+        client = getattr(request, "client", None)
+        host = getattr(client, "host", None) or "anonymous"
+        return "dev:" + _caller_scope(str(host))
+    raise HTTPException(
+        status_code=401,
+        detail="missing or invalid bearer token",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _enforce_rate_limit(caller_id: str) -> None:
+    """Reject a caller that exceeded the in-process sliding window."""
+    allowed, retry_after = rate_limiter.check(
+        caller_id, limit=_RATE_LIMIT_REQUESTS, window_seconds=_RATE_LIMIT_WINDOW_SECONDS
+    )
+    if allowed:
+        return
+    from fastapi import HTTPException  # lazy
+
+    raise HTTPException(
+        status_code=429,
+        detail="rate limit exceeded",
+        headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+    )
 
 
 def guard_source_url(url: str, connector: str) -> str:
@@ -139,7 +208,8 @@ def guard_source_url(url: str, connector: str) -> str:
 
 def create_app() -> Any:
     """Build the FastAPI application. Imports FastAPI only when called."""
-    from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+    if FastAPI is None:  # pragma: no cover - minimal environment without FastAPI
+        raise ImportError("fastapi is required to build the API")
 
     app = FastAPI(
         title="ApplyAllAI Backend",
@@ -259,10 +329,13 @@ def create_app() -> Any:
     @app.post("/api/v1/profiles/import")
     async def import_profile(
         request: Request,
+        caller: str = Depends(_require_auth),
         file: UploadFile | None = File(default=None),
         raw_text: str | None = Form(default=None),
     ) -> Response:
+        _enforce_rate_limit(caller)
         key = request.headers.get("idempotency-key")
+        caller_scope = _caller_scope(caller)
 
         # Resolve a JSON body before entering the synchronous producer: async
         # awaits are not allowed inside it.
@@ -303,17 +376,18 @@ def create_app() -> Any:
                 result = parser.parse(raw_text=text)
             return result.as_dict(), 200
 
-        status, body, etag, replayed = idempotent("profiles:import", key, producer)
+        status, body, etag, replayed = idempotent(f"profiles:import:{caller_scope}", key, producer)
 
         if status == 200 and assert_not_modified(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers={"ETag": etag})
 
         if status == 200:
-            current = _CURRENT_PROFILE_ETAG.get(_PROFILE_SCOPE)
+            profile_scope = _PROFILE_SCOPE_PREFIX + caller_scope
+            current = _CURRENT_PROFILE_ETAG.get(profile_scope)
             if_match = request.headers.get("if-match")
             if current and if_match and not check_optimistic_concurrency(if_match, current):
                 raise HTTPException(status_code=412, detail="profile version conflict")
-            _CURRENT_PROFILE_ETAG[_PROFILE_SCOPE] = etag
+            _CURRENT_PROFILE_ETAG[profile_scope] = etag
 
         logger.info(
             "profile_import",
@@ -335,6 +409,13 @@ def create_app() -> Any:
     @app.post("/api/v1/discovery/scan")
     async def discovery_scan(request: Request, connector: str, board: str) -> dict[str, Any]:
         caller = _require_auth(request)
+    async def discovery_scan(
+        request: Request,
+        connector: str,
+        board: str,
+        caller: str = Depends(_require_auth),
+    ) -> dict[str, Any]:
+        _enforce_rate_limit(caller)
         if connector not in SPECS:
             raise HTTPException(status_code=400, detail="unknown connector")
         endpoint = SPECS[connector].endpoint.format(slug=board)
@@ -350,7 +431,11 @@ def create_app() -> Any:
         return result.as_dict()
 
     @app.get("/api/v1/discovery/url-check")
-    async def url_check(source_url: str, connector: str) -> dict[str, bool]:
+    async def url_check(
+        source_url: str,
+        connector: str,
+        _caller: str = Depends(_require_auth),
+    ) -> dict[str, bool]:
         """Expose the SSRF guard for diagnostics (never fetches the URL)."""
         try:
             guard_source_url(source_url, connector)
@@ -366,10 +451,27 @@ def create_app() -> Any:
 # ---------------------------------------------------------------------------
 
 
-def _read_upload_sync(upload: Any) -> bytes:
-    """Read an UploadFile's bytes; kept separate for easy test fakes."""
-    data = upload.file.read()
-    return data if isinstance(data, bytes) else bytes(data)
+def _read_upload_sync(upload: Any, max_bytes: int = _MAX_UPLOAD_BYTES) -> bytes:
+    """Read an UploadFile's bytes, enforcing the cap while reading.
+
+    The size check happens before ``validate_upload`` so an oversized body is
+    rejected with 413 without ever being fully buffered or parsed.
+    """
+    from fastapi import HTTPException  # lazy
+
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = upload.file.read(64 * 1024)
+        if not chunk:
+            break
+        if not isinstance(chunk, bytes):
+            chunk = bytes(chunk)
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail="file too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 async def await_request_json(request: Any) -> dict[str, Any]:

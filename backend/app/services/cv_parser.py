@@ -441,7 +441,7 @@ def _normalise_email(candidate: str) -> str | None:
     try:
         from email_validator import EmailNotValidError, validate_email  # type: ignore[import-not-found]
 
-        return validate_email(candidate, check_deliverability=False).normalized
+        return validate_email(candidate, check_deliverability=False).normalized.lower()
     except ImportError:
         return candidate.lower() if _EMAIL_RE.fullmatch(candidate) else None
     except Exception:  # EmailNotValidError and any validator edge case

@@ -242,7 +242,13 @@ def _recent_ratio(listings: Sequence[JobListing], now: datetime, days: int = 90)
 
 
 def _compute_trust(
-    listings: list[JobListing], *, host: str, endpoint: str, payload_company_present: bool, now: datetime
+    listings: list[JobListing],
+    *,
+    host: str,
+    endpoint: str,
+    payload_company_present: bool,
+    now: datetime,
+    independent_verification: bool = False,
 ) -> TrustSignals:
     count = len(listings)
     parsed = urlparse(endpoint)
@@ -263,8 +269,15 @@ def _compute_trust(
 
     activity = 0.6 * _recent_ratio(listings, now)
     activity += 0.4 * min(count / 10.0, 1.0)
+    # A valid ATS endpoint/slug and listing counts only prove the board exists;
+    # they do not prove the employer is who it claims to be.  Without an
+    # independent domain/corporate-registry check, keep legitimacy in the
+    # cautious band instead of reporting "Confirmed" (1.0).
+    employer_legitimacy = min(employer, 1.0)
+    if not independent_verification:
+        employer_legitimacy = min(employer_legitimacy, 0.55)
     return TrustSignals(
-        employer_legitimacy=min(employer, 1.0),
+        employer_legitimacy=employer_legitimacy,
         listing_authenticity=min(authenticity, 1.0),
         recruitment_activity=min(activity, 1.0),
     )
