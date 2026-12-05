@@ -302,15 +302,28 @@ private fun FractionalCapacityCard(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Text(
-                    conflict.label,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                    color = if (conflict == ConflictVerdict.NO_CONFLICT) {
-                        androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-                    } else {
-                        extras.warning
-                    },
-                )
+                val conflictColor = if (conflict == ConflictVerdict.NO_CONFLICT) {
+                    androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+                } else {
+                    extras.warning
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (conflict == ConflictVerdict.NO_CONFLICT) {
+                            Icons.Filled.CheckCircle
+                        } else {
+                            Icons.Filled.Warning
+                        },
+                        contentDescription = null,
+                        tint = conflictColor,
+                    )
+                    Text(
+                        conflict.label,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = conflictColor,
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
+                }
                 Text(
                     "Not legal advice",
                     style = androidx.compose.material3.MaterialTheme.typography.labelSmall,

@@ -2825,6 +2825,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     scheduleOutboxSync()
                     update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend") }
+                    refreshLiveFeed()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = res.error) }
             }
@@ -2837,19 +2838,50 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             when (val res = com.jobradar.app.data.DiscoveryClient.scan(preferences, connector, board, allowHttp)) {
-                is com.jobradar.app.data.DiscoveryResult.Success -> update { cur ->
-                    val merged = (res.listings + cur.liveListings).distinctBy { it.id }
-                    refreshFeed(
-                        cur.copy(
-                            liveListings = merged,
-                            discoveryInFlight = false,
-                            message = "Synced ${res.listings.size} live listing(s) from $connector/$board",
-                        ),
-                    )
+                is com.jobradar.app.data.DiscoveryResult.Success -> {
+                    update { cur ->
+                        val merged = (res.listings + cur.liveListings).distinctBy { it.id }
+                        refreshFeed(
+                            cur.copy(
+                                liveListings = merged,
+                                discoveryInFlight = false,
+                                message = "Synced ${res.listings.size} live listing(s) from $connector/$board",
+                            ),
+                        )
+                    }
+                    refreshLiveFeed()
                 }
                 is com.jobradar.app.data.DiscoveryResult.Failure -> update {
                     it.copy(discoveryInFlight = false, message = res.error)
                 }
+            }
+        }
+    }
+
+    /**
+     * Pull the tenant feed from the backend and swap the Radar from demo to live
+     * jobs. First-Mover alerts are re-checked once fresh listings land.
+     */
+    private fun refreshLiveFeed() {
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            when (val res = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
+                is com.jobradar.app.data.DiscoveryResult.Success -> {
+                    update { cur ->
+                        refreshFeed(
+                            cur.copy(
+                                liveListings = res.listings.ifEmpty { cur.liveListings },
+                                message = if (res.listings.isEmpty()) {
+                                    cur.message
+                                } else {
+                                    "Live feed · ${res.listings.size} backend listing(s)"
+                                },
+                            ),
+                        )
+                    }
+                    checkFirstMoverAlerts()
+                }
+                is com.jobradar.app.data.DiscoveryResult.Failure -> update { it.copy(message = res.error) }
             }
         }
     }
@@ -2914,6 +2946,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteEverything() {
         pendingApplyDraft = null
+        androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("outbox_sync")
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 store.clearAll()
@@ -2931,6 +2964,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     // keeps the old theme while the next launch reverts.
                     theme = ThemeChoice.SWISS_LIGHT,
                     fontScale = 1f,
+                    apiAuthToken = "",
                     message = "All local data deleted · profile versions, drafts and exports included",
                 )
             }

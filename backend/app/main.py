@@ -107,69 +107,35 @@ def _http_unauthorized(message: str) -> Exception:
     """Create an HTTPException lazily without importing fastapi at module load."""
     from fastapi import HTTPException  # lazy
 
-    return HTTPException(status_code=401, detail=message)
-
-
-def _require_auth(request: Any) -> str:
-    """Resolve the caller from an access JWT or the static API token.
-
-    JWT wins. When neither a token nor ``API_AUTH_TOKEN`` is configured (local
-    dev and tests), callers share the stable ``user:anonymous`` identity so the
-    existing unauthenticated discovery flow keeps working.
-    """
-    header = str(request.headers.get("authorization", "")).strip()
-    token = ""
-    if header.lower().startswith("bearer "):
-        token = header[7:].strip()
-        if token:
-            payload = decode_jwt(token, expected_type="access")
-            if payload and payload.get("sub"):
-                return f"user:{payload['sub']}"
-
-    configured = os.environ.get("API_AUTH_TOKEN", "").strip()
-    if configured:
-        if token and hmac.compare_digest(token, configured):
-            return "api:configured"
-        raise _http_unauthorized("authentication required")
-    return "user:anonymous"
-def _caller_scope(caller_id: str) -> str:
-    """Stable, non-reversible tenant key used for ETags and idempotency."""
-    return hashlib.sha256(caller_id.encode("utf-8")).hexdigest()[:16]
+    return HTTPException(
+        status_code=401,
+        detail=message,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def _require_auth(request: Request) -> str:
-    """Authenticate a Bearer token and return an opaque caller identifier.
+    """Authenticate a Bearer access JWT, or the static service token.
 
-    ``API_AUTH_TOKEN`` is required in production and optional in local/dev; when
-    it is unset outside production requests fall back to a per-IP caller so
-    ETags and rate limits are still isolated.  Raw tokens are never logged or
-    returned.
+    JWTs are verified with :func:`decode_jwt`. ``API_AUTH_TOKEN`` is consulted
+    only when configured, for service-to-service and local tooling use. Missing
+    or invalid credentials always yield 401.
     """
-    from fastapi import HTTPException  # lazy
+    header = str(request.headers.get("authorization", "")).strip()
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if token:
+        payload = decode_jwt(token, expected_type="access")
+        if payload and payload.get("sub"):
+            return f"user:{payload['sub']}"
+        configured = os.environ.get("API_AUTH_TOKEN", "").strip()
+        if configured and hmac.compare_digest(token, configured):
+            return "token:" + _caller_scope(token)
+    raise _http_unauthorized("missing or invalid bearer token")
 
-    expected = os.environ.get("API_AUTH_TOKEN")
-    production = os.environ.get("APP_ENV", "").strip().lower() == "production"
-    authorization = request.headers.get("authorization", "")
-    scheme, separator, supplied = authorization.partition(" ")
-    supplied = supplied.strip()
-    authenticated = (
-        bool(separator)
-        and scheme.lower() == "bearer"
-        and bool(supplied)
-        and bool(expected)
-        and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
-    )
-    if authenticated:
-        return "token:" + _caller_scope(supplied)
-    if expected is None and not production:
-        client = getattr(request, "client", None)
-        host = getattr(client, "host", None) or "anonymous"
-        return "dev:" + _caller_scope(str(host))
-    raise HTTPException(
-        status_code=401,
-        detail="missing or invalid bearer token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+
+def _caller_scope(caller_id: str) -> str:
+    """Stable, non-reversible tenant key used for ETags and idempotency."""
+    return hashlib.sha256(caller_id.encode("utf-8")).hexdigest()[:16]
 
 
 def _enforce_rate_limit(caller_id: str) -> None:
@@ -415,8 +381,6 @@ def create_app() -> Any:
         )
 
     @app.post("/api/v1/discovery/scan")
-    async def discovery_scan(request: Request, connector: str, board: str) -> dict[str, Any]:
-        caller = _require_auth(request)
     async def discovery_scan(
         request: Request,
         connector: str,

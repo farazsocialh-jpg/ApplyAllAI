@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 import pytest
@@ -80,6 +81,87 @@ def test_valid_bearer_token_yields_opaque_caller_id(monkeypatch):
     caller = main._require_auth(_FakeRequest({"authorization": "Bearer expected-secret"}))
     assert caller.startswith("token:")
     assert "expected-secret" not in caller
+
+
+def _register_user(client: TestClient) -> str:
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": f"jwt-{uuid.uuid4().hex}@example.com",
+            "password": "password123",
+            "full_name": "JWT User",
+        },
+    )
+    assert response.status_code == 201
+    return response.json()["access_token"]
+
+
+def test_protected_routes_require_a_valid_jwt(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    monkeypatch.delenv("API_AUTH_TOKEN", raising=False)
+    client = TestClient(main.create_app())
+
+    assert client.get("/api/v1/radar/feed").status_code == 401
+    assert (
+        client.get(
+            "/api/v1/radar/feed",
+            headers={"Authorization": "Bearer not-a-jwt"},
+        ).status_code
+        == 401
+    )
+
+    headers = {"Authorization": f"Bearer {_register_user(client)}"}
+    assert client.get("/api/v1/radar/feed", headers=headers).status_code == 200
+    assert (
+        client.post(
+            "/api/v1/outbox/replay",
+            json={"events": []},
+            headers=headers,
+        ).status_code
+        == 200
+    )
+
+
+def test_discovery_scan_routes_to_the_real_handler(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("JWT_SECRET", "test-jwt-secret")
+    monkeypatch.delenv("API_AUTH_TOKEN", raising=False)
+    from backend.app.services.discovery import Provenance, ScanResult
+
+    result = ScanResult(
+        connector="greenhouse",
+        board="acme",
+        endpoint="https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+        provenance=Provenance(
+            source_url="https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+            retrieved_at="2026-01-01T00:00:00Z",
+            connector="greenhouse",
+            board="acme",
+        ),
+    )
+    calls: list[tuple[str, str]] = []
+
+    def fake_scan(connector: str, board: str) -> ScanResult:
+        calls.append((connector, board))
+        return result
+
+    monkeypatch.setattr(main, "scan", fake_scan)
+    monkeypatch.setattr(main, "guard_source_url", lambda url, connector: url)
+
+    client = TestClient(main.create_app())
+    headers = {"Authorization": f"Bearer {_register_user(client)}"}
+    response = client.post(
+        "/api/v1/discovery/scan?connector=greenhouse&board=acme",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body is not None
+    assert body["connector"] == "greenhouse"
+    assert body["board"] == "acme"
+    assert calls == [("greenhouse", "acme")]
 
 
 def test_read_upload_rejects_more_than_ten_megabytes():

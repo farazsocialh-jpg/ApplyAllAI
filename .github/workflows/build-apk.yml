@@ -34,7 +34,10 @@ jobs:
         run: chmod +x gradlew
 
       - name: Install backend test dependencies
-        run: python3 -m pip install --quiet pytest 'pydantic>=2'
+        run: |
+          python3 -m pip install --quiet \
+            fastapi 'pydantic>=2' httpx 'psycopg[binary]' pyjwt argon2-cffi \
+            python-multipart pytest
 
       - name: Run backend tests
         run: python3 -m pytest -q backend
