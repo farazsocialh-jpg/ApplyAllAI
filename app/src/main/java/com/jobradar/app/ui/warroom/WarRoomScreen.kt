@@ -30,12 +30,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.TextStyle
+import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarViewModel
@@ -55,8 +58,11 @@ import com.jobradar.app.data.HiringContactEntity
 import com.jobradar.app.data.InboxSignalEntity
 import com.jobradar.app.data.InboxSignalStatus
 import com.jobradar.app.data.RadarUiState
+import com.jobradar.core.fractional.FractionalEngine
+import com.jobradar.core.fractional.FractionalEngagement
 import com.jobradar.core.warroom.ApplicationStage
 import com.jobradar.core.warroom.WarRoomTransitions
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,6 +70,9 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
     val context = LocalContext.current
     var filter by remember { mutableStateOf("All") }
     var selectedAppId by remember { mutableStateOf<String?>(null) }
+    var capacityExpanded by remember { mutableStateOf(false) }
+    var budgetHours by remember { mutableFloatStateOf(40f) }
+    var engagementHours by remember { mutableFloatStateOf(10f) }
 
     val filtered = state.applications.filter { app ->
         val stage = runCatching { ApplicationStage.valueOf(app.stage) }.getOrNull()
@@ -113,6 +122,16 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         }
 
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                FractionalCapacityCard(
+                    expanded = capacityExpanded,
+                    onToggle = { capacityExpanded = !capacityExpanded },
+                    budgetHours = budgetHours,
+                    onBudgetChange = { budgetHours = it },
+                    engagementHours = engagementHours,
+                    onEngagementChange = { engagementHours = it },
+                )
+            }
             items(filtered, key = { it.applicationId }) { app ->
                 ApplicationCard(app = app, onClick = { selectedAppId = app.applicationId })
             }
@@ -151,6 +170,89 @@ private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
             Text("Stage: ${app.stage}", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
             if (app.nextFollowUpAt != null) {
                 Text("Follow-up: ${formatFollowUp(app.nextFollowUpAt)}", style = MonoTextStyle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FractionalCapacityCard(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    budgetHours: Float,
+    onBudgetChange: (Float) -> Unit,
+    engagementHours: Float,
+    onEngagementChange: (Float) -> Unit,
+) {
+    val extras = LocalRadarColors.current
+    val summary = FractionalEngine.capacity(
+        budgetHours = budgetHours.toDouble(),
+        engagements = listOf(
+            FractionalEngagement(
+                id = "active",
+                clientName = "Active fractional work",
+                weeklyHours = engagementHours.toDouble(),
+            ),
+        ),
+    )
+    val remaining = (summary.remainingHours * 10).roundToInt() / 10.0
+    val committed = (summary.bufferedCommittedHours * 10).roundToInt() / 10.0
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            androidx.compose.material3.MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Fractional Capacity (15% buffer)",
+                    style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                )
+                TextButton(onClick = onToggle) { Text(if (expanded) "Hide" else "Adjust") }
+            }
+            Text(
+                "Remaining: $remaining hrs/wk",
+                style = MonoTextStyle,
+                color = if (summary.overCapacity) {
+                    extras.warning
+                } else {
+                    androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+                },
+            )
+            Text(
+                "Committed with buffer: $committed hrs/wk",
+                style = MonoTextStyle,
+                color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (expanded) {
+                Text(
+                    "Weekly budget · ${budgetHours.roundToInt()} h",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                )
+                Slider(
+                    value = budgetHours,
+                    onValueChange = onBudgetChange,
+                    valueRange = 0f..60f,
+                    steps = 11,
+                )
+                Text(
+                    "Active engagement hours · ${engagementHours.roundToInt()} h",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                )
+                Slider(
+                    value = engagementHours,
+                    onValueChange = onEngagementChange,
+                    valueRange = 0f..60f,
+                    steps = 11,
+                )
             }
         }
     }

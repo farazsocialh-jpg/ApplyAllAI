@@ -39,6 +39,12 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox_events ORDER BY createdAt ASC")
     suspend fun all(): List<OutboxEventEntity>
 
+    @Query("SELECT * FROM outbox_events WHERE syncedAt IS NULL ORDER BY createdAt ASC")
+    suspend fun pending(): List<OutboxEventEntity>
+
+    @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE eventId IN (:eventIds)")
+    suspend fun markIdsSynced(eventIds: List<String>, syncedAt: Long)
+
     @Query("SELECT COUNT(*) FROM outbox_events WHERE syncedAt IS NULL")
     suspend fun countPending(): Int
 
