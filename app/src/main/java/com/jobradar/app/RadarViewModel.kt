@@ -23,6 +23,7 @@ import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.CvImportClient
 import com.jobradar.app.data.CvImportResult
+import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.EducationEntry
@@ -30,6 +31,9 @@ import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.FixCardState
+import com.jobradar.app.data.HiringContactEntity
+import com.jobradar.app.data.InboxSignalEntity
+import com.jobradar.app.data.InboxSignalStatus
 import com.jobradar.app.data.InterviewNoteEntity
 import com.jobradar.app.data.IssueStatus
 import com.jobradar.app.data.Listing
@@ -338,6 +342,11 @@ data class RadarUiState(
     val dueFollowUps: List<ApplicationEntity> = emptyList(),
     val selectedAppId: String? = null,
     val warRoomDetailTab: WarRoomDetailTab = WarRoomDetailTab.STAGE,
+    // Phase 4: Inside Track contacts, opt-in inbox signals and filters.
+    val contactsByApp: Map<String, List<HiringContactEntity>> = emptyMap(),
+    val signalsByApp: Map<String, List<InboxSignalEntity>> = emptyMap(),
+    val emailIntelEnabled: Boolean = false,
+    val contactRoleFilter: String = "All",
 ) {
     val activePersona: Persona
         get() = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
@@ -383,6 +392,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             else ThemeChoice.SWISS_LIGHT,
             fontScale = preferences.getFloat("font_scale", 1f),
             apiBaseUrl = CvImportClient.baseUrl(preferences),
+            emailIntelEnabled = preferences.getBoolean("email_intel", false),
             onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
                 notifications = notificationOptIn,
             ),
@@ -415,6 +425,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val offerRows = withContext(Dispatchers.IO) {
                 applicationRows.associate { it.applicationId to store.offers(it.applicationId) }
             }
+            val contactRows = withContext(Dispatchers.IO) {
+                applicationRows.associate { it.applicationId to store.hiringContacts(it.applicationId) }
+            }
+            val signalRows = withContext(Dispatchers.IO) {
+                applicationRows.associate { it.applicationId to store.inboxSignals(it.applicationId) }
+            }
 
             update { current ->
                 var next = current.copy(
@@ -440,6 +456,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     outreachDrafts = outreachRows,
                     interviewNotes = interviewRows,
                     offers = offerRows,
+                    contactsByApp = contactRows,
+                    signalsByApp = signalRows,
                     dueFollowUps = dueFollowUps(applicationRows, System.currentTimeMillis()),
                 )
                 if (restored != null) {
@@ -2118,6 +2136,127 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // -------------------------------------------------------------- inside track
+
+    fun addHiringContact(
+        applicationId: String,
+        name: String,
+        roleTitle: String,
+        email: String,
+        verification: String,
+        catchAllDomain: Boolean,
+        sourceNote: String,
+    ) {
+        if (applicationId.isBlank() || email.isBlank()) {
+            update { it.copy(message = "A contact needs an application and an email address") }
+            return
+        }
+        val safeVerification = verification.trim().uppercase()
+            .takeIf { it in ContactVerification.ALL } ?: ContactVerification.UNKNOWN
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.saveHiringContact(
+                    HiringContactEntity(
+                        contactId = UUID.randomUUID().toString(),
+                        applicationId = applicationId,
+                        name = name.trim(),
+                        roleTitle = roleTitle.trim(),
+                        email = email.trim().lowercase(),
+                        verification = safeVerification,
+                        catchAllDomain = catchAllDomain,
+                        sourceNote = sourceNote.trim(),
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            refreshWarRoom()
+        }
+    }
+
+    /** Inbox intelligence is opt-in; the preference and the toggle move together. */
+    fun setEmailIntelEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("email_intel", enabled).apply()
+        update { it.copy(emailIntelEnabled = enabled) }
+    }
+
+    fun setContactRoleFilter(filter: String) = update { it.copy(contactRoleFilter = filter.ifBlank { "All" }) }
+
+    /**
+     * Stores an opt-in inbox signal as a suggestion only. It never touches the
+     * application's stage; the user confirms the suggested move explicitly.
+     */
+    fun recordInboxSignal(
+        applicationId: String,
+        senderDomain: String,
+        subjectSummary: String,
+        kind: String,
+    ) {
+        if (!state.emailIntelEnabled || applicationId.isBlank()) return
+        val normalizedKind = kind.trim().uppercase().ifBlank { "UNKNOWN" }
+        val suggested = suggestedStageForSignal(normalizedKind)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                store.saveInboxSignal(
+                    InboxSignalEntity(
+                        signalId = UUID.randomUUID().toString(),
+                        applicationId = applicationId,
+                        senderDomain = senderDomain.trim().lowercase(),
+                        subjectSummary = subjectSummary.trim(),
+                        kind = normalizedKind,
+                        suggestedStage = suggested.name,
+                        status = InboxSignalStatus.PENDING,
+                        createdAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            refreshWarRoom()
+        }
+    }
+
+    /** The only path from a signal to a stage change, and only on user tap. */
+    fun confirmInboxSignalStage(signalId: String) {
+        viewModelScope.launch {
+            val signal = withContext(Dispatchers.IO) { store.inboxSignalById(signalId) } ?: return@launch
+            if (signal.status != InboxSignalStatus.PENDING) return@launch
+            val target = runCatching { ApplicationStage.valueOf(signal.suggestedStage) }.getOrNull()
+            withContext(Dispatchers.IO) {
+                store.saveInboxSignal(signal.copy(status = InboxSignalStatus.CONFIRMED))
+            }
+            refreshWarRoom()
+            if (target != null) {
+                transitionApplication(
+                    applicationId = signal.applicationId,
+                    nextStage = target,
+                    note = "Confirmed inbox signal: ${signal.subjectSummary}",
+                )
+            }
+        }
+    }
+
+    fun dismissInboxSignal(signalId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val signal = store.inboxSignalById(signalId) ?: return@withContext
+                store.saveInboxSignal(signal.copy(status = InboxSignalStatus.DISMISSED))
+            }
+            refreshWarRoom()
+        }
+    }
+
+    private fun suggestedStageForSignal(kind: String): ApplicationStage = when (kind) {
+        "INTERVIEW", "INTERVIEW_INVITE" -> ApplicationStage.INTERVIEW
+        "ASSESSMENT", "TAKE_HOME", "CODING_CHALLENGE" -> ApplicationStage.ASSESSMENT
+        "FINAL_INTERVIEW", "ONSITE" -> ApplicationStage.FINAL_INTERVIEW
+        "OFFER" -> ApplicationStage.OFFER
+        "NEGOTIATION" -> ApplicationStage.NEGOTIATION
+        "SCREENING", "RECRUITER_SCREEN" -> ApplicationStage.SCREENING
+        "REJECTION", "REJECTED" -> ApplicationStage.REJECTED
+        "WITHDRAWAL", "WITHDRAWN" -> ApplicationStage.WITHDRAWN
+        "ACKNOWLEDGEMENT", "ACKNOWLEDGED", "APPLICATION_RECEIVED" ->
+            ApplicationStage.ACKNOWLEDGED
+        else -> ApplicationStage.ACKNOWLEDGED
+    }
+
     fun saveApplicationNotes(applicationId: String, notes: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
@@ -2564,6 +2703,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         val offers = withContext(Dispatchers.IO) {
             applications.associate { it.applicationId to store.offers(it.applicationId) }
         }
+        val contacts = withContext(Dispatchers.IO) {
+            applications.associate { it.applicationId to store.hiringContacts(it.applicationId) }
+        }
+        val signals = withContext(Dispatchers.IO) {
+            applications.associate { it.applicationId to store.inboxSignals(it.applicationId) }
+        }
         val now = System.currentTimeMillis()
         update { current ->
             current.copy(
@@ -2573,6 +2718,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 outreachDrafts = drafts,
                 interviewNotes = notes,
                 offers = offers,
+                contactsByApp = contacts,
+                signalsByApp = signals,
                 dueFollowUps = dueFollowUps(applications, now),
             )
         }

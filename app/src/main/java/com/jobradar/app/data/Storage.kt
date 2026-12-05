@@ -168,6 +168,54 @@ data class OfferEntity(
     val updatedAt: Long,
 )
 
+// ------------------------------------------------------------------ Phase 4 inside track
+
+/** A hiring-team contact discovered or entered by the user, with its provenance. */
+@Entity(tableName = "hiring_contacts")
+data class HiringContactEntity(
+    @PrimaryKey val contactId: String,
+    val applicationId: String,
+    val name: String,
+    val roleTitle: String,
+    val email: String,
+    /** One of [ContactVerification.ALL]. Never upgraded without evidence. */
+    val verification: String,
+    val catchAllDomain: Boolean,
+    val sourceNote: String,
+    val createdAt: Long,
+)
+
+/** An inbox signal kept as a suggestion only; it never moves the pipeline by itself. */
+@Entity(tableName = "inbox_signals")
+data class InboxSignalEntity(
+    @PrimaryKey val signalId: String,
+    val applicationId: String,
+    val senderDomain: String,
+    val subjectSummary: String,
+    val kind: String,
+    val suggestedStage: String,
+    /** One of [InboxSignalStatus.ALL]. */
+    val status: String,
+    val createdAt: Long,
+)
+
+object ContactVerification {
+    const val PUBLIC_VERIFIED = "PUBLIC_VERIFIED"
+    const val PATTERN_INFERRED = "PATTERN_INFERRED"
+    const val SMTP_DELIVERABLE = "SMTP_DELIVERABLE"
+    const val UNKNOWN = "UNKNOWN"
+
+    val ALL = setOf(PUBLIC_VERIFIED, PATTERN_INFERRED, SMTP_DELIVERABLE, UNKNOWN)
+}
+
+object InboxSignalStatus {
+    const val PENDING = "PENDING"
+    const val CONFIRMED = "CONFIRMED"
+    const val DISMISSED = "DISMISSED"
+
+    val ALL = setOf(PENDING, CONFIRMED, DISMISSED)
+}
+
 @Dao
 interface ApplicationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -255,6 +303,42 @@ interface OfferDao {
     suspend fun deleteByApplication(applicationId: String)
 
     @Query("DELETE FROM offers")
+    suspend fun clear()
+}
+
+@Dao
+interface HiringContactDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(contact: HiringContactEntity)
+
+    @Query("SELECT * FROM hiring_contacts WHERE applicationId = :applicationId ORDER BY createdAt ASC")
+    suspend fun byApplication(applicationId: String): List<HiringContactEntity>
+
+    @Query("SELECT * FROM hiring_contacts WHERE contactId = :contactId")
+    suspend fun byId(contactId: String): HiringContactEntity?
+
+    @Query("DELETE FROM hiring_contacts WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM hiring_contacts")
+    suspend fun clear()
+}
+
+@Dao
+interface InboxSignalDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(signal: InboxSignalEntity)
+
+    @Query("SELECT * FROM inbox_signals WHERE applicationId = :applicationId ORDER BY createdAt DESC")
+    suspend fun byApplication(applicationId: String): List<InboxSignalEntity>
+
+    @Query("SELECT * FROM inbox_signals WHERE signalId = :signalId")
+    suspend fun byId(signalId: String): InboxSignalEntity?
+
+    @Query("DELETE FROM inbox_signals WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM inbox_signals")
     suspend fun clear()
 }
 
@@ -582,6 +666,8 @@ class ProfileStore(private val db: RadarDatabase) {
     private val outreachDrafts = db.outreachDraftDao()
     private val interviewNotes = db.interviewNoteDao()
     private val offers = db.offerDao()
+    private val hiringContacts = db.hiringContactDao()
+    private val inboxSignals = db.inboxSignalDao()
 
     suspend fun restore(): RestoredState? {
         val storedMeta = meta.get() ?: return null
@@ -669,6 +755,8 @@ class ProfileStore(private val db: RadarDatabase) {
         outreachDrafts.clear()
         interviewNotes.clear()
         offers.clear()
+        hiringContacts.clear()
+        inboxSignals.clear()
     }
 
     // ---- Phase 3 war room helpers
@@ -707,6 +795,23 @@ class ProfileStore(private val db: RadarDatabase) {
     suspend fun saveOffer(offer: OfferEntity) = offers.insert(offer)
 
     suspend fun offerById(id: String): OfferEntity? = offers.byId(id)
+
+    // ---- Phase 4 inside track helpers
+
+    suspend fun hiringContacts(applicationId: String): List<HiringContactEntity> =
+        hiringContacts.byApplication(applicationId)
+
+    suspend fun saveHiringContact(contact: HiringContactEntity) = hiringContacts.insert(contact)
+
+    suspend fun hiringContactById(contactId: String): HiringContactEntity? =
+        hiringContacts.byId(contactId)
+
+    suspend fun inboxSignals(applicationId: String): List<InboxSignalEntity> =
+        inboxSignals.byApplication(applicationId)
+
+    suspend fun saveInboxSignal(signal: InboxSignalEntity) = inboxSignals.insert(signal)
+
+    suspend fun inboxSignalById(signalId: String): InboxSignalEntity? = inboxSignals.byId(signalId)
 
     private fun encodeRow(
         versionId: String,
