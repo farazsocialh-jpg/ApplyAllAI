@@ -41,6 +41,17 @@ object CvImportClient {
     const val PREFS_KEY = "api_base_url"
     const val TOKEN_PREFS_KEY = "api_auth_token"
 
+    fun authToken(preferences: SharedPreferences): String =
+        preferences.getString(TOKEN_PREFS_KEY, null)?.trim().orEmpty()
+
+    fun isDebuggable(context: android.content.Context): Boolean =
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    fun isAllowedUrl(url: URL, allowHttp: Boolean): Boolean {
+        val allowedProtocols = if (allowHttp) setOf("http", "https") else setOf("https")
+        return url.protocol in allowedProtocols && url.host.isNotBlank()
+    }
+
     fun baseUrl(preferences: SharedPreferences): String =
         preferences.getString(PREFS_KEY, null)?.trim()?.takeIf { it.isNotBlank() }?.trimEnd('/')
             ?: DEFAULT_BASE_URL
@@ -68,6 +79,7 @@ object CvImportClient {
         val parsedUrl = runCatching { URL(base + ENDPOINT) }.getOrNull()
         if (parsedUrl == null || !isAllowedUrl(parsedUrl, allowHttp)) {
             return@withContext CvImportResult.Failure(
+                if (allowHttp) "Set a valid http(s) API base URL in Settings."
                 if (allowHttp) "Set a valid API base URL in Settings (for example $DEFAULT_BASE_URL)."
                 else "Release builds require an https:// API base URL in Settings.",
             )
