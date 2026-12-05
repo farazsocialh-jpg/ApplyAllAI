@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.POST_NOTIFICATIONS,
         ) == PackageManager.PERMISSION_GRANTED
         val optedIn = getSharedPreferences("radar", MODE_PRIVATE)
-            .getBoolean("notifications", true)
+            .getBoolean("notifications", false)
         if (!granted && optedIn) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }

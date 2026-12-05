@@ -70,7 +70,7 @@ private val stepTitles = listOf(
 fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
     val draft = state.onboarding
     val extras = LocalRadarColors.current
-    androidx.activity.compose.BackHandler { vm.backStep() }
+    androidx.activity.compose.BackHandler(enabled = draft.step > 0) { vm.backStep() }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
