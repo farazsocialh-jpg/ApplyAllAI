@@ -13,7 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-enum class RadarTab { RADAR, CV_LAB, WAR_ROOM }
+enum class RadarTab { RADAR, CV_LAB, WAR_ROOM, INTEL }
 
 /** Per-change decision inside the Inline Sniper Review sheet. */
 enum class ReviewDecision { PROPOSED, KEEP, REVERTED, SKIPPED }

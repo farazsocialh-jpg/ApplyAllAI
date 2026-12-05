@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -112,6 +113,12 @@ fun RadarApp(vm: RadarViewModel) {
                                         androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
                                     }
                                     com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
+                                }
+                                RadarTab.INTEL -> {
+                                    if (!state.showSettings) {
+                                        androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    }
+                                    com.jobradar.app.ui.intel.IntelScreen(state, vm)
                                 }
                             }
                         }
@@ -264,6 +271,12 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
                     }
                 }
             },
+        )
+        NavigationBarItem(
+            selected = state.tab == RadarTab.INTEL,
+            onClick = { vm.openTab(RadarTab.INTEL) },
+            icon = { Icon(Icons.Filled.Info, contentDescription = null) },
+            label = { Text("Intel") },
         )
     }
 }
