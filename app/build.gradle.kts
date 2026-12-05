@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.sqlcipher.android)
     ksp(libs.androidx.room.compiler)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.compose.ui.tooling.preview)
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)

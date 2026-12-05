@@ -1071,6 +1071,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         update { it.copy(saved = if (saved) it.saved - id else it.saved + id) }
         viewModelScope.launch {
             outbox.append(if (saved) OutboxTypes.UNSAVE else OutboxTypes.SAVE, id)
+            scheduleOutboxSync()
             if (!saved) {
                 withContext(Dispatchers.IO) {
                     ensureApplication(
@@ -1104,6 +1105,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             outbox.append(OutboxTypes.DISMISS, id, reason)
+            scheduleOutboxSync()
             val pending = outbox.pendingCount()
             update { it.copy(pendingOutbox = pending) }
         }
@@ -1121,6 +1123,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             outbox.append(OutboxTypes.UNDO_DISMISS, undo.jobId, undo.reason)
+            scheduleOutboxSync()
             val pending = outbox.pendingCount()
             update { it.copy(pendingOutbox = pending) }
         }
@@ -1135,6 +1138,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         update { it.copy(reportingJobId = null, reported = it.reported + id, message = "Reported · $reason") }
         viewModelScope.launch {
             outbox.append(OutboxTypes.REPORT, id, reason)
+            scheduleOutboxSync()
             val pending = outbox.pendingCount()
             update { it.copy(pendingOutbox = pending) }
         }
@@ -1178,6 +1182,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 if (completed) OutboxTypes.APPLICATION_COMPLETED else OutboxTypes.APPLICATION_SKIPPED,
                 jobId,
             )
+            scheduleOutboxSync()
             if (completed) {
                 val listing = state.ranked(jobId)?.listing
                 withContext(Dispatchers.IO) {
@@ -1238,6 +1243,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             outbox.append(OutboxTypes.BROKEN_LINK, jobId, "Broken link")
+            scheduleOutboxSync()
             val pending = outbox.pendingCount()
             update { it.copy(pendingOutbox = pending) }
         }
@@ -2795,6 +2801,33 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 apiAuthToken = clean,
                 message = if (clean.isBlank()) "API token cleared" else "API token saved",
             )
+        }
+    }
+
+    private fun scheduleOutboxSync() {
+        val constraints = androidx.work.Constraints.Builder()
+            .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+            .build()
+        val req = androidx.work.OneTimeWorkRequestBuilder<com.jobradar.app.data.OutboxSyncWorker>()
+            .setConstraints(constraints)
+            .build()
+        androidx.work.WorkManager.getInstance(getApplication()).enqueueUniqueWork(
+            "outbox_sync",
+            androidx.work.ExistingWorkPolicy.REPLACE,
+            req,
+        )
+    }
+
+    fun authenticateBackend(register: Boolean, email: String, password: String, fullName: String) {
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            when (val res = com.jobradar.app.data.AuthClient.authenticate(preferences, register, email, password, fullName, allowHttp)) {
+                is com.jobradar.app.data.AuthResult.Success -> {
+                    scheduleOutboxSync()
+                    update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend") }
+                }
+                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = res.error) }
+            }
         }
     }
 

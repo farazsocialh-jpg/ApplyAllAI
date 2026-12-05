@@ -49,6 +49,9 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var deletePhrase by remember { mutableStateOf("") }
     var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
     var apiToken by remember(state.apiAuthToken) { mutableStateOf(state.apiAuthToken) }
+    var authEmail by remember { mutableStateOf("") }
+    var authPassword by remember { mutableStateOf("") }
+    var authFullName by remember { mutableStateOf("") }
     var boardSlug by remember { mutableStateOf("") }
     val onboarding = state.onboarding
 
@@ -139,6 +142,38 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.setApiAuthToken(apiToken) }) { Text("Save token") }
+                    }
+                    OutlinedTextField(
+                        value = authEmail,
+                        onValueChange = { authEmail = it },
+                        label = { Text("Email") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = authPassword,
+                        onValueChange = { authPassword = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = authFullName,
+                        onValueChange = { authFullName = it },
+                        label = { Text("Full name (register)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.authenticateBackend(false, authEmail, authPassword, authFullName) },
+                            enabled = authEmail.isNotBlank() && authPassword.isNotBlank(),
+                        ) { Text("Sign in") }
+                        OutlinedButton(
+                            onClick = { vm.authenticateBackend(true, authEmail, authPassword, authFullName) },
+                            enabled = authEmail.isNotBlank() && authPassword.isNotBlank(),
+                        ) { Text("Register") }
                     }
                     Text(
                         "Release builds only accept an https:// base URL; debug builds also allow http. " +
