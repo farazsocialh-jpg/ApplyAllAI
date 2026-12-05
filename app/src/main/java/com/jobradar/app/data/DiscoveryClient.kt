@@ -61,32 +61,7 @@ object DiscoveryClient {
             val root = Json.parseToJsonElement(body).jsonObject
             val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
                 val obj = el as? JsonObject ?: return@mapNotNull null
-                val extId = obj.str("external_id") ?: return@mapNotNull null
-                val title = obj.str("title") ?: return@mapNotNull null
-                val url = obj.str("url") ?: return@mapNotNull null
-                val location = obj.str("location") ?: "Unspecified"
-                Listing(
-                    id = "live-$connector-$board-$extId",
-                    title = title,
-                    employer = board.replaceFirstChar { it.uppercase() },
-                    location = location,
-                    remote = location.contains("remote", ignoreCase = true),
-                    employmentType = "Full-Time",
-                    salaryMin = null,
-                    salaryMax = null,
-                    description = "$title at $board ($location)",
-                    skills = emptyList(),
-                    postedHoursAgo = 1.0,
-                    sourceTier = 1,
-                    sourceLabel = "$connector · $board",
-                    applyUrl = url,
-                    trust = TrustDraft(
-                        employer = EmployerLegitimacy.PROBABLE,
-                        listing = ListingAuthenticity.OFFICIAL_DIRECT,
-                        activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
-                        evidence = listOf("Scanned live from $connector ($board)"),
-                    ),
-                )
+                parseListing(obj, connector, board)
             }
             DiscoveryResult.Success(items)
         } catch (_: Exception) {
@@ -94,6 +69,84 @@ object DiscoveryClient {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    suspend fun fetchFeed(
+        preferences: SharedPreferences,
+        allowHttp: Boolean,
+    ): DiscoveryResult = withContext(Dispatchers.IO) {
+        val token = CvImportClient.authToken(preferences)
+        if (token.isBlank()) {
+            return@withContext DiscoveryResult.Success(emptyList())
+        }
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL("$base/api/v1/radar/feed") }.getOrNull()
+        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
+            return@withContext DiscoveryResult.Failure(
+                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
+            )
+        }
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                doInput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 discovery")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                return@withContext DiscoveryResult.Failure("Feed fetch failed (HTTP $code).")
+            }
+            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+            val root = Json.parseToJsonElement(body).jsonObject
+            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val prov = obj["provenance"] as? JsonObject
+                val connector = prov?.str("connector") ?: obj.str("connector") ?: "live"
+                val board = prov?.str("board") ?: obj.str("board") ?: connector
+                parseListing(obj, connector, board)
+            }
+            DiscoveryResult.Success(items)
+        } catch (_: Exception) {
+            DiscoveryResult.Failure("Could not reach discovery service.")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun parseListing(obj: JsonObject, connector: String, board: String): Listing? {
+        val extId = obj.str("external_id") ?: return null
+        val title = obj.str("title") ?: return null
+        val url = obj.str("url") ?: return null
+        val location = obj.str("location") ?: "Unspecified"
+        return Listing(
+            id = "live-$connector-$board-$extId",
+            title = title,
+            employer = board.replaceFirstChar { it.uppercase() },
+            location = location,
+            remote = location.contains("remote", ignoreCase = true),
+            employmentType = "Full-Time",
+            salaryMin = null,
+            salaryMax = null,
+            description = "$title at $board ($location)",
+            skills = emptyList(),
+            postedHoursAgo = 1.0,
+            sourceTier = 1,
+            sourceLabel = "$connector · $board",
+            applyUrl = url,
+            trust = TrustDraft(
+                employer = EmployerLegitimacy.PROBABLE,
+                listing = ListingAuthenticity.OFFICIAL_DIRECT,
+                activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
+                evidence = listOf("Scanned live from $connector ($board)"),
+            ),
+        )
     }
 
     private fun JsonObject.str(key: String): String? =

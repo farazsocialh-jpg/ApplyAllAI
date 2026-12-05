@@ -1,14 +1,3 @@
-"""Modular FastAPI application.
-
-FastAPI is imported lazily inside ``create_app()`` so the pure helpers and the
-service modules remain importable in a minimal environment (only pydantic and
-pytest installed).  Deploy with::
-
-    uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
-
-Logging never includes CV text, names, e-mails, phone numbers or filenames.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -21,8 +10,8 @@ import time
 from contextvars import ContextVar
 from typing import Any
 
-from .auth import create_auth_store, decode_jwt
-from .db import create_tenant_store
+from .auth import AuthStore, create_auth_store, decode_jwt
+from .db import TenantStore, create_tenant_store
 from .http_helpers import (
     FileValidationError,
     IdempotencyStore,
@@ -39,23 +28,12 @@ from .http_helpers import (
 )
 from .services.cv_parser import CvEnsembleParser
 from .services.discovery import SPECS, scan
-from .services.fractional import (
-    EngagementContext,
-    assess_capacity,
-    assess_non_legal_conflict,
-    detect_fractional_signals,
-)
-from .services.intel import (
-    compute_skill_roi,
-    conversion_funnel,
-    salary_quantiles,
-)
 
 # FastAPI is optional in the minimal test environment; importing it here keeps
 # the endpoint annotations resolvable (PEP 563 defers them to module globals)
 # while still allowing this module to import without it.
 try:  # pragma: no cover - the fallback is only used without FastAPI installed
-    from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
+    from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 except ImportError:  # pragma: no cover
     Depends = FastAPI = File = Form = HTTPException = Request = Response = UploadFile = None  # type: ignore[assignment,misc]
 
@@ -132,6 +110,28 @@ def _http_unauthorized(message: str) -> Exception:
     return HTTPException(status_code=401, detail=message)
 
 
+def _require_auth(request: Any) -> str:
+    """Resolve the caller from an access JWT or the static API token.
+
+    JWT wins. When neither a token nor ``API_AUTH_TOKEN`` is configured (local
+    dev and tests), callers share the stable ``user:anonymous`` identity so the
+    existing unauthenticated discovery flow keeps working.
+    """
+    header = str(request.headers.get("authorization", "")).strip()
+    token = ""
+    if header.lower().startswith("bearer "):
+        token = header[7:].strip()
+        if token:
+            payload = decode_jwt(token, expected_type="access")
+            if payload and payload.get("sub"):
+                return f"user:{payload['sub']}"
+
+    configured = os.environ.get("API_AUTH_TOKEN", "").strip()
+    if configured:
+        if token and hmac.compare_digest(token, configured):
+            return "api:configured"
+        raise _http_unauthorized("authentication required")
+    return "user:anonymous"
 def _caller_scope(caller_id: str) -> str:
     """Stable, non-reversible tenant key used for ETags and idempotency."""
     return hashlib.sha256(caller_id.encode("utf-8")).hexdigest()[:16]
@@ -207,11 +207,15 @@ def create_app() -> Any:
         openapi_url="/api/v1/openapi.json",
     )
 
-    if hasattr(tenant_store, "init_schema"):
-        try:
-            tenant_store.init_schema()
-        except Exception:  # noqa: BLE001 - database may be unavailable at boot
-            logger.warning("tenant_schema_init_failed")
+    # Initialize database schema when a Postgres-backed store is in use.  This is
+    # best-effort: in the minimal CI environment the stores are in-memory and
+    # DBs are unreachable, so failures are logged and ignored.
+    for _store in (tenant_store, auth_store):
+        if hasattr(_store, "init_schema"):
+            try:
+                _store.init_schema()
+            except Exception as exc:  # noqa: BLE001 - DB may be unavailable in tests
+                logger.warning("schema init skipped: %s", exc)
 
     async def json_object(request: Request, *, allow_empty: bool = False) -> dict[str, Any]:
         try:
@@ -402,6 +406,8 @@ def create_app() -> Any:
         )
 
     @app.post("/api/v1/discovery/scan")
+    async def discovery_scan(request: Request, connector: str, board: str) -> dict[str, Any]:
+        caller = _require_auth(request)
     async def discovery_scan(
         request: Request,
         connector: str,
@@ -419,7 +425,7 @@ def create_app() -> Any:
         try:
             result = scan(connector, board)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail="invalid board") from exc
+            raise HTTPException(status_code=400, detail="invalid board")
         tenant_store.save_feed(caller, [item.as_dict() for item in result.listings])
         return result.as_dict()
 
@@ -435,141 +441,6 @@ def create_app() -> Any:
         except SSRFError as exc:
             raise HTTPException(status_code=400, detail="source_url rejected") from exc
         return {"allowed": True}
-
-    def _to_engagement(data: Any) -> EngagementContext:
-        if isinstance(data, EngagementContext):
-            return data
-        if not isinstance(data, dict):
-            data = {}
-        return EngagementContext(
-            industry=str(data.get("industry") or ""),
-            product=str(data.get("product") or ""),
-            exclusivity=str(data.get("exclusivity") or "unknown"),
-        )
-
-    @app.post("/api/v1/engagements/conflict-assessment")
-    async def conflict_assessment(request: Request) -> dict[str, Any]:
-        caller = _require_auth(request)
-        _enforce_rate_limit(caller)
-        payload = await json_object(request, allow_empty=True)
-        candidate_raw = payload.get("candidate")
-        if candidate_raw is None and any(k in payload for k in ("industry", "product")):
-            candidate_raw = payload
-        candidate = _to_engagement(candidate_raw)
-        active_raw = payload.get("active")
-        if active_raw is None:
-            active_raw = payload.get("active_engagements") or payload.get("engagements") or []
-        if not isinstance(active_raw, list):
-            active_raw = []
-        active = [_to_engagement(item) for item in active_raw]
-        budget_hours = float(payload.get("budget_hours", payload.get("budgetHours", 0)) or 0)
-        active_hours_raw = payload.get("active_hours", payload.get("activeHours", []))
-        if not isinstance(active_hours_raw, list):
-            active_hours_raw = []
-        active_hours = [float(h) for h in active_hours_raw]
-        conflict = assess_non_legal_conflict(candidate, active)
-        capacity = assess_capacity(budget_hours, active_hours)
-        return {
-            "verdict": conflict["verdict"],
-            "notice": conflict["notice"],
-            "conflict": conflict,
-            "conflict_assessment": conflict,
-            "capacity": capacity,
-            **capacity,
-        }
-
-    @app.get("/api/v1/intel/salary")
-    async def intel_salary(
-        request: Request,
-        salaries: list[str] | None = Query(default=None),
-        _caller: str = Depends(_require_auth),
-    ) -> dict[str, Any]:
-        caller = _caller
-        _enforce_rate_limit(caller)
-        collected_salaries: list[float] = []
-        if salaries:
-            for entry in salaries:
-                for part in str(entry).split(","):
-                    part = part.strip()
-                    if not part:
-                        continue
-                    try:
-                        collected_salaries.append(float(part))
-                    except ValueError:
-                        continue
-        if not collected_salaries:
-            feed = tenant_store.get_feed(caller)
-            for item in feed:
-                if not isinstance(item, dict):
-                    continue
-                val = item.get("salary_mid")
-                if val is None:
-                    val = item.get("salary")
-                try:
-                    if val is not None:
-                        collected_salaries.append(float(val))
-                except (TypeError, ValueError):
-                    continue
-        result = salary_quantiles(collected_salaries)
-        return {**result, "salary_quantiles": result}
-
-    @app.get("/api/v1/intel/conversion")
-    async def intel_conversion_get(
-        request: Request,
-        stages: list[str] | None = Query(default=None),
-        _caller: str = Depends(_require_auth),
-    ) -> dict[str, Any]:
-        caller = _caller
-        _enforce_rate_limit(caller)
-        parsed: list[str] = []
-        if stages:
-            for entry in stages:
-                for part in str(entry).split(","):
-                    part = part.strip()
-                    if part:
-                        parsed.append(part)
-        if not parsed:
-            feed = tenant_store.get_feed(caller)
-            for item in feed:
-                if isinstance(item, dict):
-                    val = item.get("stage") or item.get("status")
-                    if val:
-                        parsed.append(str(val))
-        result = conversion_funnel(parsed)
-        return {**result, "conversion_funnel": result}
-
-    @app.post("/api/v1/intel/conversion")
-    async def intel_conversion_post(request: Request) -> dict[str, Any]:
-        caller = _require_auth(request)
-        _enforce_rate_limit(caller)
-        payload = await json_object(request, allow_empty=True)
-        stages = payload.get("stages")
-        if not isinstance(stages, list):
-            stages = []
-        stages = [str(s) for s in stages]
-        result = conversion_funnel(stages)
-        return {**result, "conversion_funnel": result}
-
-    @app.post("/api/v1/intel/skill-roi")
-    async def intel_skill_roi(request: Request) -> dict[str, Any]:
-        caller = _require_auth(request)
-        _enforce_rate_limit(caller)
-        payload = await json_object(request, allow_empty=True)
-        user_skills = payload.get("user_skills")
-        if user_skills is None:
-            user_skills = payload.get("userSkills") or payload.get("skills") or []
-        if not isinstance(user_skills, list):
-            user_skills = []
-        jobs = payload.get("jobs")
-        if jobs is None:
-            jobs = payload.get("listings") or []
-        if not isinstance(jobs, list):
-            jobs = []
-        candidate_skill = payload.get("candidate_skill")
-        if candidate_skill is None:
-            candidate_skill = payload.get("candidateSkill") or payload.get("skill") or ""
-        result = compute_skill_roi(user_skills, jobs, str(candidate_skill))
-        return result
 
     return app
 

@@ -39,17 +39,6 @@ extensions.configure<ApplicationExtension> {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    buildTypes {
-        release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
-        }
-    }
 }
 
 kotlin {
@@ -77,7 +66,7 @@ dependencies {
     implementation(libs.sqlcipher.android)
     ksp(libs.androidx.room.compiler)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.androidx.work.runtime)
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation(libs.androidx.compose.ui.tooling.preview)
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.compose.ui.tooling)

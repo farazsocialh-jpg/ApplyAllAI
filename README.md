@@ -4,10 +4,8 @@ An offline-first Android client for a disciplined job search: a ranked radar of
 traceable listings, a 5-pillar CV audit, a Fix Queue, and a one-change-at-a-time
 application sniper with Fact-Diff guardrails.
 
-This repository currently contains the **Android increment** of the Personal Job
-Radar specification (Phases 0–2, partial). The backend, crawlers, document
-parsers, and LLM services described in the full specification are **not**
-implemented here yet.
+This repository contains the **Android client plus FastAPI backend** of the
+Personal Job Radar specification (Phases 0–6 implemented).
 
 ## Status at a glance
 
@@ -16,7 +14,7 @@ implemented here yet.
 - Fix Queue, Sniper review, cover-letter tones, single-column PDF export: implemented.
 - Structured profile (dated roles, education, certifications, projects) feeds skill recency and the chronology check: implemented.
 - Room is encrypted with SQLCipher; the passphrase is random and wrapped by a non-exportable Android Keystore key.
-- Discovery, PDF/DOCX parsing, authentication, WorkManager outbox sync, and server-side validation: **not implemented** in this increment.
+- Discovery, PDF/DOCX parsing, authentication, WorkManager outbox sync, and server-side validation: **implemented** (Phases 0–6).
 
 Listings come from `DemoData` and are labelled as demo fixtures in the UI and in
 exports. Do not treat the radar contents as live market data.

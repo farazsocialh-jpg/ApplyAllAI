@@ -10,7 +10,6 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any
 
 _EPHEMERAL_SECRET = secrets.token_urlsafe(32)
 
@@ -138,61 +137,79 @@ class AuthStore:
 
 
 class PostgresAuthStore:
-    """Auth store backed by Postgres.
-
-    ``psycopg`` is imported lazily inside each method so the in-memory store
-    used by CI never requires the driver to be installed.
-    """
-
     def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-
-    def _connect(self) -> Any:
-        import psycopg
-
-        return psycopg.connect(self._dsn)
+        self.dsn = dsn.strip()
 
     @staticmethod
     def _email_hash(email: str) -> str:
-        return AuthStore._email_hash(email)
+        return hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
+
+    def _connect(self):
+        import psycopg
+
+        return psycopg.connect(self.dsn)
+
+    def init_schema(self) -> None:
+        import psycopg
+
+        with psycopg.connect(self.dsn) as conn:
+            with conn.transaction():
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        user_id TEXT PRIMARY KEY,
+                        email_hash CHAR(64) UNIQUE NOT NULL,
+                        password_hash TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS revoked_tokens (
+                        jti TEXT PRIMARY KEY,
+                        expires_at BIGINT NOT NULL
+                    );
+                    """
+                )
 
     def register(self, email: str, password: str, full_name: str) -> tuple[UserRecord, str, str]:
         if "@" not in email or len(password) < 8 or not full_name.strip():
             raise ValueError("valid email, full_name, and password (>=8 chars) required")
         eh = self._email_hash(email)
-        user = UserRecord(str(uuid.uuid4()), eh, hash_password(password), full_name.strip())
-        from psycopg import errors
+        user_id = uuid.uuid4().hex
+        ph = hash_password(password)
+        import psycopg
 
-        with self._connect() as conn:
-            try:
+        conn = self._connect()
+        try:
+            with conn.transaction():
                 conn.execute(
-                    "INSERT INTO users (user_id, email_hash, password_hash, full_name) "
-                    "VALUES (%s, %s, %s, %s)",
-                    (user.user_id, eh, user.password_hash, user.full_name),
+                    "INSERT INTO users (user_id, email_hash, password_hash) VALUES (%s, %s, %s)",
+                    (user_id, eh, ph),
                 )
-            except errors.UniqueViolation as exc:
-                raise FileExistsError("account already exists") from exc
-        return (
-            user,
-            issue_jwt(user.user_id, ttl_seconds=900, token_type="access"),
-            issue_jwt(user.user_id, ttl_seconds=7 * 86400, token_type="refresh"),
+        except psycopg.errors.UniqueViolation as exc:  # type: ignore[attr-defined]
+            raise FileExistsError("account already exists") from exc
+        finally:
+            conn.close()
+        user = UserRecord(user_id, eh, ph, full_name.strip())
+        return user, issue_jwt(user.user_id, ttl_seconds=900, token_type="access"), issue_jwt(
+            user.user_id, ttl_seconds=7 * 86400, token_type="refresh"
         )
 
     def login(self, email: str, password: str) -> tuple[str, str, str] | None:
         eh = self._email_hash(email)
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT user_id, password_hash FROM users WHERE email_hash = %s",
-                (eh,),
-            ).fetchone()
-        if row is None or not verify_password(password, str(row[1])):
-            return None
-        user_id = str(row[0])
-        return (
-            user_id,
-            issue_jwt(user_id, ttl_seconds=900, token_type="access"),
-            issue_jwt(user_id, ttl_seconds=7 * 86400, token_type="refresh"),
-        )
+        conn = self._connect()
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT user_id, password_hash FROM users WHERE email_hash = %s", (eh,)
+                ).fetchone()
+            if row is None:
+                return None
+            user_id, ph = row
+            if not verify_password(password, ph):
+                return None
+            return user_id, issue_jwt(user_id, ttl_seconds=900, token_type="access"), issue_jwt(
+                user_id, ttl_seconds=7 * 86400, token_type="refresh"
+            )
+        finally:
+            conn.close()
 
     def refresh(self, refresh_token: str) -> tuple[str, str] | None:
         payload = decode_jwt(refresh_token, expected_type="refresh")
@@ -202,29 +219,43 @@ class PostgresAuthStore:
         sub = str(payload.get("sub", ""))
         if not jti or not sub:
             return None
-        with self._connect() as conn:
-            inserted = conn.execute(
-                "INSERT INTO revoked_tokens (jti) VALUES (%s) "
-                "ON CONFLICT (jti) DO NOTHING RETURNING jti",
-                (jti,),
-            ).fetchone()
-        if inserted is None:
-            return None
-        return (
-            issue_jwt(sub, ttl_seconds=900, token_type="access"),
-            issue_jwt(sub, ttl_seconds=7 * 86400, token_type="refresh"),
-        )
+        conn = self._connect()
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT 1 FROM revoked_tokens WHERE jti = %s", (jti,)
+                ).fetchone()
+                if row is not None:
+                    return None
+                expires_at = int(payload.get("exp", time.time()))
+                conn.execute(
+                    "INSERT INTO revoked_tokens (jti, expires_at) VALUES (%s, %s) ON CONFLICT (jti) DO NOTHING",
+                    (jti, expires_at),
+                )
+            return issue_jwt(sub, ttl_seconds=900, token_type="access"), issue_jwt(
+                sub, ttl_seconds=7 * 86400, token_type="refresh"
+            )
+        finally:
+            conn.close()
 
     def logout(self, refresh_token: str) -> None:
         payload = decode_jwt(refresh_token, expected_type="refresh")
         if payload and payload.get("jti"):
-            with self._connect() as conn:
-                conn.execute(
-                    "INSERT INTO revoked_tokens (jti) VALUES (%s) ON CONFLICT (jti) DO NOTHING",
-                    (str(payload["jti"]),),
-                )
+            conn = self._connect()
+            try:
+                with conn.transaction():
+                    conn.execute(
+                        "INSERT INTO revoked_tokens (jti, expires_at) VALUES (%s, %s) ON CONFLICT (jti) DO NOTHING",
+                        (str(payload["jti"]), int(payload.get("exp", time.time()))),
+                    )
+            finally:
+                conn.close()
 
 
-def create_auth_store() -> AuthStore | PostgresAuthStore:
+def create_auth_store():
+    import os
+
     dsn = os.environ.get("DATABASE_URL", "").strip()
-    return PostgresAuthStore(dsn) if dsn else AuthStore()
+    if dsn:
+        return PostgresAuthStore(dsn)
+    return AuthStore()
