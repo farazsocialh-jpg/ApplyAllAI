@@ -81,7 +81,12 @@ def _python_docx_inspect(data: bytes) -> Mapping[str, Any]:
     return {
         "table_count": len(document.tables),
         "section_count": len(document.sections),
-        "has_columns": any(len(section._sectPr.xpath("./w:cols")) > 1 for section in document.sections),
+        "has_columns": any(
+            (cols.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}num") or "1")
+            not in ("1", "0")
+            for section in document.sections
+            for cols in section._sectPr.xpath("./w:cols")
+        ),
     }
 
 

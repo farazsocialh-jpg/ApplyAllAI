@@ -15,6 +15,7 @@ import socket
 import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping
@@ -192,6 +193,42 @@ class IdempotencyStore:
         key = self.key(scope, idempotency_key)
         with self._lock:
             self._inflight.discard(key)
+
+
+# ---------------------------------------------------------------------------
+# In-memory sliding-window rate limiter
+# ---------------------------------------------------------------------------
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe per-key sliding-window limiter for a single process.
+
+    Swap for Redis in a multi-worker deployment.  ``check`` returns
+    ``(allowed, retry_after_seconds)`` and never logs caller identifiers.
+    """
+
+    def __init__(self, clock: Callable[[], float] | None = None) -> None:
+        self._clock = clock or time.monotonic
+        self._events: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, key: str, *, limit: int, window_seconds: float) -> tuple[bool, float]:
+        if limit <= 0:
+            return True, 0.0
+        now = self._clock()
+        with self._lock:
+            events = self._events.setdefault(key, deque())
+            cutoff = now - window_seconds
+            while events and events[0] <= cutoff:
+                events.popleft()
+            if len(events) >= limit:
+                return False, max(0.0, events[0] + window_seconds - now)
+            events.append(now)
+            return True, 0.0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._events.clear()
 
 
 # ---------------------------------------------------------------------------
