@@ -290,6 +290,9 @@ data class RadarUiState(
     val theme: ThemeChoice = ThemeChoice.SWISS_LIGHT,
     val fontScale: Float = 1f,
     val apiBaseUrl: String = CvImportClient.DEFAULT_BASE_URL,
+    val apiAuthToken: String = "",
+    val liveListings: List<Listing> = emptyList(),
+    val discoveryInFlight: Boolean = false,
     val onboarding: OnboardingDraft = OnboardingDraft(),
     val personas: List<Persona> = DemoData.personas,
     val activePersonaId: String = DemoData.personas.first().id,
@@ -399,6 +402,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             else ThemeChoice.SWISS_LIGHT,
             fontScale = preferences.getFloat("font_scale", 1f),
             apiBaseUrl = CvImportClient.baseUrl(preferences),
+            apiAuthToken = CvImportClient.authToken(preferences),
             emailIntelEnabled = preferences.getBoolean("email_intel", false),
             onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
                 notifications = notificationOptIn,
@@ -665,7 +669,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
-            when (val result = CvImportClient.import(preferences, fileName, bytes, mimeType)) {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            when (val result = CvImportClient.import(preferences, fileName, bytes, mimeType, allowHttp)) {
                 is CvImportResult.Success -> applyParsed(
                     cv = result.cv,
                     source = "uploaded",
@@ -1026,7 +1031,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshFeed(current: RadarUiState): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
-        val listings = DemoData.listings.filter { it.id !in active }
+        val sourceListings = current.liveListings.ifEmpty { DemoData.listings }
+        val listings = sourceListings.filter { it.id !in active }
         val feed = RadarRanker.rank(
             listings = listings,
             persona = current.activePersona,
@@ -2762,15 +2768,57 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     /** Backend base URL for CV import; only http(s) origins are accepted. */
     fun setApiBaseUrl(value: String) {
         val candidate = value.trim().trimEnd('/')
-        val valid = runCatching { java.net.URL(candidate) }.getOrNull()?.let { url ->
-            url.protocol in setOf("http", "https") && url.host.isNotBlank()
-        } == true
+        val allowHttp = CvImportClient.isDebuggable(getApplication())
+        val valid = runCatching { java.net.URL(candidate) }.getOrNull()
+            ?.let { CvImportClient.isAllowedUrl(it, allowHttp) } == true
         if (!valid) {
-            update { it.copy(message = "Enter an http(s) API base URL, e.g. ${CvImportClient.DEFAULT_BASE_URL}") }
+            update {
+                it.copy(
+                    message = if (allowHttp) {
+                        "Enter an http(s) API base URL, e.g. ${CvImportClient.DEFAULT_BASE_URL}"
+                    } else {
+                        "Release builds require an https:// API base URL"
+                    },
+                )
+            }
             return
         }
         preferences.edit().putString(CvImportClient.PREFS_KEY, candidate).apply()
         update { it.copy(apiBaseUrl = candidate, message = "Import service set to $candidate") }
+    }
+
+    fun setApiAuthToken(token: String) {
+        val clean = token.trim()
+        preferences.edit().putString(CvImportClient.TOKEN_PREFS_KEY, clean).apply()
+        update {
+            it.copy(
+                apiAuthToken = clean,
+                message = if (clean.isBlank()) "API token cleared" else "API token saved",
+            )
+        }
+    }
+
+    fun syncLiveBoard(connector: String, board: String) {
+        if (board.isBlank() || state.discoveryInFlight) return
+        update { it.copy(discoveryInFlight = true) }
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            when (val res = com.jobradar.app.data.DiscoveryClient.scan(preferences, connector, board, allowHttp)) {
+                is com.jobradar.app.data.DiscoveryResult.Success -> update { cur ->
+                    val merged = (res.listings + cur.liveListings).distinctBy { it.id }
+                    refreshFeed(
+                        cur.copy(
+                            liveListings = merged,
+                            discoveryInFlight = false,
+                            message = "Synced ${res.listings.size} live listing(s) from $connector/$board",
+                        ),
+                    )
+                }
+                is com.jobradar.app.data.DiscoveryResult.Failure -> update {
+                    it.copy(discoveryInFlight = false, message = res.error)
+                }
+            }
+        }
     }
 
     fun openSettings() = update { it.copy(showSettings = true) }

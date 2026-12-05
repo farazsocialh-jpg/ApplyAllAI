@@ -1,6 +1,8 @@
 package com.jobradar.app.data
 
+import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -37,24 +39,37 @@ object CvImportClient {
     const val DEFAULT_BASE_URL = "http://10.0.2.2:8000"
     const val ENDPOINT = "/api/v1/profiles/import"
     const val PREFS_KEY = "api_base_url"
+    const val TOKEN_PREFS_KEY = "api_auth_token"
 
     fun baseUrl(preferences: SharedPreferences): String =
         preferences.getString(PREFS_KEY, null)?.trim()?.takeIf { it.isNotBlank() }?.trimEnd('/')
             ?: DEFAULT_BASE_URL
+
+    fun authToken(preferences: SharedPreferences): String =
+        preferences.getString(TOKEN_PREFS_KEY, null)?.trim().orEmpty()
+
+    fun isDebuggable(context: Context): Boolean =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /** Release builds are https-only; debug builds may also talk to a local http backend. */
+    fun isAllowedUrl(url: URL, allowHttp: Boolean): Boolean {
+        val allowedProtocols = if (allowHttp) setOf("http", "https") else setOf("https")
+        return url.protocol in allowedProtocols && url.host.isNotBlank()
+    }
 
     suspend fun import(
         preferences: SharedPreferences,
         fileName: String,
         bytes: ByteArray,
         mimeType: String,
+        allowHttp: Boolean = false,
     ): CvImportResult = withContext(Dispatchers.IO) {
         val base = baseUrl(preferences)
         val parsedUrl = runCatching { URL(base + ENDPOINT) }.getOrNull()
-        if (parsedUrl == null || parsedUrl.protocol !in setOf("http", "https") ||
-            parsedUrl.host.isBlank()
-        ) {
+        if (parsedUrl == null || !isAllowedUrl(parsedUrl, allowHttp)) {
             return@withContext CvImportResult.Failure(
-                "Set a valid API base URL in Settings (for example $DEFAULT_BASE_URL).",
+                if (allowHttp) "Set a valid API base URL in Settings (for example $DEFAULT_BASE_URL)."
+                else "Release builds require an https:// API base URL in Settings.",
             )
         }
 
@@ -70,6 +85,8 @@ object CvImportClient {
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "APPLYALLAI/0.2 cv-import")
+                val token = authToken(preferences)
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
             }
             val boundary = "----ApplyAllAiBoundary${System.currentTimeMillis().toString(16)}"
             connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
