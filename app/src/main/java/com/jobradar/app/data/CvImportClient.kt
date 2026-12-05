@@ -1,6 +1,8 @@
 package com.jobradar.app.data
 
+import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -54,6 +56,18 @@ object CvImportClient {
         preferences.getString(PREFS_KEY, null)?.trim()?.takeIf { it.isNotBlank() }?.trimEnd('/')
             ?: DEFAULT_BASE_URL
 
+    fun authToken(preferences: SharedPreferences): String =
+        preferences.getString(TOKEN_PREFS_KEY, null)?.trim().orEmpty()
+
+    fun isDebuggable(context: Context): Boolean =
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /** Release builds are https-only; debug builds may also talk to a local http backend. */
+    fun isAllowedUrl(url: URL, allowHttp: Boolean): Boolean {
+        val allowedProtocols = if (allowHttp) setOf("http", "https") else setOf("https")
+        return url.protocol in allowedProtocols && url.host.isNotBlank()
+    }
+
     suspend fun import(
         preferences: SharedPreferences,
         fileName: String,
@@ -66,6 +80,7 @@ object CvImportClient {
         if (parsedUrl == null || !isAllowedUrl(parsedUrl, allowHttp)) {
             return@withContext CvImportResult.Failure(
                 if (allowHttp) "Set a valid http(s) API base URL in Settings."
+                if (allowHttp) "Set a valid API base URL in Settings (for example $DEFAULT_BASE_URL)."
                 else "Release builds require an https:// API base URL in Settings.",
             )
         }

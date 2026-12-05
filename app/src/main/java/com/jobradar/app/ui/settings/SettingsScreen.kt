@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -47,6 +48,8 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var confirmDelete by remember { mutableStateOf(false) }
     var deletePhrase by remember { mutableStateOf("") }
     var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
+    var apiToken by remember(state.apiAuthToken) { mutableStateOf(state.apiAuthToken) }
+    var boardSlug by remember { mutableStateOf("") }
     val onboarding = state.onboarding
 
     BackHandler { vm.closeSettings() }
@@ -126,12 +129,34 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                             vm.setApiBaseUrl(apiUrl)
                         }) { Text("Use emulator default") }
                     }
+                    OutlinedTextField(
+                        value = apiToken,
+                        onValueChange = { apiToken = it },
+                        label = { Text("Bearer token (optional)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.setApiAuthToken(apiToken) }) { Text("Save token") }
+                    }
                     Text(
-                        "Only http(s) origins are accepted. With no reachable service, CV import " +
-                            "falls back to pasted text or manual entry; listings stay demo fixtures.",
+                        "Release builds only accept an https:// base URL; debug builds also allow http. " +
+                            "With no reachable service, CV import falls back to pasted text or manual entry.",
                         style = MaterialTheme.typography.labelSmall,
                         color = extras.muted,
                     )
+                    OutlinedTextField(
+                        value = boardSlug,
+                        onValueChange = { boardSlug = it },
+                        label = { Text("Board slug") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { vm.syncLiveBoard("greenhouse", boardSlug) },
+                        enabled = boardSlug.isNotBlank() && !state.discoveryInFlight,
+                    ) { Text(if (state.discoveryInFlight) "Scanning…" else "Scan Greenhouse") }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
