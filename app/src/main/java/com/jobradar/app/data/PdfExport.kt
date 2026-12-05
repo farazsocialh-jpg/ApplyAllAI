@@ -24,9 +24,8 @@ private const val FOOTER_HEIGHT = 22f
  * Local single-column PDF export.
  *
  * This is real PdfDocument rendering on the device. The server-side Typst +
- * PyMuPDF validation pipeline is not built yet, so every exported file is
- * labelled "Tested against internal parser checks" and the export history is
- * recorded locally in Room.
+ * PyMuPDF re-parse/validation pipeline is not built yet, so exported files are
+ * NOT validated here; the export history is recorded locally in Room.
  */
 object PdfExport {
 
@@ -135,12 +134,6 @@ object PdfExport {
         val writer = PageWriter(template)
         writer.heading(profile.fullName, template.headingSize * 1.8f)
         writer.body(profile.contactEmail)
-        if (audit != null) {
-            writer.muted(
-                "Profile score ${audit.displayedTotal}/100 · ${audit.band.label} · " +
-                    "product diagnostic, not an employer ATS guarantee",
-            )
-        }
         writer.space(template.sectionSpacing / 2f)
 
         if (summary.isNotBlank()) {
@@ -149,11 +142,49 @@ object PdfExport {
             writer.space(template.sectionSpacing / 2f)
         }
 
-        if (bullets.isNotEmpty()) {
+        if (profile.experiences.isNotEmpty()) {
+            writer.heading("Experience", template.headingSize)
+            profile.experiences.forEach { experience ->
+                val titleLine = listOf(experience.title, experience.employer)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                val period = experiencePeriod(experience.startYm, experience.endYm)
+                if (titleLine.isNotBlank()) writer.body(titleLine)
+                if (period.isNotBlank()) writer.muted(period)
+                experience.bullets.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
+                writer.space(6f)
+            }
+            writer.space(template.sectionSpacing / 2f)
+        } else if (bullets.isNotEmpty()) {
             writer.heading("Experience", template.headingSize)
             bullets.forEach { bullet ->
                 writer.bullet(bullet)
             }
+            writer.space(template.sectionSpacing / 2f)
+        }
+
+        if (profile.education.isNotEmpty()) {
+            writer.heading("Education", template.headingSize)
+            profile.education.forEach { education ->
+                val line = listOf(education.credential, education.institution)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                val period = experiencePeriod(education.startYm, education.endYm)
+                if (line.isNotBlank()) writer.body(line)
+                if (period.isNotBlank()) writer.muted(period)
+            }
+            writer.space(template.sectionSpacing / 2f)
+        }
+
+        if (profile.certifications.isNotEmpty()) {
+            writer.heading("Certifications", template.headingSize)
+            profile.certifications.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
+            writer.space(template.sectionSpacing / 2f)
+        }
+
+        if (profile.projects.isNotEmpty()) {
+            writer.heading("Projects", template.headingSize)
+            profile.projects.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
             writer.space(template.sectionSpacing / 2f)
         }
 
@@ -165,6 +196,13 @@ object PdfExport {
 
         writer.footer(AtsTemplateStudio.DISCLAIMER)
         writer.finish(file)
+    }
+
+    private fun experiencePeriod(startYm: String, endYm: String): String = when {
+        startYm.isBlank() && endYm.isBlank() -> ""
+        startYm.isBlank() -> endYm
+        endYm.isBlank() -> "$startYm–Present"
+        else -> "$startYm–$endYm"
     }
 
     /**

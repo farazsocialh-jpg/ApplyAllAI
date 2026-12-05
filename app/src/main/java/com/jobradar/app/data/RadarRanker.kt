@@ -12,14 +12,6 @@ import com.jobradar.core.match.WeightedRanking
 import com.jobradar.core.trust.FeedVisibility
 import com.jobradar.core.trust.TrustEngine
 
-/**
- * Phase 1 ranking on-device.
- *
- * The spec's hybrid retrieval (ParadeDB BM25 + pgvector HNSW + Qwen3-Reranker) runs
- * server-side. This local pipeline applies the same *shape*: hard gates, then the
- * calibrated blend with a deterministic rerank proxy, then the trust gate and feed
- * filters. Nothing here is a model score and the UI labels the proxy as such.
- */
 object RadarRanker {
 
     private const val PREF_EMPLOYMENT = 0.4
@@ -36,8 +28,6 @@ object RadarRanker {
     ): List<RankedListing> {
         val query = search.trim().lowercase()
 
-        // Spec 1.3: collapse near-identical postings before ranking. The MinHash
-        // shingler strips EEO/footer boilerplate, so only the role content is compared.
         val duplicateOf: Map<String, String>
         val duplicateCounts: Map<String, Int>
         run {
@@ -84,21 +74,30 @@ object RadarRanker {
             val trust = TrustEngine.evaluate(listing.trust)
             when (trust.visibility) {
                 FeedVisibility.HIDDEN_PENDING_REVIEW,
-                FeedVisibility.TRACKER_ONLY,
-                FeedVisibility.RESTRICTED,
-                -> return@mapNotNull null
+                FeedVisibility.TRACKER_ONLY -> return@mapNotNull null
 
-                FeedVisibility.OPT_IN_WITH_CAUTION -> if (!showPlausible) return@mapNotNull null
+                // Spec 1.4: "Plausible requires user opt-in with caution label;
+                // Uncertain has restricted visibility" — both are hidden by default
+                // and only shown when the user explicitly opts in.
+                FeedVisibility.RESTRICTED,
+                FeedVisibility.OPT_IN_WITH_CAUTION,
+                -> if (!showPlausible) return@mapNotNull null
+
                 FeedVisibility.PROMINENT -> Unit
             }
 
             if (query.isNotEmpty() &&
                 !listing.title.lowercase().contains(query) &&
-                !listing.employer.lowercase().contains(query)
+                !listing.employer.lowercase().contains(query) &&
+                !listing.description.lowercase().contains(query) &&
+                listing.skills.none { it.lowercase().contains(query) }
             ) {
                 return@mapNotNull null
             }
 
+            // Hard gates mark the listing; they never remove it from the ranked feed.
+            // MatchScoring keeps the blended suitability score and exposes blockers +
+            // blockedBadge so the card can render blocked roles separately.
             val gates = HardGates(
                 visaRequirementMet = listing.visaSponsorship || !profile.needsSponsorship,
                 mandatoryLicenseMet = !listing.requiresLicense || profile.holdsLicense,
@@ -136,6 +135,7 @@ object RadarRanker {
                 else append("Adjacent to your persona")
                 append(" · ")
                 append(trust.status.label)
+                score.blockedBadge?.let { append(" · ").append(it) }
             }
 
             val ranked = RankedListing(

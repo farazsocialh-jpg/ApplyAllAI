@@ -52,11 +52,6 @@ import com.jobradar.core.cvlab.FixKind
 import com.jobradar.core.cvlab.SkillProficiency
 import com.jobradar.core.templates.AtsTemplateStudio
 
-/**
- * CV Lab tab: 5-pillar score with baseline delta, guided Fix Queue, ATS
- * Template Studio and local PDF export history. Scores are product diagnostics,
- * never an employer ATS guarantee.
- */
 @Composable
 fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     val audit = state.audit

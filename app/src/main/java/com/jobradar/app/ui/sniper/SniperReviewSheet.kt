@@ -59,11 +59,6 @@ import com.jobradar.core.templates.AtsTemplateStudio
 
 private val sheetTabs = listOf("Changes (Diff)", "Cover Letter", "PDF Preview")
 
-/**
- * Mandatory Inline Sniper Review sheet. It opens directly over Job Deep Dive, never
- * navigates to CV Lab, and every child change is linked to the exact
- * master_profile_version + job_version captured when it opened.
- */
 @Composable
 fun SniperReviewSheet(
     sniper: SniperState,

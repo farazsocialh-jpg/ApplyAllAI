@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -20,6 +22,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -27,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,7 +50,11 @@ import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.ApplicationEntity
-import com.jobradar.app.RadarUiState
+import com.jobradar.app.data.ContactVerification
+import com.jobradar.app.data.HiringContactEntity
+import com.jobradar.app.data.InboxSignalEntity
+import com.jobradar.app.data.InboxSignalStatus
+import com.jobradar.app.data.RadarUiState
 import com.jobradar.core.warroom.ApplicationStage
 import com.jobradar.core.warroom.WarRoomTransitions
 
@@ -70,7 +78,7 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("War Room", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
             IconButton(onClick = { vm.openSettings() }) {
@@ -91,8 +99,11 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "Active", "Applied", "Interview", "Offer", "Closed").forEach { f ->
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(listOf("All", "Active", "Applied", "Interview", "Offer", "Closed")) { f ->
                 FilterChip(
                     selected = filter == f,
                     onClick = { filter = f },
@@ -164,6 +175,16 @@ private fun ApplicationDetailSheet(
     var offerNotes by remember(app.applicationId) { mutableStateOf(latestOffer?.notes ?: "") }
     var offerDecision by remember(app.applicationId) { mutableStateOf(latestOffer?.decision ?: "") }
 
+    // Inside Track contact form state.
+    var contactName by remember(app.applicationId) { mutableStateOf("") }
+    var contactRole by remember(app.applicationId) { mutableStateOf("") }
+    var contactEmail by remember(app.applicationId) { mutableStateOf("") }
+    var contactVerification by remember(app.applicationId) {
+        mutableStateOf(ContactVerification.PUBLIC_VERIFIED)
+    }
+    var contactCatchAll by remember(app.applicationId) { mutableStateOf(false) }
+    var contactSource by remember(app.applicationId) { mutableStateOf("") }
+
     LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Application Detail", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall) }
 
@@ -173,8 +194,8 @@ private fun ApplicationDetailSheet(
             val currentStage = runCatching { ApplicationStage.valueOf(app.stage) }.getOrNull()
             Text("Current: ${currentStage?.label ?: app.stage}")
             val allowed = if (currentStage != null) WarRoomTransitions.allowedTransitions(currentStage) else emptySet()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                allowed.forEach { next ->
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(allowed.toList()) { next ->
                     AssistChip(onClick = { vm.transitionApplication(app.applicationId, next, null) }, label = { Text(next.label) })
                 }
             }
@@ -183,13 +204,178 @@ private fun ApplicationDetailSheet(
         // Evidence vault
         item {
             Text("Evidence Vault", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            if (app.snapshotId != null) {
-                Text("Snapshot: ${app.snapshotId}")
+            val snapshot = state.snapshot(app.snapshotId)
+            if (snapshot != null) {
+                Text(
+                    "Snapshot frozen ${formatEventTime(snapshot.createdAt)} · v${snapshot.jobVersion}",
+                    style = MonoTextStyle,
+                )
+            } else if (app.snapshotId != null) {
+                Text("Snapshot recorded · details unavailable")
             } else {
                 Text("No frozen snapshot")
             }
             if (app.applyUrl != null) {
                 Text(app.applyUrl, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        // Inside Track: hiring contacts and opt-in inbox signals.
+        item {
+            Text("Inside Track", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Settings, contentDescription = null)
+                    Text(
+                        "Email intelligence (opt-in)",
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                Switch(
+                    checked = state.emailIntelEnabled,
+                    onCheckedChange = { vm.setEmailIntelEnabled(it) },
+                )
+            }
+            if (!state.emailIntelEnabled) {
+                Text(
+                    "Off by default. Inbox signals are stored as suggestions and never move a stage until you confirm.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            val allContacts = state.contactsByApp[app.applicationId] ?: emptyList()
+            val visibleContacts = allContacts.filter { contact ->
+                when (state.contactRoleFilter) {
+                    "All" -> true
+                    "Other" -> listOf("recruit", "talent", "hiring", "engineer", "manager")
+                        .none { it in contact.roleTitle.lowercase() }
+                    else -> contact.roleTitle.contains(state.contactRoleFilter, ignoreCase = true)
+                }
+            }
+            Text(
+                "Hiring team · ${visibleContacts.size} contact(s)",
+                style = MonoTextStyle,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("All", "Recruiter", "Hiring Manager", "Engineer", "Other").forEach { role ->
+                    FilterChip(
+                        selected = state.contactRoleFilter == role,
+                        onClick = { vm.setContactRoleFilter(role) },
+                        label = { Text(role) },
+                    )
+                }
+            }
+
+            if (visibleContacts.isEmpty()) {
+                Text(
+                    "No contacts yet. Add the recruiter or hiring manager you are talking to.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
+            visibleContacts.forEach { contact ->
+                ContactRow(contact)
+            }
+
+            Text(
+                "Add Contact",
+                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            OutlinedTextField(
+                value = contactName,
+                onValueChange = { contactName = it },
+                label = { Text("Name") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = contactRole,
+                onValueChange = { contactRole = it },
+                label = { Text("Role / title") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = contactEmail,
+                onValueChange = { contactEmail = it },
+                label = { Text("Email") },
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(ContactVerification.PUBLIC_VERIFIED, ContactVerification.PATTERN_INFERRED).forEach { v ->
+                    FilterChip(
+                        selected = contactVerification == v,
+                        onClick = { contactVerification = v },
+                        label = { Text(v.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }) },
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(ContactVerification.SMTP_DELIVERABLE, ContactVerification.UNKNOWN).forEach { v ->
+                    FilterChip(
+                        selected = contactVerification == v,
+                        onClick = { contactVerification = v },
+                        label = { Text(v.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() }) },
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = contactCatchAll,
+                    onCheckedChange = { contactCatchAll = it },
+                )
+                Text(
+                    "Catch-all domain",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
+            OutlinedTextField(
+                value = contactSource,
+                onValueChange = { contactSource = it },
+                label = { Text("Source note (where this came from)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(onClick = {
+                vm.addHiringContact(
+                    app.applicationId,
+                    contactName,
+                    contactRole,
+                    contactEmail,
+                    contactVerification,
+                    contactCatchAll,
+                    contactSource,
+                )
+                contactName = ""
+                contactRole = ""
+                contactEmail = ""
+                contactCatchAll = false
+                contactSource = ""
+            }) {
+                Icon(Icons.Filled.Add, contentDescription = null)
+                Text("Add Contact", modifier = Modifier.padding(start = 8.dp))
+            }
+
+            val pendingSignals = (state.signalsByApp[app.applicationId] ?: emptyList())
+                .filter { it.status == InboxSignalStatus.PENDING }
+            if (pendingSignals.isNotEmpty()) {
+                Text(
+                    "Pending inbox signals · ${pendingSignals.size}",
+                    style = MonoTextStyle,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                pendingSignals.forEach { signal ->
+                    InboxSignalCard(
+                        signal = signal,
+                        onConfirm = { vm.confirmInboxSignalStage(signal.signalId) },
+                        onDismiss = { vm.dismissInboxSignal(signal.signalId) },
+                    )
+                }
             }
         }
 
@@ -312,6 +498,110 @@ private fun ApplicationDetailSheet(
         }
     }
 }
+@Composable
+private fun ContactRow(contact: HiringContactEntity) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            androidx.compose.material3.MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    contact.name.ifBlank { "Unnamed contact" },
+                    style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                )
+                ContactBadge(contact.verification)
+            }
+            if (contact.roleTitle.isNotBlank()) {
+                Text(
+                    contact.roleTitle,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(contact.email, style = MonoTextStyle)
+            if (contact.catchAllDomain) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Warning, contentDescription = null)
+                    Text(
+                        "Catch-all domain — this address may not reach a person",
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (contact.sourceNote.isNotBlank()) {
+                Text(
+                    contact.sourceNote,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                )
+            }
+            Text(formatEventTime(contact.createdAt), style = MonoTextStyle)
+        }
+    }
+}
+
+@Composable
+private fun ContactBadge(verification: String) {
+    Card(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            androidx.compose.material3.MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Text(
+            verification.replace("_", " "),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+private fun InboxSignalCard(
+    signal: InboxSignalEntity,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            androidx.compose.material3.MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                signal.subjectSummary,
+                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                "${signal.senderDomain} · ${signal.kind} → ${signal.suggestedStage}",
+                style = MonoTextStyle,
+            )
+            Text(formatEventTime(signal.createdAt), style = MonoTextStyle)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onConfirm) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                    Text("Confirm Stage Update", modifier = Modifier.padding(start = 8.dp))
+                }
+                TextButton(onClick = onDismiss) { Text("Dismiss") }
+            }
+        }
+    }
+}
+
 private fun formatEventTime(ts: Long): String {
     val dt = java.time.Instant.ofEpochMilli(ts).atZone(java.time.ZoneId.systemDefault())
     return dt.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))

@@ -64,8 +64,8 @@ data class ImpactSignals(
 data class MarketFitSignals(
     /** Top-25 demand skills for the active persona, canonical ESCO/O*NET labels. */
     val demandSkills: List<String>,
-    /** Canonical skill label (lowercase) -> months since last supporting evidence. */
-    val lastUsedMonthsAgo: Map<String, Int>,
+    /** Canonical skill label (lowercase) -> months since last supporting evidence; null = no dated evidence. */
+    val lastUsedMonthsAgo: Map<String, Int?>,
     val maxEvidenceAgeMonths: Int = 60,
     val halfLifeMonths: Double = 36.0,
 )
@@ -115,7 +115,7 @@ data class CvAuditResult(val pillars: List<PillarScore>) {
 object CvAuditEngine {
 
     /** Patched spec 1.2: 30 * min(1, quantified / max(1, 0.35 * total)). */
-    private const val IMPACT_METRIC_RATIO = 0.35
+    internal const val IMPACT_METRIC_RATIO = 0.35
 
     /** Partial credit for scope/stakeholder clarity "where metrics do not apply". */
     private const val IMPACT_SCOPE_CREDIT = 0.5
@@ -249,7 +249,7 @@ object CvAuditEngine {
     }
 
     /** Recency weight used by market-fit coverage and by the radar blend's γ term. */
-    fun recencyWeight(hoursSincePost: Double, halfLifeHours: Double = 240.0): Double {
+    fun recencyWeight(hoursSincePost: Double, halfLifeHours: Double = 72.0): Double {
         if (hoursSincePost <= 0) return 1.0
         return exp(-ln2() / halfLifeHours * hoursSincePost)
     }

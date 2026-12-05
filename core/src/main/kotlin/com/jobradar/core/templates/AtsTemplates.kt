@@ -28,7 +28,8 @@ data class TemplateValidation(
     val passes: Boolean,
     val findings: List<TemplateFinding>,
 ) {
-    val label: String get() = if (passes) "Passed internal parser checks" else "Issues found by internal parser checks"
+    /** Never claims a pass; structural checks are always reported as tested, with findings. */
+    val label: String get() = "Tested against internal parser checks"
 }
 
 /**
@@ -79,7 +80,7 @@ object AtsTemplateStudio {
         }
 
         if (template == AtsTemplate.COMPACT && lines.size > 90) {
-            findings += TemplateFinding("Compact template with a very long history; consider Compact cut-down.", FindingSeverity.INFO)
+            findings += TemplateFinding("Compact template with a very long history; consider cutting it down.", FindingSeverity.INFO)
         }
 
         return TemplateValidation(

@@ -47,6 +47,10 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     val extras = LocalRadarColors.current
     var confirmDelete by remember { mutableStateOf(false) }
     var deletePhrase by remember { mutableStateOf("") }
+    var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
+    var apiToken by remember(state.apiAuthToken) { mutableStateOf(state.apiAuthToken) }
+    var boardSlug by remember { mutableStateOf("") }
+    val onboarding = state.onboarding
 
     BackHandler { vm.closeSettings() }
 
@@ -110,6 +114,52 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Backend import service", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = apiUrl,
+                        onValueChange = { apiUrl = it },
+                        label = { Text("API base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { vm.setApiBaseUrl(apiUrl) }) { Text("Save URL") }
+                        TextButton(onClick = {
+                            apiUrl = com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL
+                            vm.setApiBaseUrl(apiUrl)
+                        }) { Text("Use emulator default") }
+                    }
+                    OutlinedTextField(
+                        value = apiToken,
+                        onValueChange = { apiToken = it },
+                        label = { Text("Bearer token (optional)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.setApiAuthToken(apiToken) }) { Text("Save token") }
+                    }
+                    Text(
+                        "Release builds only accept an https:// base URL; debug builds also allow http. " +
+                            "With no reachable service, CV import falls back to pasted text or manual entry.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                    OutlinedTextField(
+                        value = boardSlug,
+                        onValueChange = { boardSlug = it },
+                        label = { Text("Board slug") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { vm.syncLiveBoard("greenhouse", boardSlug) },
+                        enabled = boardSlug.isNotBlank() && !state.discoveryInFlight,
+                    ) { Text(if (state.discoveryInFlight) "Scanning…" else "Scan Greenhouse") }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Trust gate", style = MaterialTheme.typography.titleMedium)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -133,50 +183,6 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Backend import service", style = MaterialTheme.typography.titleMedium)
-                    var baseUrlDraft by remember { mutableStateOf(state.apiBaseUrl) }
-                    var apiToken by remember { mutableStateOf(state.apiAuthToken) }
-                    var boardSlug by remember { mutableStateOf("") }
-                    OutlinedTextField(
-                        value = baseUrlDraft,
-                        onValueChange = { baseUrlDraft = it },
-                        label = { Text("API base URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = apiToken,
-                        onValueChange = { apiToken = it },
-                        label = { Text("Bearer token (optional)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { vm.setApiBaseUrl(baseUrlDraft) }) { Text("Save base URL") }
-                        OutlinedButton(onClick = { vm.setApiAuthToken(apiToken) }) { Text("Save token") }
-                    }
-                    Text(
-                        "Release builds only accept an https:// base URL; debug builds also allow http.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extras.muted,
-                    )
-                    OutlinedTextField(
-                        value = boardSlug,
-                        onValueChange = { boardSlug = it },
-                        label = { Text("Board slug") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = { vm.syncLiveBoard("greenhouse", boardSlug) },
-                        enabled = boardSlug.isNotBlank() && !state.discoveryInFlight,
-                    ) { Text(if (state.discoveryInFlight) "Scanning…" else "Scan Greenhouse") }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Offline outbox", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "${state.pendingOutbox} event(s) queued locally · appended with an event_id UUID, " +
@@ -184,6 +190,50 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "First mover threshold",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            "${(onboarding.firstMoverThreshold * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    Slider(
+                        value = onboarding.firstMoverThreshold * 100f,
+                        onValueChange = { value ->
+                            vm.updateOnboarding { draft ->
+                                draft.copy(
+                                    firstMoverThreshold = (value / 100f).coerceIn(0.7f, 0.95f),
+                                )
+                            }
+                        },
+                        valueRange = 70f..95f,
+                        steps = 24,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Quiet hours",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = onboarding.quietHours,
+                            onCheckedChange = { enabled ->
+                                vm.updateOnboarding { draft -> draft.copy(quietHours = enabled) }
+                            },
+                        )
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

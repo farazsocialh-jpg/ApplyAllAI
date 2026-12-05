@@ -42,6 +42,24 @@ data class Listing(
     val languageRequirement: String? = null,
 )
 
+/** One structured employment entry (spec 1.1 step 6: employer, title, dated interval). */
+data class ExperienceEntry(
+    val employer: String = "",
+    val title: String = "",
+    /** `YYYY-MM`; blank entries are ignored by the chronology maths. */
+    val startYm: String = "",
+    /** `YYYY-MM`; blank means "current role". */
+    val endYm: String = "",
+    val bullets: List<String> = emptyList(),
+)
+
+data class EducationEntry(
+    val institution: String = "",
+    val credential: String = "",
+    val startYm: String = "",
+    val endYm: String = "",
+)
+
 data class Profile(
     val fullName: String,
     val contactEmail: String,
@@ -52,13 +70,54 @@ data class Profile(
     val needsSponsorship: Boolean,
     val holdsLicense: Boolean,
     val holdsClearance: Boolean,
+    val experiences: List<ExperienceEntry> = emptyList(),
+    val education: List<EducationEntry> = emptyList(),
+    val certifications: List<String> = emptyList(),
+    val projects: List<String> = emptyList(),
+    // Optional structured identity fields, kept with defaults so all existing
+    // positional callers and the persisted codec stay source-compatible.
+    val phone: String = "",
+    val linkedinUrl: String = "",
+    val location: String = "",
+    val summary: String = "",
+)
+
+/**
+ * Structured CV data shared by the local text parser and the backend import
+ * client. Nothing here is a raw pasted header/contact line: every field is a
+ * typed, user-confirmable value.
+ */
+data class StructuredCvProfile(
+    val fullName: String = "",
+    val contactEmail: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val linkedinUrl: String = "",
+    val summary: String = "",
+    val experiences: List<ExperienceEntry> = emptyList(),
+    val education: List<EducationEntry> = emptyList(),
+    val certifications: List<String> = emptyList(),
+    val projects: List<String> = emptyList(),
+    val skills: List<String> = emptyList(),
+    val bullets: List<String> = emptyList(),
+    val diagnostics: List<String> = emptyList(),
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */
 data class ReviewDraft(
     val bullets: List<String> = emptyList(),
     val contactEmail: String = "",
+    /** Structured review fields; all are provenance=user-confirmed once shown. */
+    val fullName: String = "",
+    val phone: String = "",
+    val location: String = "",
+    val linkedinUrl: String = "",
+    val summary: String = "",
+    /** Normalised skill labels (trimmed, lowercased), comma separated for editing. */
+    val skills: String = "",
     val languages: String = "English",
+    /** Skills the user adds explicitly because text extraction cannot infer them. */
+    val extraSkills: String = "",
     val needsSponsorship: Boolean = false,
     val holdsLicense: Boolean = false,
     val holdsClearance: Boolean = false,
@@ -70,6 +129,10 @@ data class ReviewDraft(
     val brokenLinks: Int = 0,
     val duplicates: Int = 0,
     val spellingErrors: Int = 0,
+    val experiences: List<ExperienceEntry> = emptyList(),
+    val education: List<EducationEntry> = emptyList(),
+    val certifications: String = "",
+    val projects: String = "",
 )
 
 data class RankedListing(

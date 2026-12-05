@@ -86,7 +86,12 @@ object ClaimExtractor {
         "sql", "nosql", "node", "nodejs", "spring", "django", "flask", "grpc", "kinesis",
         "datadog", "grafana", "prometheus", "temporal", "rabbitmq", "s3", "ecs", "eks", "helm",
         "ansible", "openapi", "swagger", "jira", "confluence", "tableau", "looker", "excel", "qlik",
-        "sas", "powerbi",
+        "sas", "powerbi", "qlikview", "qliksense", "lookerstudio", "powerquery",
+    )
+
+    /** Multi-word analytics tools, matched case-insensitively with flexible spacing. */
+    private val PHRASE_TOOLS: Map<Regex, Pair<String, String>> = mapOf(
+        Regex("""\bpower[\s-]*bi\b""", RegexOption.IGNORE_CASE) to ("Power BI" to "powerbi"),
     )
 
     private val CACHE = java.util.concurrent.ConcurrentHashMap<String, List<ExtractedClaim>>()
@@ -144,9 +149,12 @@ object ClaimExtractor {
         }
 
         val result = claims.distinctBy { claim -> claim.kind to claim.normalized }.toMutableList()
-        val lower = text.lowercase()
-        if (lower.contains("power bi") && result.none { it.kind == ClaimKind.TOOL && it.normalized == "powerbi" }) {
-            result += ExtractedClaim("Power BI", "powerbi", ClaimKind.TOOL)
+        PHRASE_TOOLS.forEach { (pattern, displayAndNormalized) ->
+            val match = pattern.find(text) ?: return@forEach
+            val (display, normalized) = displayAndNormalized
+            if (result.none { it.kind == ClaimKind.TOOL && it.normalized == normalized }) {
+                result += ExtractedClaim(match.value.ifBlank { display }, normalized, ClaimKind.TOOL)
+            }
         }
         CACHE[text] = result
         return result

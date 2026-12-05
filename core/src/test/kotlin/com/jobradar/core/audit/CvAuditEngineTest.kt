@@ -64,6 +64,7 @@ class CvAuditEngineTest {
         val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 2)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
         assertEquals(30.0 * 2.0 / 3.5, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+        assertEquals(0.35, CvAuditEngine.IMPACT_METRIC_RATIO, 1e-9)
     }
 
     @Test
@@ -72,6 +73,22 @@ class CvAuditEngineTest {
         val impact = ImpactSignals(totalBullets = 10, quantifiedBullets = 4)
         val result = CvAuditEngine.score(cleanSignals().copy(impact = impact))
         assertEquals(30.0, result.pillar(AuditPillar.QUANTIFIABLE_IMPACT).score, 1e-6)
+    }
+
+    @Test
+    fun `scope and stakeholder bullets earn half credit without a metric`() {
+        // 4 scope-only bullets count as 4 * 0.5 = 2 quantified bullets.
+        val impact = ImpactSignals(
+            totalBullets = 10,
+            quantifiedBullets = 0,
+            scopeOrStakeholderBullets = 4,
+        )
+        val pillar = CvAuditEngine.score(cleanSignals().copy(impact = impact))
+            .pillar(AuditPillar.QUANTIFIABLE_IMPACT)
+        assertEquals(30.0 * 2.0 / 3.5, pillar.score, 1e-6)
+        assertTrue(pillar.score > 0.0)
+        assertTrue(pillar.deductions.any { it.reason.contains("target 35%") })
+        assertTrue(pillar.deductions.any { it.reason.contains("half credit") })
     }
 
     @Test
@@ -91,12 +108,23 @@ class CvAuditEngineTest {
 
     @Test
     fun `market fit decays with the 36 month half life`() {
+        assertEquals(36.0, MarketFitSignals(emptyList(), emptyMap()).halfLifeMonths, 1e-9)
         val signals = MarketFitSignals(
             demandSkills = listOf("kotlin", "postgresql"),
             lastUsedMonthsAgo = mapOf("kotlin" to 0, "postgresql" to 36),
         )
         val result = CvAuditEngine.score(cleanSignals().copy(marketFit = signals))
         assertEquals(15.0, result.pillar(AuditPillar.LIVE_MARKET_FIT).score, 1e-6)
+    }
+
+    @Test
+    fun `no dated evidence for a demand skill scores zero coverage`() {
+        val signals = MarketFitSignals(
+            demandSkills = listOf("kotlin", "postgresql"),
+            lastUsedMonthsAgo = mapOf("kotlin" to 0, "postgresql" to null),
+        )
+        val result = CvAuditEngine.score(cleanSignals().copy(marketFit = signals))
+        assertEquals(10.0, result.pillar(AuditPillar.LIVE_MARKET_FIT).score, 1e-6)
     }
 
     @Test

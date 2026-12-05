@@ -80,6 +80,26 @@ class TrustEngineTest {
     }
 
     @Test
+    fun `all three trust axes combine deterministically`() {
+        val base = TrustDraft(
+            employer = EmployerLegitimacy.CONFIRMED,
+            listing = ListingAuthenticity.OFFICIAL_DIRECT,
+            activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
+        )
+        assertEquals(TrustStatus.VERIFIED_DIRECT, TrustEngine.evaluate(base).status)
+
+        val staleActivity = TrustEngine.evaluate(base.copy(activity = RecruitmentActivity.STALE))
+        assertEquals(TrustStatus.UNCERTAIN, staleActivity.status)
+        assertEquals(FeedVisibility.RESTRICTED, staleActivity.visibility)
+
+        val unverifiedListing = TrustEngine.evaluate(base.copy(listing = ListingAuthenticity.UNVERIFIED))
+        assertEquals(TrustStatus.UNCERTAIN, unverifiedListing.status)
+
+        val unknownEmployer = TrustEngine.evaluate(base.copy(employer = EmployerLegitimacy.UNKNOWN))
+        assertEquals(TrustStatus.UNCERTAIN, unknownEmployer.status)
+    }
+
+    @Test
     fun `unknown signals stay restricted`() {
         val assessment = TrustEngine.evaluate(
             TrustDraft(

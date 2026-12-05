@@ -28,7 +28,24 @@ class AtsTemplatesTest {
 
     @Test
     fun `clean one column text passes the internal checks`() {
-        assertTrue(AtsTemplateStudio.validate(AtsTemplate.SWISS_CLASSIC, clean).passes)
+        val validation = AtsTemplateStudio.validate(AtsTemplate.SWISS_CLASSIC, clean)
+        assertTrue(validation.passes)
+        assertEquals("Tested against internal parser checks", validation.label)
+        assertTrue(validation.findings.isEmpty())
+    }
+
+    @Test
+    fun `structural label is tested not passed even when findings exist`() {
+        val validation = AtsTemplateStudio.validate(
+            template = AtsTemplate.TECHNICAL,
+            text = "Experience | Education\nSkills",
+            contactEmailPresent = false,
+        )
+        assertFalse(validation.passes)
+        assertEquals("Tested against internal parser checks", validation.label)
+        assertTrue(validation.findings.isNotEmpty())
+        assertTrue(validation.findings.any { it.message.contains("Two-column") })
+        assertTrue(validation.findings.any { it.message.contains("contact email") })
     }
 
     @Test

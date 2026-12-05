@@ -13,7 +13,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Spec design system: Matte Ink #141416 + Signal Lime #A3E635.
 val MatteInk = Color(0xFF141416)
 val SignalLime = Color(0xFFA3E635)
 val AlabasterCanvas = Color(0xFFF5F5F7)

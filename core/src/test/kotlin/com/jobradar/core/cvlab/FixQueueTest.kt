@@ -98,11 +98,34 @@ class FixQueueTest {
     }
 
     @Test
-    fun `chronology and layout issues are raised once`() {
+    fun `date inconsistencies do not create a chronology penalty`() {
+        val queue = FixQueue.build(inputs(bullets).copy(inconsistentDates = 2))
+        assertEquals(0, queue.count { it.kind == FixKind.CHRONOLOGY_GAP })
+        // Every flagged bullet still gets exactly one actionable issue.
+        assertTrue(queue.groupingBy { it.bulletIndex }.eachCount().values.all { it == 1 })
+    }
+
+    @Test
+    fun `layout issues are still raised once`() {
         val queue = FixQueue.build(
             inputs(bullets).copy(inconsistentDates = 2, scannedPdf = true),
         )
-        assertEquals(1, queue.count { it.kind == FixKind.CHRONOLOGY_GAP })
         assertEquals(1, queue.count { it.kind == FixKind.LAYOUT_RISK })
+        assertEquals(0, queue.count { it.kind == FixKind.CHRONOLOGY_GAP })
+    }
+
+    @Test
+    fun `experience gaps stay informational context and add no fix card`() {
+        val first = com.jobradar.core.audit.ExperienceMath.parseInterval("2018-01", "2019-01")
+        val second = com.jobradar.core.audit.ExperienceMath.parseInterval("2020-06", "2021-06")
+        assertNotNull(first)
+        assertNotNull(second)
+        val gaps = com.jobradar.core.audit.ExperienceMath.gaps(listOf(first!!, second!!))
+        assertEquals(1, gaps.size)
+        assertEquals(16, gaps.single().months)
+
+        val queue = FixQueue.build(inputs(bullets).copy(inconsistentDates = gaps.size))
+        assertTrue(queue.none { it.kind == FixKind.CHRONOLOGY_GAP })
+        assertTrue(queue.none { it.title.contains("gap", ignoreCase = true) })
     }
 }

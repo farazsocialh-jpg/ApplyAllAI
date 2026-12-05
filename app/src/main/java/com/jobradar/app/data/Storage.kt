@@ -168,6 +168,54 @@ data class OfferEntity(
     val updatedAt: Long,
 )
 
+// ------------------------------------------------------------------ Phase 4 inside track
+
+/** A hiring-team contact discovered or entered by the user, with its provenance. */
+@Entity(tableName = "hiring_contacts")
+data class HiringContactEntity(
+    @PrimaryKey val contactId: String,
+    val applicationId: String,
+    val name: String,
+    val roleTitle: String,
+    val email: String,
+    /** One of [ContactVerification.ALL]. Never upgraded without evidence. */
+    val verification: String,
+    val catchAllDomain: Boolean,
+    val sourceNote: String,
+    val createdAt: Long,
+)
+
+/** An inbox signal kept as a suggestion only; it never moves the pipeline by itself. */
+@Entity(tableName = "inbox_signals")
+data class InboxSignalEntity(
+    @PrimaryKey val signalId: String,
+    val applicationId: String,
+    val senderDomain: String,
+    val subjectSummary: String,
+    val kind: String,
+    val suggestedStage: String,
+    /** One of [InboxSignalStatus.ALL]. */
+    val status: String,
+    val createdAt: Long,
+)
+
+object ContactVerification {
+    const val PUBLIC_VERIFIED = "PUBLIC_VERIFIED"
+    const val PATTERN_INFERRED = "PATTERN_INFERRED"
+    const val SMTP_DELIVERABLE = "SMTP_DELIVERABLE"
+    const val UNKNOWN = "UNKNOWN"
+
+    val ALL = setOf(PUBLIC_VERIFIED, PATTERN_INFERRED, SMTP_DELIVERABLE, UNKNOWN)
+}
+
+object InboxSignalStatus {
+    const val PENDING = "PENDING"
+    const val CONFIRMED = "CONFIRMED"
+    const val DISMISSED = "DISMISSED"
+
+    val ALL = setOf(PENDING, CONFIRMED, DISMISSED)
+}
+
 @Dao
 interface ApplicationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -255,6 +303,42 @@ interface OfferDao {
     suspend fun deleteByApplication(applicationId: String)
 
     @Query("DELETE FROM offers")
+    suspend fun clear()
+}
+
+@Dao
+interface HiringContactDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(contact: HiringContactEntity)
+
+    @Query("SELECT * FROM hiring_contacts WHERE applicationId = :applicationId ORDER BY createdAt ASC")
+    suspend fun byApplication(applicationId: String): List<HiringContactEntity>
+
+    @Query("SELECT * FROM hiring_contacts WHERE contactId = :contactId")
+    suspend fun byId(contactId: String): HiringContactEntity?
+
+    @Query("DELETE FROM hiring_contacts WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM hiring_contacts")
+    suspend fun clear()
+}
+
+@Dao
+interface InboxSignalDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(signal: InboxSignalEntity)
+
+    @Query("SELECT * FROM inbox_signals WHERE applicationId = :applicationId ORDER BY createdAt DESC")
+    suspend fun byApplication(applicationId: String): List<InboxSignalEntity>
+
+    @Query("SELECT * FROM inbox_signals WHERE signalId = :signalId")
+    suspend fun byId(signalId: String): InboxSignalEntity?
+
+    @Query("DELETE FROM inbox_signals WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM inbox_signals")
     suspend fun clear()
 }
 
@@ -389,9 +473,17 @@ object ProfileCodec {
     fun encode(profile: Profile): String = buildJsonObject {
         put("fullName", profile.fullName)
         put("email", profile.contactEmail)
+        put("phone", profile.phone)
+        put("linkedin_url", profile.linkedinUrl)
+        put("location", profile.location)
+        put("summary", profile.summary)
         put("bullets", profile.bullets.asJsonArray())
         put("skills", profile.skills.asJsonArray())
         put("languages", profile.languages.asJsonArray())
+        put("experiences", profile.experiences.asExperienceJsonArray())
+        put("education", profile.education.asEducationJsonArray())
+        put("certifications", profile.certifications.asJsonArray())
+        put("projects", profile.projects.asJsonArray())
         put("needs_sponsorship", profile.needsSponsorship)
         put("holds_license", profile.holdsLicense)
         put("holds_clearance", profile.holdsClearance)
@@ -418,6 +510,10 @@ object ProfileCodec {
         Profile(
             fullName = obj.string("fullName") ?: "Your name",
             contactEmail = obj.string("email").orEmpty(),
+            phone = obj.string("phone").orEmpty(),
+            linkedinUrl = obj.string("linkedin_url").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            summary = obj.string("summary").orEmpty(),
             bullets = obj.strings("bullets"),
             persona = Persona(
                 id = personaObj.string("id") ?: "p-local",
@@ -436,6 +532,10 @@ object ProfileCodec {
             needsSponsorship = obj.bool("needs_sponsorship"),
             holdsLicense = obj.bool("holds_license"),
             holdsClearance = obj.bool("holds_clearance"),
+            experiences = obj.experiences("experiences"),
+            education = obj.education("education"),
+            certifications = obj.strings("certifications"),
+            projects = obj.strings("projects"),
         )
     }.getOrNull()
 }
@@ -495,7 +595,18 @@ object ReviewCodec {
     fun encode(review: ReviewDraft): String = buildJsonObject {
         put("bullets", review.bullets.asJsonArray())
         put("contactEmail", review.contactEmail)
+        put("fullName", review.fullName)
+        put("phone", review.phone)
+        put("location", review.location)
+        put("linkedinUrl", review.linkedinUrl)
+        put("summary", review.summary)
+        put("skills", review.skills)
         put("languages", review.languages)
+        put("extraSkills", review.extraSkills)
+        put("experiences", review.experiences.asExperienceJsonArray())
+        put("education", review.education.asEducationJsonArray())
+        put("certifications", review.certifications)
+        put("projects", review.projects)
         put("needsSponsorship", review.needsSponsorship)
         put("holdsLicense", review.holdsLicense)
         put("holdsClearance", review.holdsClearance)
@@ -514,7 +625,18 @@ object ReviewCodec {
         ReviewDraft(
             bullets = obj.strings("bullets"),
             contactEmail = obj.string("contactEmail").orEmpty(),
+            fullName = obj.string("fullName").orEmpty(),
+            phone = obj.string("phone").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            linkedinUrl = obj.string("linkedinUrl").orEmpty(),
+            summary = obj.string("summary").orEmpty(),
+            skills = obj.string("skills").orEmpty(),
             languages = obj.string("languages") ?: "English",
+            extraSkills = obj.string("extraSkills").orEmpty(),
+            experiences = obj.experiences("experiences"),
+            education = obj.education("education"),
+            certifications = obj.string("certifications").orEmpty(),
+            projects = obj.string("projects").orEmpty(),
             needsSponsorship = obj.bool("needsSponsorship"),
             holdsLicense = obj.bool("holdsLicense"),
             holdsClearance = obj.bool("holdsClearance"),
@@ -544,6 +666,8 @@ class ProfileStore(private val db: RadarDatabase) {
     private val outreachDrafts = db.outreachDraftDao()
     private val interviewNotes = db.interviewNoteDao()
     private val offers = db.offerDao()
+    private val hiringContacts = db.hiringContactDao()
+    private val inboxSignals = db.inboxSignalDao()
 
     suspend fun restore(): RestoredState? {
         val storedMeta = meta.get() ?: return null
@@ -631,6 +755,8 @@ class ProfileStore(private val db: RadarDatabase) {
         outreachDrafts.clear()
         interviewNotes.clear()
         offers.clear()
+        hiringContacts.clear()
+        inboxSignals.clear()
     }
 
     // ---- Phase 3 war room helpers
@@ -669,6 +795,23 @@ class ProfileStore(private val db: RadarDatabase) {
     suspend fun saveOffer(offer: OfferEntity) = offers.insert(offer)
 
     suspend fun offerById(id: String): OfferEntity? = offers.byId(id)
+
+    // ---- Phase 4 inside track helpers
+
+    suspend fun hiringContacts(applicationId: String): List<HiringContactEntity> =
+        hiringContacts.byApplication(applicationId)
+
+    suspend fun saveHiringContact(contact: HiringContactEntity) = hiringContacts.insert(contact)
+
+    suspend fun hiringContactById(contactId: String): HiringContactEntity? =
+        hiringContacts.byId(contactId)
+
+    suspend fun inboxSignals(applicationId: String): List<InboxSignalEntity> =
+        inboxSignals.byApplication(applicationId)
+
+    suspend fun saveInboxSignal(signal: InboxSignalEntity) = inboxSignals.insert(signal)
+
+    suspend fun inboxSignalById(signalId: String): InboxSignalEntity? = inboxSignals.byId(signalId)
 
     private fun encodeRow(
         versionId: String,
@@ -725,6 +868,54 @@ const val ORIGIN_SNIPER = "sniper"
 // ---------------------------------------------------------------- json helpers
 
 private fun Collection<String>.asJsonArray(): JsonArray = JsonArray(map { JsonPrimitive(it) })
+
+private fun List<ExperienceEntry>.asExperienceJsonArray(): JsonArray = JsonArray(
+    map { entry ->
+        buildJsonObject {
+            put("employer", entry.employer)
+            put("title", entry.title)
+            put("startYm", entry.startYm)
+            put("endYm", entry.endYm)
+            put("bullets", entry.bullets.asJsonArray())
+        }
+    },
+)
+
+private fun List<EducationEntry>.asEducationJsonArray(): JsonArray = JsonArray(
+    map { entry ->
+        buildJsonObject {
+            put("institution", entry.institution)
+            put("credential", entry.credential)
+            put("startYm", entry.startYm)
+            put("endYm", entry.endYm)
+        }
+    },
+)
+
+private fun JsonObject.experiences(key: String): List<ExperienceEntry> =
+    (this[key] as? JsonArray)?.mapNotNull { element ->
+        (element as? JsonObject)?.let { obj ->
+            ExperienceEntry(
+                employer = obj.string("employer").orEmpty(),
+                title = obj.string("title").orEmpty(),
+                startYm = obj.string("startYm").orEmpty(),
+                endYm = obj.string("endYm").orEmpty(),
+                bullets = obj.strings("bullets"),
+            )
+        }
+    } ?: emptyList()
+
+private fun JsonObject.education(key: String): List<EducationEntry> =
+    (this[key] as? JsonArray)?.mapNotNull { element ->
+        (element as? JsonObject)?.let { obj ->
+            EducationEntry(
+                institution = obj.string("institution").orEmpty(),
+                credential = obj.string("credential").orEmpty(),
+                startYm = obj.string("startYm").orEmpty(),
+                endYm = obj.string("endYm").orEmpty(),
+            )
+        }
+    } ?: emptyList()
 
 private fun JsonObject.string(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
