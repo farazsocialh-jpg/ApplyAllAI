@@ -375,9 +375,16 @@ data class RadarUiState(
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferences = application.getSharedPreferences("radar", Context.MODE_PRIVATE)
-    private val database = RadarDatabase.build(application)
-    private val outbox = OutboxRepository(database.outboxDao())
-    private val store = ProfileStore(database)
+
+    // Built on Dispatchers.IO in init so SQLCipher's legacy plaintext export can
+    // never block the first frame. The accessors stay non-null for every consumer
+    // once init has completed.
+    private var outboxRef: OutboxRepository? = null
+    private var storeRef: ProfileStore? = null
+    private val outbox: OutboxRepository
+        get() = checkNotNull(outboxRef) { "Database is not ready yet" }
+    private val store: ProfileStore
+        get() = checkNotNull(storeRef) { "Database is not ready yet" }
 
     /** The tailored materials frozen at apply time, kept so "Save draft" can persist them. */
     private var pendingApplyDraft: CvDraftEntity? = null
@@ -402,6 +409,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
+            val database = try {
+                withContext(Dispatchers.IO) { RadarDatabase.build(getApplication<Application>()) }
+            } catch (e: IllegalStateException) {
+                update {
+                    it.copy(
+                        message = e.message
+                            ?: "Database encryption key cannot be decrypted. " +
+                            "Export/clear app data or restore key.",
+                    )
+                }
+                return@launch
+            }
+            outboxRef = OutboxRepository(database.outboxDao())
+            storeRef = ProfileStore(database)
             val feedback = outbox.loadFeedback()
             // This increment folds the outbox into local state only; there is no
             // remote sync yet, so reconcile the replayed rows and let the badge

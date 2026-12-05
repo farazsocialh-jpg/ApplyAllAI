@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -76,7 +78,7 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("War Room", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
             IconButton(onClick = { vm.openSettings() }) {
@@ -97,8 +99,11 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All", "Active", "Applied", "Interview", "Offer", "Closed").forEach { f ->
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(listOf("All", "Active", "Applied", "Interview", "Offer", "Closed")) { f ->
                 FilterChip(
                     selected = filter == f,
                     onClick = { filter = f },
@@ -189,8 +194,8 @@ private fun ApplicationDetailSheet(
             val currentStage = runCatching { ApplicationStage.valueOf(app.stage) }.getOrNull()
             Text("Current: ${currentStage?.label ?: app.stage}")
             val allowed = if (currentStage != null) WarRoomTransitions.allowedTransitions(currentStage) else emptySet()
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                allowed.forEach { next ->
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(allowed.toList()) { next ->
                     AssistChip(onClick = { vm.transitionApplication(app.applicationId, next, null) }, label = { Text(next.label) })
                 }
             }
@@ -199,8 +204,14 @@ private fun ApplicationDetailSheet(
         // Evidence vault
         item {
             Text("Evidence Vault", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            if (app.snapshotId != null) {
-                Text("Snapshot: ${app.snapshotId}")
+            val snapshot = state.snapshot(app.snapshotId)
+            if (snapshot != null) {
+                Text(
+                    "Snapshot frozen ${formatEventTime(snapshot.createdAt)} · v${snapshot.jobVersion}",
+                    style = MonoTextStyle,
+                )
+            } else if (app.snapshotId != null) {
+                Text("Snapshot recorded · details unavailable")
             } else {
                 Text("No frozen snapshot")
             }

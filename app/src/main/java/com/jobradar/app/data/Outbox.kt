@@ -253,7 +253,8 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
-        fun build(context: Context): RadarDatabase {            val app = context.applicationContext
+        fun build(context: Context): RadarDatabase {
+            val app = context.applicationContext
             System.loadLibrary("sqlcipher")
             val passphrase = DbKeyStore.passphrase(app)
             val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
