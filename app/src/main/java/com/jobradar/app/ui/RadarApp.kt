@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -51,6 +52,7 @@ import com.jobradar.app.ui.settings.SettingsScreen
 import com.jobradar.app.ui.sniper.SniperReviewSheet
 import com.jobradar.app.ui.theme.JobRadarTheme
 import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.MonoTextStyle
 
 private val dismissReasons = listOf(
     "Role", "Salary", "Location", "Employer", "Seniority", "Work mode", "Industry", "Duplicate",
@@ -105,7 +107,9 @@ fun RadarApp(vm: RadarViewModel) {
                                     CvLabScreen(state, vm)
                                 }
                                 RadarTab.WAR_ROOM -> {
-                                    androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    if (!state.showSettings) {
+                                        androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    }
                                     com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
                                 }
                             }
@@ -246,14 +250,14 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
         NavigationBarItem(
             selected = state.tab == RadarTab.WAR_ROOM,
             onClick = { vm.openTab(RadarTab.WAR_ROOM) },
-            icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+            icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
             label = {
                 Box {
                     Text("War Room")
                     if (state.dueFollowUps.isNotEmpty() && state.tab != RadarTab.WAR_ROOM) {
                         Text(
                             " ${state.dueFollowUps.size}",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MonoTextStyle,
                             color = extras.warning,
                         )
                     }

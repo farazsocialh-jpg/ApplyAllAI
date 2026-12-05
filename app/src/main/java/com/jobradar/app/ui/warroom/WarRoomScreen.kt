@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextStyle
+import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.ApplicationEntity
@@ -69,19 +73,20 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("War Room", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
-            IconButton(onClick = { vm.openTab(com.jobradar.app.data.RadarTab.RADAR) }) {
+            IconButton(onClick = { vm.openSettings() }) {
                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
             }
         }
 
         if (state.dueFollowUps.isNotEmpty()) {
             Card(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                onClick = { selectedAppId = state.dueFollowUps.firstOrNull()?.applicationId },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 colors = CardDefaults.cardColors(),
             ) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Warning, contentDescription = null)
-                    Text("  ${state.dueFollowUps.size} follow-up(s) due", Modifier.padding(start = 8.dp))
+                    Text("  ${state.dueFollowUps.size} follow-up(s) due", modifier = Modifier.padding(start = 8.dp), style = com.jobradar.app.ui.theme.MonoTextStyle)
                 }
             }
         }
@@ -134,7 +139,7 @@ private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
             Text(app.employer, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
             Text("Stage: ${app.stage}", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
             if (app.nextFollowUpAt != null) {
-                Text("Follow-up: ${app.nextFollowUpAt}", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+                Text("Follow-up: ${formatFollowUp(app.nextFollowUpAt)}", style = MonoTextStyle)
             }
         }
     }
@@ -149,13 +154,15 @@ private fun ApplicationDetailSheet(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var notes by remember { mutableStateOf("") }
-    var outcome by remember { mutableStateOf("") }
-    var offerBase by remember { mutableStateOf("") }
-    var offerCurrency by remember { mutableStateOf("USD") }
-    var offerBonus by remember { mutableStateOf("") }
-    var offerDecision by remember { mutableStateOf("") }
-    var offerNotes by remember { mutableStateOf("") }
+    val latestNote = state.interviewNotes[app.applicationId]?.firstOrNull()
+    var notes by remember(app.applicationId) { mutableStateOf(latestNote?.notes ?: "") }
+    var outcome by remember(app.applicationId) { mutableStateOf(latestNote?.outcome ?: "") }
+    val latestOffer = state.offers[app.applicationId]?.firstOrNull()
+    var offerBase by remember(app.applicationId) { mutableStateOf(latestOffer?.baseSalary?.toString() ?: "") }
+    var offerCurrency by remember(app.applicationId) { mutableStateOf(latestOffer?.currency ?: "USD") }
+    var offerBonus by remember(app.applicationId) { mutableStateOf(latestOffer?.bonusOrEquity ?: "") }
+    var offerNotes by remember(app.applicationId) { mutableStateOf(latestOffer?.notes ?: "") }
+    var offerDecision by remember(app.applicationId) { mutableStateOf(latestOffer?.decision ?: "") }
 
     LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Application Detail", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall) }
@@ -183,6 +190,25 @@ private fun ApplicationDetailSheet(
             }
             if (app.applyUrl != null) {
                 Text(app.applyUrl, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        // Application events (chronological)
+        item {
+            Text("Application Events", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            val events = state.applicationEvents[app.applicationId] ?: emptyList()
+            if (events.isEmpty()) {
+                Text("No events yet", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            } else {
+                events.forEach { e ->
+                    Text(
+                        "${e.fromStage ?: "—"} → ${e.toStage}  ${formatEventTime(e.createdAt)}",
+                        style = MonoTextStyle,
+                    )
+                    if (!e.note.isNullOrBlank()) {
+                        Text(e.note, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
 
@@ -259,7 +285,14 @@ private fun ApplicationDetailSheet(
         // Offer & negotiation
         item {
             Text("Offer & Negotiation", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            OutlinedTextField(value = offerBase, onValueChange = { offerBase = it }, label = { Text("Base Salary") }, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(
+                value = offerBase,
+                onValueChange = { offerBase = it.filter { c -> c.isDigit() } },
+                label = { Text("Base Salary") },
+                modifier = Modifier.fillMaxWidth(),
+                textStyle = MonoTextStyle,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
             OutlinedTextField(value = offerCurrency, onValueChange = { offerCurrency = it }, label = { Text("Currency") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = offerBonus, onValueChange = { offerBonus = it }, label = { Text("Bonus/Equity") }, modifier = Modifier.fillMaxWidth())
             OutlinedTextField(value = offerNotes, onValueChange = { offerNotes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
@@ -270,7 +303,7 @@ private fun ApplicationDetailSheet(
             }) { Text("Save Offer") }
             val offers = state.offers[app.applicationId] ?: emptyList()
             offers.forEach { o ->
-                Text("Offer: ${o.baseSalary} ${o.currency} · ${o.decision}", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                Text("Offer: ${o.baseSalary} ${o.currency} · ${o.decision}", style = MonoTextStyle)
             }
         }
 
@@ -278,4 +311,15 @@ private fun ApplicationDetailSheet(
             TextButton(onClick = onClose) { Text("Close") }
         }
     }
+}
+private fun formatEventTime(ts: Long): String {
+    val dt = java.time.Instant.ofEpochMilli(ts).atZone(java.time.ZoneId.systemDefault())
+    return dt.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+}
+
+private fun formatFollowUp(ts: Long): String {
+    val now = System.currentTimeMillis()
+    if (ts <= now) return "Due now"
+    val dt = java.time.Instant.ofEpochMilli(ts).atZone(java.time.ZoneId.systemDefault())
+    return dt.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
 }
