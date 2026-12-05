@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
+import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MonoTextStyle
 import com.jobradar.core.intel.FunnelCounts
@@ -67,6 +68,8 @@ fun IntelScreen(state: RadarUiState, vm: RadarViewModel) {
         }
 
         SalaryIntelCard(quantiles)
+
+        CompanyIntelCard(state.feed)
 
         ConversionFunnelCard(funnel)
 
@@ -126,6 +129,40 @@ private fun QuantileCell(label: String, value: Int) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text("$value", style = MonoTextStyle)
+    }
+}
+
+@Composable
+private fun CompanyIntelCard(feed: List<RankedListing>) {
+    val counts = feed.groupingBy { it.listing.employer }.eachCount()
+    val top = counts.entries
+        .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+        .take(5)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Company Intelligence", style = MaterialTheme.typography.titleMedium)
+            if (top.isEmpty()) {
+                Text(
+                    "No employers in the current feed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                top.forEach { entry ->
+                    Text("${entry.key}: ${entry.value} open role(s)", style = MonoTextStyle)
+                }
+                val smallSample = if (feed.size < 15) {
+                    " Small sample - counts are directional."
+                } else {
+                    ""
+                }
+                Text(
+                    "Sample: n = ${feed.size} listing(s) across ${counts.size} employer(s).$smallSample",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

@@ -94,7 +94,12 @@ object ClaimExtractor {
         Regex("""\bpower[\s-]*bi\b""", RegexOption.IGNORE_CASE) to ("Power BI" to "powerbi"),
     )
 
-    private val CACHE = java.util.concurrent.ConcurrentHashMap<String, List<ExtractedClaim>>()
+    private val CACHE: MutableMap<String, List<ExtractedClaim>> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, List<ExtractedClaim>>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ExtractedClaim>>?): Boolean =
+                size > 500
+        },
+    )
 
     fun normalize(value: String): String = value
         .lowercase()

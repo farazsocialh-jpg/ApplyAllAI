@@ -370,6 +370,30 @@ private class PageWriter(private val template: AtsTemplate) {
         val words = text.split(Regex("""\s+"""))
         var line = ""
         words.forEach { word ->
+            if (paint.measureText(word) > maxWidth) {
+                if (line.isNotEmpty()) {
+                    canvas.drawText(line, left, cursor, paint)
+                    cursor += paint.textSize * 1.35f
+                    y = cursor - paint.textSize
+                    ensure(paint.textSize * 1.6f)
+                    cursor = y + paint.textSize
+                    line = ""
+                }
+                var remaining = word
+                while (remaining.isNotEmpty()) {
+                    val fit = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+                    val chunk = remaining.substring(0, fit)
+                    canvas.drawText(chunk, left, cursor, paint)
+                    remaining = remaining.substring(chunk.length)
+                    cursor += paint.textSize * 1.35f
+                    y = cursor - paint.textSize
+                    if (remaining.isNotEmpty()) {
+                        ensure(paint.textSize * 1.6f)
+                        cursor = y + paint.textSize
+                    }
+                }
+                return@forEach
+            }
             val candidate = if (line.isEmpty()) word else "$line $word"
             if (paint.measureText(candidate) > maxWidth && line.isNotEmpty()) {
                 canvas.drawText(line, left, cursor, paint)

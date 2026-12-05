@@ -58,6 +58,7 @@ import com.jobradar.app.data.HiringContactEntity
 import com.jobradar.app.data.InboxSignalEntity
 import com.jobradar.app.data.InboxSignalStatus
 import com.jobradar.app.data.RadarUiState
+import com.jobradar.core.fractional.ConflictVerdict
 import com.jobradar.core.fractional.FractionalEngine
 import com.jobradar.core.fractional.FractionalEngagement
 import com.jobradar.core.warroom.ApplicationStage
@@ -185,6 +186,8 @@ private fun FractionalCapacityCard(
     onEngagementChange: (Float) -> Unit,
 ) {
     val extras = LocalRadarColors.current
+    var exclusiveClause by remember { mutableStateOf(false) }
+    var conflictIndustry by remember { mutableStateOf("") }
     val summary = FractionalEngine.capacity(
         budgetHours = budgetHours.toDouble(),
         engagements = listOf(
@@ -194,6 +197,31 @@ private fun FractionalCapacityCard(
                 weeklyHours = engagementHours.toDouble(),
             ),
         ),
+    )
+    // Single-field simulation: the entered industry stands in for the product
+    // overlap too, so the three-state conflict engine is visible in the card.
+    val conflict = FractionalEngine.reviewConflict(
+        candidate = FractionalEngagement(
+            id = "candidate",
+            clientName = "Candidate client",
+            weeklyHours = engagementHours.toDouble(),
+            industry = conflictIndustry,
+            product = conflictIndustry,
+            exclusive = exclusiveClause,
+        ),
+        active = if (engagementHours > 0f && conflictIndustry.isNotBlank()) {
+            listOf(
+                FractionalEngagement(
+                    id = "active",
+                    clientName = "Active fractional work",
+                    weeklyHours = engagementHours.toDouble(),
+                    industry = conflictIndustry,
+                    product = conflictIndustry,
+                ),
+            )
+        } else {
+            emptyList()
+        },
     )
     val remaining = (summary.remainingHours * 10).roundToInt() / 10.0
     val committed = (summary.bufferedCommittedHours * 10).roundToInt() / 10.0
@@ -252,6 +280,41 @@ private fun FractionalCapacityCard(
                     onValueChange = onEngagementChange,
                     valueRange = 0f..60f,
                     steps = 11,
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Exclusive client clause",
+                        style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = exclusiveClause,
+                        onCheckedChange = { exclusiveClause = it },
+                    )
+                }
+                OutlinedTextField(
+                    value = conflictIndustry,
+                    onValueChange = { conflictIndustry = it },
+                    label = { Text("Industry") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    conflict.label,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = if (conflict == ConflictVerdict.NO_CONFLICT) {
+                        androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+                    } else {
+                        extras.warning
+                    },
+                )
+                Text(
+                    "Not legal advice",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

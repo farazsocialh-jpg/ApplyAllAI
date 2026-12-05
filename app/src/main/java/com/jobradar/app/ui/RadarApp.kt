@@ -105,17 +105,19 @@ fun RadarApp(vm: RadarViewModel) {
                             when (state.tab) {
                                 RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
                                 RadarTab.CV_LAB -> {
-                                    androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    if (!state.showSettings && state.openJobId == null) {
+                                        androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
+                                    }
                                     CvLabScreen(state, vm)
                                 }
                                 RadarTab.WAR_ROOM -> {
-                                    if (!state.showSettings) {
+                                    if (!state.showSettings && state.openJobId == null) {
                                         androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
                                     }
                                     com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
                                 }
                                 RadarTab.INTEL -> {
-                                    if (!state.showSettings) {
+                                    if (!state.showSettings && state.openJobId == null) {
                                         androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
                                     }
                                     com.jobradar.app.ui.intel.IntelScreen(state, vm)

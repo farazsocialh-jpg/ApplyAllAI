@@ -233,7 +233,7 @@ fun JobDeepDiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        listing.salaryMin?.let { min -> "€${"%,d".format(min)}–${"%,d".format(listing.salaryMax ?: min)}" }
+                        listing.salaryMin?.let { min -> "${state.onboarding.currency} ${"%,d".format(min)}–${"%,d".format(listing.salaryMax ?: min)}" }
                             ?: "Salary not published",
                         style = MaterialTheme.typography.bodySmall,
                     )
