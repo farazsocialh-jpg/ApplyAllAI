@@ -389,9 +389,17 @@ object ProfileCodec {
     fun encode(profile: Profile): String = buildJsonObject {
         put("fullName", profile.fullName)
         put("email", profile.contactEmail)
+        put("phone", profile.phone)
+        put("linkedin_url", profile.linkedinUrl)
+        put("location", profile.location)
+        put("summary", profile.summary)
         put("bullets", profile.bullets.asJsonArray())
         put("skills", profile.skills.asJsonArray())
         put("languages", profile.languages.asJsonArray())
+        put("experiences", profile.experiences.asExperienceJsonArray())
+        put("education", profile.education.asEducationJsonArray())
+        put("certifications", profile.certifications.asJsonArray())
+        put("projects", profile.projects.asJsonArray())
         put("needs_sponsorship", profile.needsSponsorship)
         put("holds_license", profile.holdsLicense)
         put("holds_clearance", profile.holdsClearance)
@@ -418,6 +426,10 @@ object ProfileCodec {
         Profile(
             fullName = obj.string("fullName") ?: "Your name",
             contactEmail = obj.string("email").orEmpty(),
+            phone = obj.string("phone").orEmpty(),
+            linkedinUrl = obj.string("linkedin_url").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            summary = obj.string("summary").orEmpty(),
             bullets = obj.strings("bullets"),
             persona = Persona(
                 id = personaObj.string("id") ?: "p-local",
@@ -436,6 +448,10 @@ object ProfileCodec {
             needsSponsorship = obj.bool("needs_sponsorship"),
             holdsLicense = obj.bool("holds_license"),
             holdsClearance = obj.bool("holds_clearance"),
+            experiences = obj.experiences("experiences"),
+            education = obj.education("education"),
+            certifications = obj.strings("certifications"),
+            projects = obj.strings("projects"),
         )
     }.getOrNull()
 }
@@ -495,7 +511,18 @@ object ReviewCodec {
     fun encode(review: ReviewDraft): String = buildJsonObject {
         put("bullets", review.bullets.asJsonArray())
         put("contactEmail", review.contactEmail)
+        put("fullName", review.fullName)
+        put("phone", review.phone)
+        put("location", review.location)
+        put("linkedinUrl", review.linkedinUrl)
+        put("summary", review.summary)
+        put("skills", review.skills)
         put("languages", review.languages)
+        put("extraSkills", review.extraSkills)
+        put("experiences", review.experiences.asExperienceJsonArray())
+        put("education", review.education.asEducationJsonArray())
+        put("certifications", review.certifications)
+        put("projects", review.projects)
         put("needsSponsorship", review.needsSponsorship)
         put("holdsLicense", review.holdsLicense)
         put("holdsClearance", review.holdsClearance)
@@ -514,7 +541,18 @@ object ReviewCodec {
         ReviewDraft(
             bullets = obj.strings("bullets"),
             contactEmail = obj.string("contactEmail").orEmpty(),
+            fullName = obj.string("fullName").orEmpty(),
+            phone = obj.string("phone").orEmpty(),
+            location = obj.string("location").orEmpty(),
+            linkedinUrl = obj.string("linkedinUrl").orEmpty(),
+            summary = obj.string("summary").orEmpty(),
+            skills = obj.string("skills").orEmpty(),
             languages = obj.string("languages") ?: "English",
+            extraSkills = obj.string("extraSkills").orEmpty(),
+            experiences = obj.experiences("experiences"),
+            education = obj.education("education"),
+            certifications = obj.string("certifications").orEmpty(),
+            projects = obj.string("projects").orEmpty(),
             needsSponsorship = obj.bool("needsSponsorship"),
             holdsLicense = obj.bool("holdsLicense"),
             holdsClearance = obj.bool("holdsClearance"),
@@ -725,6 +763,54 @@ const val ORIGIN_SNIPER = "sniper"
 // ---------------------------------------------------------------- json helpers
 
 private fun Collection<String>.asJsonArray(): JsonArray = JsonArray(map { JsonPrimitive(it) })
+
+private fun List<ExperienceEntry>.asExperienceJsonArray(): JsonArray = JsonArray(
+    map { entry ->
+        buildJsonObject {
+            put("employer", entry.employer)
+            put("title", entry.title)
+            put("startYm", entry.startYm)
+            put("endYm", entry.endYm)
+            put("bullets", entry.bullets.asJsonArray())
+        }
+    },
+)
+
+private fun List<EducationEntry>.asEducationJsonArray(): JsonArray = JsonArray(
+    map { entry ->
+        buildJsonObject {
+            put("institution", entry.institution)
+            put("credential", entry.credential)
+            put("startYm", entry.startYm)
+            put("endYm", entry.endYm)
+        }
+    },
+)
+
+private fun JsonObject.experiences(key: String): List<ExperienceEntry> =
+    (this[key] as? JsonArray)?.mapNotNull { element ->
+        (element as? JsonObject)?.let { obj ->
+            ExperienceEntry(
+                employer = obj.string("employer").orEmpty(),
+                title = obj.string("title").orEmpty(),
+                startYm = obj.string("startYm").orEmpty(),
+                endYm = obj.string("endYm").orEmpty(),
+                bullets = obj.strings("bullets"),
+            )
+        }
+    } ?: emptyList()
+
+private fun JsonObject.education(key: String): List<EducationEntry> =
+    (this[key] as? JsonArray)?.mapNotNull { element ->
+        (element as? JsonObject)?.let { obj ->
+            EducationEntry(
+                institution = obj.string("institution").orEmpty(),
+                credential = obj.string("credential").orEmpty(),
+                startYm = obj.string("startYm").orEmpty(),
+                endYm = obj.string("endYm").orEmpty(),
+            )
+        }
+    } ?: emptyList()
 
 private fun JsonObject.string(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
