@@ -16,8 +16,8 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.jobradar.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.2.0-phase1-fix"
+        versionCode = 2
+        versionName = "0.3.0-phase3"
     }
 
     buildFeatures {
@@ -52,10 +52,8 @@ dependencies {
     implementation(libs.androidx.browser)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    implementation(libs.sqlcipher.android)
     ksp(libs.androidx.room.compiler)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.compose.ui.tooling.preview)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    testImplementation(libs.junit)
 }

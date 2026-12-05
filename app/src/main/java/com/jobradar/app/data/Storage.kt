@@ -6,8 +6,6 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import android.content.SharedPreferences
-import com.jobradar.app.OnboardingDraft
 import com.jobradar.core.audit.AuditPillar
 import com.jobradar.core.audit.CvAuditResult
 import com.jobradar.core.audit.Deduction
@@ -24,6 +22,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
+// ------------------------------------------------------------------ Room schema
+
+/**
+ * Immutable profile rows. A Master Profile is the `origin = master` row; every
+ * accepted Fix Queue edit, CV Lab change and tailored variant adds a child row
+ * that points at its parent instead of mutating the master.
+ */
 @Entity(tableName = "profile_versions")
 data class ProfileVersionEntity(
     @PrimaryKey val versionId: String,
@@ -40,6 +45,7 @@ data class ProfileVersionEntity(
     val changeSummary: String,
 )
 
+/** Current pointer, so a restart resumes on the last confirmed version. */
 @Entity(tableName = "radar_meta")
 data class RadarMetaEntity(
     @PrimaryKey val id: Int = 1,
@@ -47,6 +53,7 @@ data class RadarMetaEntity(
     val currentVersionId: String?,
 )
 
+/** A saved Inline Sniper Review draft, pinned as a card banner until applied. */
 @Entity(tableName = "cv_drafts")
 data class CvDraftEntity(
     @PrimaryKey val jobId: String,
@@ -60,6 +67,7 @@ data class CvDraftEntity(
     val createdAt: Long,
 )
 
+/** The frozen CV + Cover Letter handed to Direct Apply. */
 @Entity(tableName = "apply_snapshots")
 data class ApplySnapshotEntity(
     @PrimaryKey val snapshotId: String,
@@ -74,6 +82,7 @@ data class ApplySnapshotEntity(
     val createdAt: Long,
 )
 
+/** Local export history until server-side Typst + PyMuPDF validation exists. */
 @Entity(tableName = "export_records")
 data class ExportRecordEntity(
     @PrimaryKey val exportId: String,
@@ -94,6 +103,161 @@ data class PersonaEntity(
     val isActive: Boolean = false,
 )
 
+// ------------------------------------------------------------------ Phase 3 war room entities
+
+@Entity(tableName = "applications")
+data class ApplicationEntity(
+    @PrimaryKey val applicationId: String,
+    val jobId: String,
+    val jobTitle: String,
+    val employer: String,
+    val stage: String,
+    val snapshotId: String? = null,
+    val applyUrl: String? = null,
+    val notes: String? = null,
+    val nextFollowUpAt: Long? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val version: Int = 0,
+)
+
+@Entity(tableName = "application_events")
+data class ApplicationEventEntity(
+    @PrimaryKey val eventId: String,
+    val applicationId: String,
+    val fromStage: String?,
+    val toStage: String,
+    val note: String? = null,
+    val createdAt: Long,
+)
+
+@Entity(tableName = "outreach_drafts")
+data class OutreachDraftEntity(
+    @PrimaryKey val draftId: String,
+    val applicationId: String,
+    val touchDay: Int,
+    val channel: String = "email",
+    val subject: String,
+    val body: String,
+    val status: String = "draft",
+    val scheduledAt: Long? = null,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "interview_notes")
+data class InterviewNoteEntity(
+    @PrimaryKey val interviewId: String,
+    val applicationId: String,
+    val stageLabel: String,
+    val scheduledAt: Long? = null,
+    val prepJson: String? = null,
+    val notes: String? = null,
+    val outcome: String? = null,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "offers")
+data class OfferEntity(
+    @PrimaryKey val offerId: String,
+    val applicationId: String,
+    val baseSalary: Long? = null,
+    val currency: String? = null,
+    val bonusOrEquity: String? = null,
+    val notes: String? = null,
+    val decision: String? = null,
+    val updatedAt: Long,
+)
+
+@Dao
+interface ApplicationDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(application: ApplicationEntity)
+
+    @Query("SELECT * FROM applications ORDER BY updatedAt DESC")
+    suspend fun all(): List<ApplicationEntity>
+
+    @Query("SELECT * FROM applications WHERE applicationId = :applicationId")
+    suspend fun byId(applicationId: String): ApplicationEntity?
+
+    @Query("SELECT * FROM applications WHERE jobId = :jobId")
+    suspend fun byJob(jobId: String): ApplicationEntity?
+
+    @Query("DELETE FROM applications WHERE applicationId = :applicationId")
+    suspend fun delete(applicationId: String)
+
+    @Query("DELETE FROM applications")
+    suspend fun clear()
+}
+
+@Dao
+interface ApplicationEventDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(event: ApplicationEventEntity)
+
+    @Query("SELECT * FROM application_events WHERE applicationId = :applicationId ORDER BY createdAt ASC")
+    suspend fun byApplication(applicationId: String): List<ApplicationEventEntity>
+
+    @Query("DELETE FROM application_events WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM application_events")
+    suspend fun clear()
+}
+
+@Dao
+interface OutreachDraftDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(draft: OutreachDraftEntity)
+
+    @Query("SELECT * FROM outreach_drafts WHERE applicationId = :applicationId ORDER BY touchDay ASC")
+    suspend fun byApplication(applicationId: String): List<OutreachDraftEntity>
+
+    @Query("SELECT * FROM outreach_drafts WHERE draftId = :draftId")
+    suspend fun byId(draftId: String): OutreachDraftEntity?
+
+    @Query("DELETE FROM outreach_drafts WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM outreach_drafts")
+    suspend fun clear()
+}
+
+@Dao
+interface InterviewNoteDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(note: InterviewNoteEntity)
+
+    @Query("SELECT * FROM interview_notes WHERE applicationId = :applicationId ORDER BY updatedAt DESC")
+    suspend fun byApplication(applicationId: String): List<InterviewNoteEntity>
+
+    @Query("SELECT * FROM interview_notes WHERE interviewId = :interviewId")
+    suspend fun byId(interviewId: String): InterviewNoteEntity?
+
+    @Query("DELETE FROM interview_notes WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM interview_notes")
+    suspend fun clear()
+}
+
+@Dao
+interface OfferDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(offer: OfferEntity)
+
+    @Query("SELECT * FROM offers WHERE applicationId = :applicationId ORDER BY updatedAt DESC")
+    suspend fun byApplication(applicationId: String): List<OfferEntity>
+
+    @Query("SELECT * FROM offers WHERE offerId = :offerId")
+    suspend fun byId(offerId: String): OfferEntity?
+
+    @Query("DELETE FROM offers WHERE applicationId = :applicationId")
+    suspend fun deleteByApplication(applicationId: String)
+
+    @Query("DELETE FROM offers")
+    suspend fun clear()
+}
+
 @Dao
 interface PersonaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -107,9 +271,6 @@ interface PersonaDao {
 
     @Query("DELETE FROM personas WHERE personaId = :personaId")
     suspend fun delete(personaId: String)
-
-    @Query("DELETE FROM personas")
-    suspend fun clear()
 }
 
 @Dao
@@ -178,6 +339,8 @@ interface ExportRecordDao {
     suspend fun delete(exportId: String)
 }
 
+// -------------------------------------------------------------------- summaries
+
 data class VersionSummary(
     val versionId: String,
     val label: String,
@@ -219,22 +382,16 @@ data class RestoredState(
     val versions: List<VersionSummary>,
 )
 
+// ---------------------------------------------------------------------- codecs
+
 object ProfileCodec {
 
     fun encode(profile: Profile): String = buildJsonObject {
         put("fullName", profile.fullName)
         put("email", profile.contactEmail)
-        put("phone", profile.phone)
-        put("linkedin_url", profile.linkedinUrl)
-        put("location", profile.location)
-        put("summary", profile.summary)
         put("bullets", profile.bullets.asJsonArray())
         put("skills", profile.skills.asJsonArray())
         put("languages", profile.languages.asJsonArray())
-        put("experiences", profile.experiences.asExperienceJsonArray())
-        put("education", profile.education.asEducationJsonArray())
-        put("certifications", profile.certifications.asJsonArray())
-        put("projects", profile.projects.asJsonArray())
         put("needs_sponsorship", profile.needsSponsorship)
         put("holds_license", profile.holdsLicense)
         put("holds_clearance", profile.holdsClearance)
@@ -261,10 +418,6 @@ object ProfileCodec {
         Profile(
             fullName = obj.string("fullName") ?: "Your name",
             contactEmail = obj.string("email").orEmpty(),
-            phone = obj.string("phone").orEmpty(),
-            linkedinUrl = obj.string("linkedin_url").orEmpty(),
-            location = obj.string("location").orEmpty(),
-            summary = obj.string("summary").orEmpty(),
             bullets = obj.strings("bullets"),
             persona = Persona(
                 id = personaObj.string("id") ?: "p-local",
@@ -283,10 +436,6 @@ object ProfileCodec {
             needsSponsorship = obj.bool("needs_sponsorship"),
             holdsLicense = obj.bool("holds_license"),
             holdsClearance = obj.bool("holds_clearance"),
-            experiences = obj.experiences("experiences"),
-            education = obj.education("education"),
-            certifications = obj.strings("certifications"),
-            projects = obj.strings("projects"),
         )
     }.getOrNull()
 }
@@ -346,18 +495,7 @@ object ReviewCodec {
     fun encode(review: ReviewDraft): String = buildJsonObject {
         put("bullets", review.bullets.asJsonArray())
         put("contactEmail", review.contactEmail)
-        put("fullName", review.fullName)
-        put("phone", review.phone)
-        put("location", review.location)
-        put("linkedinUrl", review.linkedinUrl)
-        put("summary", review.summary)
-        put("skills", review.skills)
         put("languages", review.languages)
-        put("extraSkills", review.extraSkills)
-        put("experiences", review.experiences.asExperienceJsonArray())
-        put("education", review.education.asEducationJsonArray())
-        put("certifications", review.certifications)
-        put("projects", review.projects)
         put("needsSponsorship", review.needsSponsorship)
         put("holdsLicense", review.holdsLicense)
         put("holdsClearance", review.holdsClearance)
@@ -376,18 +514,7 @@ object ReviewCodec {
         ReviewDraft(
             bullets = obj.strings("bullets"),
             contactEmail = obj.string("contactEmail").orEmpty(),
-            fullName = obj.string("fullName").orEmpty(),
-            phone = obj.string("phone").orEmpty(),
-            location = obj.string("location").orEmpty(),
-            linkedinUrl = obj.string("linkedinUrl").orEmpty(),
-            summary = obj.string("summary").orEmpty(),
-            skills = obj.string("skills").orEmpty(),
             languages = obj.string("languages") ?: "English",
-            extraSkills = obj.string("extraSkills").orEmpty(),
-            experiences = obj.experiences("experiences"),
-            education = obj.education("education"),
-            certifications = obj.string("certifications").orEmpty(),
-            projects = obj.string("projects").orEmpty(),
             needsSponsorship = obj.bool("needsSponsorship"),
             holdsLicense = obj.bool("holdsLicense"),
             holdsClearance = obj.bool("holdsClearance"),
@@ -403,83 +530,7 @@ object ReviewCodec {
     }.getOrDefault(ReviewDraft())
 }
 
-/**
- * Onboarding draft persistence. Only non-secret answers are stored: the account
- * password is deliberately never written to disk. This keeps a half-finished CV
- * review after a process restart without turning onboarding into a fake wizard.
- */
-object OnboardingStore {
-
-    private const val KEY = "onboarding_draft"
-
-    fun save(preferences: SharedPreferences, draft: OnboardingDraft) {
-        val json = buildJsonObject {
-            put("step", draft.step)
-            put("fullName", draft.fullName)
-            put("email", draft.email)
-            put("targetTitles", draft.targetTitles)
-            put("seniority", draft.seniority)
-            put("location", draft.location)
-            put("workMode", draft.workMode)
-            put("employmentTypes", JsonArray(draft.employmentTypes.map { JsonPrimitive(it) }))
-            put("salaryFloor", draft.salaryFloor)
-            put("exclusions", draft.exclusions)
-            put("cvText", draft.cvText)
-            put("importSource", draft.importSource)
-            put("uploadedFileName", draft.uploadedFileName)
-            put("parseStatus", draft.parseStatus)
-            put("parseStageLabel", draft.parseStageLabel)
-            put("parseError", draft.parseError)
-            put("backendStatus", draft.backendStatus)
-            put("backendStage", draft.backendStage)
-            put("diagnostics", JsonArray(draft.diagnostics.map { JsonPrimitive(it) }))
-            put("currency", draft.currency)
-            put("currencyAssumed", draft.currencyAssumed)
-            put("review", ReviewCodec.encode(draft.review))
-            put("notifications", draft.notifications)
-            put("firstMoverThreshold", draft.firstMoverThreshold.toDouble())
-            put("quietHours", draft.quietHours)
-            put("emailIntelOff", draft.emailIntelOff)
-        }.toString()
-        preferences.edit().putString(KEY, json).apply()
-    }
-
-    fun load(preferences: SharedPreferences): OnboardingDraft? = runCatching {
-        val raw = preferences.getString(KEY, null) ?: return@runCatching null
-        val obj = Json.parseToJsonElement(raw).jsonObject
-        OnboardingDraft(
-            step = obj.int("step").coerceIn(0, 8),
-            fullName = obj.string("fullName").orEmpty(),
-            email = obj.string("email").orEmpty(),
-            targetTitles = obj.string("targetTitles").orEmpty(),
-            seniority = obj.string("seniority").orEmpty(),
-            location = obj.string("location").orEmpty(),
-            workMode = obj.string("workMode").orEmpty().ifBlank { "Remote" },
-            employmentTypes = obj.strings("employmentTypes").toSet().ifEmpty { setOf("Full-Time") },
-            salaryFloor = obj.string("salaryFloor").orEmpty(),
-            exclusions = obj.string("exclusions").orEmpty(),
-            cvText = obj.string("cvText").orEmpty(),
-            importSource = obj.string("importSource").orEmpty().ifBlank { "none" },
-            uploadedFileName = obj.string("uploadedFileName").orEmpty(),
-            parseStatus = obj.string("parseStatus").orEmpty().ifBlank { "idle" },
-            parseStageLabel = obj.string("parseStageLabel").orEmpty(),
-            parseError = obj.string("parseError").orEmpty(),
-            backendStatus = obj.string("backendStatus").orEmpty(),
-            backendStage = obj.string("backendStage").orEmpty(),
-            diagnostics = obj.strings("diagnostics"),
-            currency = obj.string("currency").orEmpty().ifBlank { "USD" },
-            currencyAssumed = obj.bool("currencyAssumed"),
-            review = obj.string("review")?.let { ReviewCodec.decode(it) } ?: ReviewDraft(),
-            notifications = obj.bool("notifications"),
-            firstMoverThreshold = obj["firstMoverThreshold"]?.jsonPrimitive?.content?.toFloatOrNull()
-                ?: 0.85f,
-            quietHours = obj.bool("quietHours"),
-            emailIntelOff = obj.bool("emailIntelOff"),
-        )
-    }.getOrNull()
-
-    fun clear(preferences: SharedPreferences) = preferences.edit().remove(KEY).apply()
-}
+// ---------------------------------------------------------------------- store
 
 class ProfileStore(private val db: RadarDatabase) {
 
@@ -488,6 +539,11 @@ class ProfileStore(private val db: RadarDatabase) {
     private val drafts = db.cvDraftDao()
     private val snapshots = db.applySnapshotDao()
     private val exports = db.exportRecordDao()
+    private val applications = db.applicationDao()
+    private val applicationEvents = db.applicationEventDao()
+    private val outreachDrafts = db.outreachDraftDao()
+    private val interviewNotes = db.interviewNoteDao()
+    private val offers = db.offerDao()
 
     suspend fun restore(): RestoredState? {
         val storedMeta = meta.get() ?: return null
@@ -567,11 +623,52 @@ class ProfileStore(private val db: RadarDatabase) {
     suspend fun clearAll() {
         versions.all().forEach { row -> versions.delete(row.versionId) }
         meta.put(RadarMetaEntity(masterVersionId = null, currentVersionId = null))
-        db.personaDao().clear()
         drafts.clear()
         exports.all().forEach { record -> exports.delete(record.exportId) }
         snapshots.all().forEach { snapshot -> snapshots.delete(snapshot.snapshotId) }
+        applications.all().forEach { row -> applications.delete(row.applicationId) }
+        applicationEvents.clear()
+        outreachDrafts.clear()
+        interviewNotes.clear()
+        offers.clear()
     }
+
+    // ---- Phase 3 war room helpers
+
+    suspend fun allApplications(): List<ApplicationEntity> = applications.all()
+
+    suspend fun applicationById(id: String): ApplicationEntity? = applications.byId(id)
+
+    suspend fun applicationByJob(jobId: String): ApplicationEntity? = applications.byJob(jobId)
+
+    suspend fun saveApplication(application: ApplicationEntity) = applications.insert(application)
+
+    suspend fun deleteApplication(id: String) = applications.delete(id)
+
+    suspend fun applicationEvents(applicationId: String): List<ApplicationEventEntity> =
+        applicationEvents.byApplication(applicationId)
+
+    suspend fun addApplicationEvent(event: ApplicationEventEntity) = applicationEvents.insert(event)
+
+    suspend fun outreachDrafts(applicationId: String): List<OutreachDraftEntity> =
+        outreachDrafts.byApplication(applicationId)
+
+    suspend fun saveOutreachDraft(draft: OutreachDraftEntity) = outreachDrafts.insert(draft)
+
+    suspend fun outreachDraftById(id: String): OutreachDraftEntity? = outreachDrafts.byId(id)
+
+    suspend fun interviewNotes(applicationId: String): List<InterviewNoteEntity> =
+        interviewNotes.byApplication(applicationId)
+
+    suspend fun saveInterviewNote(note: InterviewNoteEntity) = interviewNotes.insert(note)
+
+    suspend fun interviewNoteById(id: String): InterviewNoteEntity? = interviewNotes.byId(id)
+
+    suspend fun offers(applicationId: String): List<OfferEntity> = offers.byApplication(applicationId)
+
+    suspend fun saveOffer(offer: OfferEntity) = offers.insert(offer)
+
+    suspend fun offerById(id: String): OfferEntity? = offers.byId(id)
 
     private fun encodeRow(
         versionId: String,
@@ -625,55 +722,9 @@ const val ORIGIN_CV_LAB = "cv_lab"
 const val ORIGIN_FIX_QUEUE = "fix_queue"
 const val ORIGIN_SNIPER = "sniper"
 
+// ---------------------------------------------------------------- json helpers
+
 private fun Collection<String>.asJsonArray(): JsonArray = JsonArray(map { JsonPrimitive(it) })
-
-private fun List<ExperienceEntry>.asExperienceJsonArray(): JsonArray = JsonArray(
-    map { entry ->
-        buildJsonObject {
-            put("employer", entry.employer)
-            put("title", entry.title)
-            put("startYm", entry.startYm)
-            put("endYm", entry.endYm)
-            put("bullets", entry.bullets.asJsonArray())
-        }
-    },
-)
-
-private fun List<EducationEntry>.asEducationJsonArray(): JsonArray = JsonArray(
-    map { entry ->
-        buildJsonObject {
-            put("institution", entry.institution)
-            put("credential", entry.credential)
-            put("startYm", entry.startYm)
-            put("endYm", entry.endYm)
-        }
-    },
-)
-
-private fun JsonObject.experiences(key: String): List<ExperienceEntry> =
-    (this[key] as? JsonArray)?.mapNotNull { element ->
-        (element as? JsonObject)?.let { obj ->
-            ExperienceEntry(
-                employer = obj.string("employer").orEmpty(),
-                title = obj.string("title").orEmpty(),
-                startYm = obj.string("startYm").orEmpty(),
-                endYm = obj.string("endYm").orEmpty(),
-                bullets = obj.strings("bullets"),
-            )
-        }
-    } ?: emptyList()
-
-private fun JsonObject.education(key: String): List<EducationEntry> =
-    (this[key] as? JsonArray)?.mapNotNull { element ->
-        (element as? JsonObject)?.let { obj ->
-            EducationEntry(
-                institution = obj.string("institution").orEmpty(),
-                credential = obj.string("credential").orEmpty(),
-                startYm = obj.string("startYm").orEmpty(),
-                endYm = obj.string("endYm").orEmpty(),
-            )
-        }
-    } ?: emptyList()
 
 private fun JsonObject.string(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

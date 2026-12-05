@@ -13,8 +13,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-enum class RadarTab { RADAR, CV_LAB }
+enum class RadarTab { RADAR, CV_LAB, WAR_ROOM }
 
+/** Per-change decision inside the Inline Sniper Review sheet. */
 enum class ReviewDecision { PROPOSED, KEEP, REVERTED, SKIPPED }
 
 enum class SniperTab { CHANGES, COVER_LETTER, PDF }
@@ -53,6 +54,7 @@ data class SniperParagraphState(
         }
 }
 
+/** One card in the Changes (Diff) tab. */
 data class SniperCard(
     val id: String,
     val label: String,
@@ -266,6 +268,7 @@ object SniperCodec {
         )
     }.getOrNull()
 
+    /** Persist the job identity alongside the review decisions. */
     fun encodeDraft(state: SniperState): String = buildJsonObject {
         put("job_id", state.jobId)
         put("job_title", state.jobTitle)
@@ -292,6 +295,7 @@ object SniperCodec {
     }.getOrNull()
 }
 
+/** Effective CV content after Keep / Revert / Edit, used for preview and PDFs. */
 object SniperContent {
 
     fun summary(state: SniperState): String =
@@ -301,6 +305,7 @@ object SniperContent {
 
     fun bullets(state: SniperState): List<String> {
         val byIndex = state.bullets.associateBy { it.sourceIndex }
+        // Start from master order, so Revert genuinely restores the original position.
         val order = state.bullets.map { it.sourceIndex }.sorted().toMutableList()
         state.reorders.filter { it.decision == ReviewDecision.KEEP }
             .sortedBy { it.toPosition }
