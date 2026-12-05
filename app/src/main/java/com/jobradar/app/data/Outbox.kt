@@ -63,8 +63,10 @@ interface OutboxDao {
         OutreachDraftEntity::class,
         InterviewNoteEntity::class,
         OfferEntity::class,
+        HiringContactEntity::class,
+        InboxSignalEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -80,6 +82,8 @@ abstract class RadarDatabase : RoomDatabase() {
     abstract fun outreachDraftDao(): OutreachDraftDao
     abstract fun interviewNoteDao(): InterviewNoteDao
     abstract fun offerDao(): OfferDao
+    abstract fun hiringContactDao(): HiringContactDao
+    abstract fun inboxSignalDao(): InboxSignalDao
 
     companion object {
         /** v1 shipped only the outbox; v2 added the profile/copy/snapshot tables. */
@@ -221,13 +225,40 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
-        fun build(context: Context): RadarDatabase {
-            val app = context.applicationContext
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS hiring_contacts (" +
+                        "contactId TEXT NOT NULL PRIMARY KEY, " +
+                        "applicationId TEXT NOT NULL, " +
+                        "name TEXT NOT NULL, " +
+                        "roleTitle TEXT NOT NULL, " +
+                        "email TEXT NOT NULL, " +
+                        "verification TEXT NOT NULL, " +
+                        "catchAllDomain INTEGER NOT NULL, " +
+                        "sourceNote TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS inbox_signals (" +
+                        "signalId TEXT NOT NULL PRIMARY KEY, " +
+                        "applicationId TEXT NOT NULL, " +
+                        "senderDomain TEXT NOT NULL, " +
+                        "subjectSummary TEXT NOT NULL, " +
+                        "kind TEXT NOT NULL, " +
+                        "suggestedStage TEXT NOT NULL, " +
+                        "status TEXT NOT NULL, " +
+                        "createdAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
+        fun build(context: Context): RadarDatabase {            val app = context.applicationContext
             System.loadLibrary("sqlcipher")
             val passphrase = DbKeyStore.passphrase(app)
             val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
             val builder = Room.databaseBuilder(app, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             if (encryptionReady) {
                 builder.openHelperFactory(
                     SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)),
