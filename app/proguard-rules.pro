@@ -1,0 +1,6 @@
+-keepattributes *Annotation*,InnerClasses
+-keepclassmembers class kotlinx.serialization.json.** { *; }
+-keep,includedescriptorclasses class com.jobradar.app.**$$serializer { *; }
+-keepclassmembers class com.jobradar.app.** { *** Companion; }
+-keep class net.zetetic.database.sqlcipher.** { *; }
+-dontwarn net.zetetic.**

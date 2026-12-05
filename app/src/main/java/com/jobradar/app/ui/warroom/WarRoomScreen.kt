@@ -46,7 +46,7 @@ import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.ApplicationEntity
-import com.jobradar.app.data.RadarUiState
+import com.jobradar.app.RadarUiState
 import com.jobradar.core.warroom.ApplicationStage
 import com.jobradar.core.warroom.WarRoomTransitions
 

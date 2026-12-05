@@ -34,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -127,6 +128,50 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         style = MaterialTheme.typography.labelSmall,
                         color = extras.muted,
                     )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Backend import service", style = MaterialTheme.typography.titleMedium)
+                    var baseUrlDraft by remember { mutableStateOf(state.apiBaseUrl) }
+                    var apiToken by remember { mutableStateOf(state.apiAuthToken) }
+                    var boardSlug by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = baseUrlDraft,
+                        onValueChange = { baseUrlDraft = it },
+                        label = { Text("API base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = apiToken,
+                        onValueChange = { apiToken = it },
+                        label = { Text("Bearer token (optional)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.setApiBaseUrl(baseUrlDraft) }) { Text("Save base URL") }
+                        OutlinedButton(onClick = { vm.setApiAuthToken(apiToken) }) { Text("Save token") }
+                    }
+                    Text(
+                        "Release builds only accept an https:// base URL; debug builds also allow http.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                    OutlinedTextField(
+                        value = boardSlug,
+                        onValueChange = { boardSlug = it },
+                        label = { Text("Board slug") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { vm.syncLiveBoard("greenhouse", boardSlug) },
+                        enabled = boardSlug.isNotBlank() && !state.discoveryInFlight,
+                    ) { Text(if (state.discoveryInFlight) "Scanning…" else "Scan Greenhouse") }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

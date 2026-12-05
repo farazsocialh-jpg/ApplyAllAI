@@ -15,6 +15,7 @@ import com.jobradar.app.data.OfferEntity
 import com.jobradar.app.data.OutreachDraftEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
+import com.jobradar.app.data.CvImportClient
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
@@ -167,6 +168,11 @@ data class RadarUiState(
     val interviewNotes: Map<String, List<InterviewNoteEntity>> = emptyMap(),
     val offers: Map<String, List<OfferEntity>> = emptyMap(),
     val dueFollowUps: List<ApplicationEntity> = emptyList(),
+    // Phase 3 live backend
+    val liveListings: List<Listing> = emptyList(),
+    val apiBaseUrl: String = "",
+    val apiAuthToken: String = "",
+    val discoveryInFlight: Boolean = false,
 ) {
     val activePersona: Persona
         get() = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
@@ -192,6 +198,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             theme = if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK
             else ThemeChoice.SWISS_LIGHT,
             fontScale = preferences.getFloat("font_scale", 1f),
+            apiBaseUrl = CvImportClient.baseUrl(preferences),
+            apiAuthToken = CvImportClient.authToken(preferences),
         ),
     )
         private set
@@ -494,7 +502,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshFeed(current: RadarUiState): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
-        val listings = DemoData.listings.filter { it.id !in active }
+        val sourceListings = current.liveListings.ifEmpty { DemoData.listings }
+        val listings = sourceListings.filter { it.id !in active }
         val feed = RadarRanker.rank(
             listings = listings,
             persona = current.activePersona,
@@ -515,6 +524,62 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
 
     fun setPlausibleOptIn(show: Boolean) = update { refreshFeed(it.copy(plausibleOptIn = show)) }
+
+    fun setApiBaseUrl(value: String) {
+        val clean = value.trim().trimEnd('/')
+        if (clean.isEmpty()) {
+            preferences.edit().putString(CvImportClient.BASE_URL_PREFS_KEY, "").apply()
+            update { it.copy(apiBaseUrl = "", message = "API base URL cleared") }
+            return
+        }
+        val allowHttp = CvImportClient.isDebuggable(getApplication())
+        val parsed = runCatching { URL(clean) }.getOrNull()
+        if (parsed == null || !CvImportClient.isAllowedUrl(parsed, allowHttp)) {
+            update {
+                it.copy(
+                    message = if (allowHttp) "Set a valid http(s) API base URL in Settings"
+                    else "Release builds require an https:// API base URL",
+                )
+            }
+            return
+        }
+        preferences.edit().putString(CvImportClient.BASE_URL_PREFS_KEY, clean).apply()
+        update { it.copy(apiBaseUrl = clean, message = "API base URL saved") }
+    }
+
+    fun setApiAuthToken(token: String) {
+        val clean = token.trim()
+        preferences.edit().putString(CvImportClient.TOKEN_PREFS_KEY, clean).apply()
+        update {
+            it.copy(
+                apiAuthToken = clean,
+                message = if (clean.isBlank()) "API token cleared" else "API token saved",
+            )
+        }
+    }
+
+    fun syncLiveBoard(connector: String, board: String) {
+        if (board.isBlank() || state.discoveryInFlight) return
+        update { it.copy(discoveryInFlight = true) }
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            when (val res = com.jobradar.app.data.DiscoveryClient.scan(preferences, connector, board, allowHttp)) {
+                is com.jobradar.app.data.DiscoveryResult.Success -> update { cur ->
+                    val merged = (res.listings + cur.liveListings).distinctBy { it.id }
+                    refreshFeed(
+                        cur.copy(
+                            liveListings = merged,
+                            discoveryInFlight = false,
+                            message = "Synced ${res.listings.size} live listing(s) from $connector/$board",
+                        ),
+                    )
+                }
+                is com.jobradar.app.data.DiscoveryResult.Failure -> update {
+                    it.copy(discoveryInFlight = false, message = res.error)
+                }
+            }
+        }
+    }
 
     fun focusNext() = update {
         if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex + 1) % it.feed.size)
