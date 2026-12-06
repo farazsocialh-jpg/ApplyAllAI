@@ -42,6 +42,27 @@ jobs:
       - name: Run backend tests
         run: python3 -m pytest -q backend
 
+      - name: Run Fact-Diff golden eval
+        run: python3 -m pytest -q backend/tests/test_factdiff_golden.py
+
+      - name: Build backend Docker image
+        run: docker build -t applyallai-backend:ci backend
+
+      - name: Generate backend SBOM (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          image: applyallai-backend:ci
+          format: spdx-json
+          output-file: backend-sbom.spdx.json
+
+      - name: Scan backend image (Trivy)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: applyallai-backend:ci
+          format: table
+          exit-code: '0'
+          severity: HIGH,CRITICAL
+
       - name: Verify FastAPI app and route tests are live
         # Fails loudly if the API app cannot be built or the route tests were
         # skipped for a missing dependency instead of silently passing.

@@ -4,7 +4,10 @@ import json
 import threading
 import time
 import uuid
+from datetime import date, datetime, timezone
 from typing import Any
+
+from . import schemas
 
 #: Tenant predicate shared by every row-level-security policy.  ``NULLIF`` keeps
 #: policies permissive-but-empty when the GUC is unset, so a connection without
@@ -250,6 +253,169 @@ CREATE POLICY budget_ledger_tenant_isolation ON budget_ledger
     USING ({_RLS_PREDICATE})
     WITH CHECK ({_RLS_PREDICATE});
 
+-- Consent ledger (GDPR/CCPA audit trail) -------------------------------
+CREATE TABLE IF NOT EXISTS consent_records (
+    consent_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    granted BOOLEAN NOT NULL,
+    policy_version TEXT NOT NULL,
+    evidence_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    granted_at TIMESTAMPTZ,
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS consent_records_user_purpose_idx
+    ON consent_records (user_id, purpose, created_at DESC);
+ALTER TABLE consent_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE consent_records FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS consent_tenant_isolation ON consent_records;
+CREATE POLICY consent_tenant_isolation ON consent_records
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+-- Phase 5: fractional engagements with a coarse summary embedding --------
+CREATE TABLE IF NOT EXISTS fractional_engagements (
+    engagement_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    client_name TEXT NOT NULL,
+    role_title TEXT,
+    industry TEXT,
+    product TEXT,
+    exclusivity TEXT NOT NULL DEFAULT 'unknown'
+        CHECK (exclusivity IN ('explicit', 'non_exclusive', 'unknown')),
+    weekly_hours NUMERIC(6,2) NOT NULL DEFAULT 0 CHECK (weekly_hours >= 0),
+    rate_amount NUMERIC(12,2) CHECK (rate_amount >= 0),
+    rate_currency CHAR(3),
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('proposed', 'active', 'paused', 'ended')),
+    summary TEXT,
+    summary_embedding vector(384),
+    soft_deleted_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fractional_engagements_user_status_idx
+    ON fractional_engagements (user_id, status) WHERE soft_deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS fractional_engagements_embedding_idx
+    ON fractional_engagements USING hnsw (summary_embedding vector_cosine_ops)
+    WHERE summary_embedding IS NOT NULL AND soft_deleted_at IS NULL;
+ALTER TABLE fractional_engagements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fractional_engagements FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS engagement_tenant_isolation ON fractional_engagements;
+CREATE POLICY engagement_tenant_isolation ON fractional_engagements
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+-- Capacity allocations (Spec 5.2: 15% admin/context-switch buffer) ------
+CREATE TABLE IF NOT EXISTS capacity_allocations (
+    allocation_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    engagement_id UUID REFERENCES fractional_engagements(engagement_id) ON DELETE CASCADE,
+    week_start DATE NOT NULL,
+    allocated_hours NUMERIC(6,2) NOT NULL CHECK (allocated_hours >= 0 AND allocated_hours <= 168),
+    buffer_ratio NUMERIC(4,3) NOT NULL DEFAULT 0.15
+        CHECK (buffer_ratio >= 0 AND buffer_ratio <= 1),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, engagement_id, week_start)
+);
+CREATE INDEX IF NOT EXISTS capacity_allocations_user_week_idx
+    ON capacity_allocations (user_id, week_start);
+ALTER TABLE capacity_allocations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE capacity_allocations FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS capacity_tenant_isolation ON capacity_allocations;
+CREATE POLICY capacity_tenant_isolation ON capacity_allocations
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+-- Phase 4: person identity clusters (L1-L7 Fellegi-Sunter) --------------
+CREATE TABLE IF NOT EXISTS person_identity_clusters (
+    cluster_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    member_hash CHAR(64) NOT NULL,
+    level SMALLINT NOT NULL CHECK (level BETWEEN 1 AND 7),
+    hm_score NUMERIC(5,4) NOT NULL DEFAULT 0 CHECK (hm_score >= 0 AND hm_score <= 1),
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (user_id, member_hash)
+);
+CREATE INDEX IF NOT EXISTS identity_clusters_user_cluster_idx
+    ON person_identity_clusters (user_id, cluster_id);
+ALTER TABLE person_identity_clusters ENABLE ROW LEVEL SECURITY;
+ALTER TABLE person_identity_clusters FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS identity_clusters_tenant_isolation ON person_identity_clusters;
+CREATE POLICY identity_clusters_tenant_isolation ON person_identity_clusters
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+-- Generic tenant documents: e-mail intel, tailoring sessions, exports,
+-- wrapped DEKs.  One forced-RLS table keeps the schema closed to new
+-- collections without a migration per feature.
+CREATE TABLE IF NOT EXISTS tenant_documents (
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    collection TEXT NOT NULL CHECK (length(collection) BETWEEN 1 AND 64),
+    doc_id TEXT NOT NULL CHECK (length(doc_id) BETWEEN 1 AND 128),
+    doc_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, collection, doc_id)
+);
+CREATE INDEX IF NOT EXISTS tenant_documents_user_collection_idx
+    ON tenant_documents (user_id, collection);
+ALTER TABLE tenant_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tenant_documents FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_documents_isolation ON tenant_documents;
+CREATE POLICY tenant_documents_isolation ON tenant_documents
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    master_profiles, profile_versions, career_personas, applications,
+    application_events, outbox_events, jobs, tenant_feeds, user_preferences,
+    entitlements, budget_ledger, consent_records, fractional_engagements,
+    capacity_allocations, person_identity_clusters, tenant_documents
+TO app_user;
+
+-- Platform operator tables: no RLS, least-privilege grants instead ------
+CREATE TABLE IF NOT EXISTS admin_costs (
+    cost_id UUID PRIMARY KEY,
+    user_id UUID REFERENCES users(user_id) ON DELETE SET NULL,
+    action TEXT NOT NULL,
+    usd NUMERIC(12,6) NOT NULL CHECK (usd >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS admin_costs_created_idx ON admin_costs (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS model_registry_entries (
+    model_id TEXT PRIMARY KEY,
+    version TEXT NOT NULL,
+    ndcg10 NUMERIC(8,6) NOT NULL DEFAULT 0 CHECK (ndcg10 >= 0 AND ndcg10 <= 1),
+    active BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS model_registry_single_active_idx
+    ON model_registry_entries ((active)) WHERE active;
+
+CREATE TABLE IF NOT EXISTS source_quarantine (
+    quarantine_id UUID PRIMARY KEY,
+    source_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'accepted', 'rejected')),
+    resolved_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS employer_overrides (
+    employer_id TEXT PRIMARY KEY,
+    override_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    admin_costs, model_registry_entries, source_quarantine, employer_overrides
+TO worker_role, saga_admin_role;
+
 -- Global shared source catalog: readable by app_user, written by workers --
 CREATE TABLE IF NOT EXISTS source_registry_entries (
     source_id TEXT PRIMARY KEY,
@@ -287,6 +453,17 @@ class TenantStore:
         self._outbox_seen: dict[str, set[str]] = {}
         self._feeds: dict[str, list[dict[str, Any]]] = {}
         self._preferences: dict[str, dict[str, Any]] = {}
+        self._documents: dict[str, dict[str, dict[str, dict[str, Any]]]] = {}
+        self._budget: dict[tuple[str, str, str], int] = {}
+        self._ledger: list[dict[str, Any]] = []
+        self._entitlements: dict[str, dict[str, Any]] = {}
+        self._applications: dict[str, dict[str, dict[str, Any]]] = {}
+        self._application_events: dict[str, list[dict[str, Any]]] = {}
+        self._costs: list[dict[str, Any]] = []
+        self._source_registry: dict[str, dict[str, Any]] = {}
+        self._quarantine: dict[str, dict[str, Any]] = {}
+        self._employer_overrides: dict[str, dict[str, Any]] = {}
+        self._model_registry: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
     def replay_outbox(self, user_id: str, events: list[dict[str, Any]]) -> list[str]:
@@ -327,7 +504,375 @@ class TenantStore:
             feed = len(self._feeds.pop(user_id, []))
             outbox = len(self._outbox_seen.pop(user_id, set()))
             preferences = 1 if self._preferences.pop(user_id, None) is not None else 0
-        return {"feed_listings": feed, "outbox_events": outbox, "preferences": preferences}
+            documents = sum(
+                len(bucket) for bucket in self._documents.pop(user_id, {}).values()
+            )
+            applications = len(self._applications.pop(user_id, {}))
+            events = len(self._application_events.pop(user_id, []))
+            entitlements = 1 if self._entitlements.pop(user_id, None) is not None else 0
+            ledger_keys = [k for k in self._budget if k[0] == user_id]
+            ledger = 0
+            for key in ledger_keys:
+                ledger += self._budget.pop(key)
+            self._ledger = [row for row in self._ledger if row.get("user_id") != user_id]
+        return {
+            "feed_listings": feed,
+            "outbox_events": outbox,
+            "preferences": preferences,
+            "documents": documents,
+            "applications": applications,
+            "application_events": events,
+            "entitlements": entitlements,
+            "budget_entries": ledger,
+        }
+
+
+    # ------------------------------------------------------------------
+    # v2.4 tenant surface (in-memory fallback: no DATABASE_URL)
+    # ------------------------------------------------------------------
+    def record_budget_entry(
+        self,
+        user_id: str,
+        action: str,
+        *,
+        quantity: int = 1,
+        period_date: date | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        day = period_date or schemas.current_utc_date()
+        entry = {
+            "entry_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "action": action,
+            "quantity": int(quantity),
+            "period_date": day.isoformat(),
+            "metadata_json": dict(metadata or {}),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            key = (user_id, action, day.isoformat())
+            self._budget[key] = self._budget.get(key, 0) + int(quantity)
+            self._ledger.append(entry)
+        return dict(entry)
+
+    def usage_for_day(self, user_id: str, action: str, period_date: date) -> int:
+        with self._lock:
+            return int(self._budget.get((user_id, action, period_date.isoformat()), 0))
+
+    def usage_by_action(self, user_id: str, period_date: date) -> dict[str, int]:
+        day = period_date.isoformat()
+        with self._lock:
+            return {
+                action: int(count)
+                for (uid, action, when), count in self._budget.items()
+                if uid == user_id and when == day
+            }
+
+    def charge_quota(
+        self,
+        user_id: str,
+        action: str,
+        limit: int,
+        *,
+        quantity: int = 1,
+        period_date: date | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> tuple[int, bool]:
+        """Atomic in-process check-and-charge used by the budget guard."""
+        day = period_date or schemas.current_utc_date()
+        with self._lock:
+            key = (user_id, action, day.isoformat())
+            used = int(self._budget.get(key, 0))
+            if used + int(quantity) > int(limit):
+                return used, False
+            self._budget[key] = used + int(quantity)
+            self._ledger.append(
+                {
+                    "entry_id": str(uuid.uuid4()),
+                    "user_id": user_id,
+                    "action": action,
+                    "quantity": int(quantity),
+                    "period_date": day.isoformat(),
+                    "metadata_json": dict(metadata or {}),
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            return used + int(quantity), True
+
+    def get_entitlement(self, user_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._entitlements.get(user_id)
+            return dict(record) if record is not None else None
+
+    def set_entitlement(
+        self,
+        user_id: str,
+        plan_tier: str,
+        *,
+        quotas: dict[str, int] | None = None,
+        reset_at: str | None = None,
+    ) -> dict[str, Any]:
+        tier = schemas.PlanTier(plan_tier)
+        now = datetime.now(timezone.utc)
+        record = {
+            "user_id": user_id,
+            "plan_tier": tier.value,
+            "quotas": dict(quotas or schemas.quotas_for_tier(tier)),
+            "period_start": now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat(),
+            "reset_at": reset_at or schemas.next_utc_midnight(now).isoformat(),
+            "updated_at": now.isoformat(),
+        }
+        with self._lock:
+            self._entitlements[user_id] = record
+        return dict(record)
+
+    def upsert_document(
+        self, user_id: str, collection: str, doc_id: str, document: dict[str, Any]
+    ) -> dict[str, Any]:
+        with self._lock:
+            bucket = self._documents.setdefault(user_id, {}).setdefault(collection, {})
+            bucket[str(doc_id)] = dict(document)
+        return dict(document)
+
+    def get_document(
+        self, user_id: str, collection: str, doc_id: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._documents.get(user_id, {}).get(collection, {}).get(str(doc_id))
+            return dict(record) if record is not None else None
+
+    def list_documents(self, user_id: str, collection: str) -> list[dict[str, Any]]:
+        with self._lock:
+            bucket = self._documents.get(user_id, {}).get(collection, {})
+            return [dict(record) for record in bucket.values()]
+
+    def delete_document(self, user_id: str, collection: str, doc_id: str) -> bool:
+        with self._lock:
+            bucket = self._documents.get(user_id, {}).get(collection, {})
+            return bucket.pop(str(doc_id), None) is not None
+
+    def create_application(
+        self,
+        user_id: str,
+        *,
+        job_id: str | None = None,
+        company: str | None = None,
+        title: str | None = None,
+        persona_id: str | None = None,
+        stage: str = "Discovered",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        schemas.ApplicationStage(stage)
+        now = datetime.now(timezone.utc).isoformat()
+        record = {
+            "application_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "job_id": job_id,
+            "persona_id": persona_id,
+            "company": company,
+            "title": title,
+            "stage": stage,
+            "metadata_json": dict(metadata or {}),
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._lock:
+            self._applications.setdefault(user_id, {})[record["application_id"]] = record
+            self._application_events.setdefault(user_id, [])
+        return dict(record)
+
+    def get_application(self, user_id: str, application_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._applications.get(user_id, {}).get(str(application_id))
+            return dict(record) if record is not None else None
+
+    def list_applications(self, user_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(r) for r in self._applications.get(user_id, {}).values()]
+
+    def update_application_stage(
+        self,
+        user_id: str,
+        application_id: str,
+        to_stage: str,
+        *,
+        actor: str = "user",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._applications.get(user_id, {}).get(str(application_id))
+            if record is None:
+                return None
+            target = schemas.validate_stage_transition(record["stage"], to_stage)
+            now = datetime.now(timezone.utc).isoformat()
+            event = {
+                "event_id": str(uuid.uuid4()),
+                "application_id": record["application_id"],
+                "user_id": user_id,
+                "from_stage": record["stage"],
+                "to_stage": target.value,
+                "actor": actor,
+                "metadata_json": dict(metadata or {}),
+                "created_at": now,
+            }
+            record["stage"] = target.value
+            record["updated_at"] = now
+            self._application_events.setdefault(user_id, []).append(event)
+            return dict(record)
+
+    def list_application_events(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(event)
+                for event in self._application_events.get(user_id, [])
+                if event.get("application_id") == str(application_id)
+            ]
+
+    def put_source_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        source_id = str(entry.get("source_id") or "").strip()
+        if not source_id:
+            raise ValueError("source_id is required")
+        with self._lock:
+            existing = dict(self._source_registry.get(source_id, {}))
+            existing.update(entry)
+            self._source_registry[source_id] = existing
+            return dict(existing)
+
+    def list_source_entries(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(v) for v in self._source_registry.values()]
+
+    def update_source_entry(self, source_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        with self._lock:
+            existing = self._source_registry.get(str(source_id))
+            if existing is None:
+                return None
+            existing.update(patch)
+            return dict(existing)
+
+    def add_quarantine(self, entry: dict[str, Any]) -> dict[str, Any]:
+        record = {
+            "quarantine_id": str(entry.get("quarantine_id") or uuid.uuid4()),
+            "source_id": str(entry.get("source_id") or ""),
+            "reason": str(entry.get("reason") or "unspecified"),
+            "payload_json": dict(entry.get("payload_json") or {}),
+            "status": "open",
+            "resolved_at": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._quarantine[record["quarantine_id"]] = record
+        return dict(record)
+
+    def list_quarantine(self, *, status: str = "open") -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(record)
+                for record in self._quarantine.values()
+                if status in {"all", record["status"]}
+            ]
+
+    def resolve_quarantine(
+        self, quarantine_id: str, resolution: str, *, note: str = ""
+    ) -> dict[str, Any] | None:
+        if resolution not in {"accepted", "rejected"}:
+            raise ValueError("resolution must be accepted or rejected")
+        with self._lock:
+            record = self._quarantine.get(str(quarantine_id))
+            if record is None:
+                return None
+            record["status"] = resolution
+            record["resolved_at"] = datetime.now(timezone.utc).isoformat()
+            if note:
+                record["payload_json"] = {**record["payload_json"], "resolution_note": note}
+            return dict(record)
+
+    def record_employer_override(self, employer_id: str, override: dict[str, Any]) -> dict[str, Any]:
+        record = {
+            "employer_id": str(employer_id),
+            "override_json": dict(override),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._employer_overrides[str(employer_id)] = record
+        return dict(record)
+
+    def list_employer_overrides(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(v) for v in self._employer_overrides.values()]
+
+    def add_model_registry_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        record = {
+            "model_id": str(entry.get("model_id") or ""),
+            "version": str(entry.get("version") or ""),
+            "ndcg10": float(entry.get("ndcg10") or 0.0),
+            "active": bool(entry.get("active") or False),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if not record["model_id"]:
+            raise ValueError("model_id is required")
+        with self._lock:
+            self._model_registry[record["model_id"]] = record
+            if record["active"]:
+                for other in self._model_registry.values():
+                    if other["model_id"] != record["model_id"]:
+                        other["active"] = False
+        return dict(record)
+
+    def list_model_registry_entries(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(v) for v in self._model_registry.values()]
+
+    def activate_model(self, model_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._model_registry.get(str(model_id))
+            if record is None:
+                return None
+            for other in self._model_registry.values():
+                other["active"] = other["model_id"] == str(model_id)
+            return dict(record)
+
+    def record_cost(
+        self, usd: float, *, action: str = "llm", user_id: str | None = None
+    ) -> dict[str, Any]:
+        record = {
+            "cost_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "action": str(action),
+            "usd": round(float(usd), 6),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._costs.append(record)
+        return dict(record)
+
+    def monthly_cost_total(self) -> float:
+        now = datetime.now(timezone.utc)
+        prefix = now.strftime("%Y-%m")
+        with self._lock:
+            total = sum(
+                float(record["usd"])
+                for record in self._costs
+                if str(record["created_at"]).startswith(prefix)
+            )
+        return round(total, 6)
+
+    def cost_summary(self) -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        prefix = now.strftime("%Y-%m")
+        with self._lock:
+            records = [dict(r) for r in self._costs if str(r["created_at"]).startswith(prefix)]
+        by_action: dict[str, float] = {}
+        for record in records:
+            by_action[record["action"]] = round(
+                by_action.get(record["action"], 0.0) + float(record["usd"]), 6
+            )
+        return {
+            "period": prefix,
+            "total_usd": round(sum(float(r["usd"]) for r in records), 6),
+            "by_action": by_action,
+            "entries": len(records),
+        }
 
 
 class PostgresTenantStore:
@@ -470,6 +1015,11 @@ class PostgresTenantStore:
                     "applications",
                     "career_personas",
                     "budget_ledger",
+                    "consent_records",
+                    "fractional_engagements",
+                    "capacity_allocations",
+                    "person_identity_clusters",
+                    "tenant_documents",
                     "entitlements",
                     "profile_versions",
                     "outbox_events",
@@ -483,6 +1033,701 @@ class PostgresTenantStore:
                     )
                     counts[table] = max(0, result.rowcount or 0)
             return counts
+        finally:
+            conn.close()
+
+
+    # ------------------------------------------------------------------
+    # v2.4 tenant surface (Postgres, forced RLS)
+    # ------------------------------------------------------------------
+    def _admin_conn(self):
+        import psycopg
+
+        return psycopg.connect(self.dsn)
+
+    def charge_quota(
+        self,
+        user_id: str,
+        action: str,
+        limit: int,
+        *,
+        quantity: int = 1,
+        period_date: date | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> tuple[int, bool]:
+        """Atomic check-and-charge with a tenant advisory lock (no overspend)."""
+        normalized = _normalize_tenant_uuid(user_id)
+        day = period_date or schemas.current_utc_date()
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (f"budget:{normalized}:{action}:{day.isoformat()}",),
+                )
+                used = int(
+                    conn.execute(
+                        "SELECT COALESCE(SUM(quantity), 0) FROM budget_ledger "
+                        "WHERE user_id = %s AND action = %s AND period_date = %s",
+                        (normalized, action, day),
+                    ).fetchone()[0]
+                )
+                if used + quantity > int(limit):
+                    return used, False
+                conn.execute(
+                    "INSERT INTO budget_ledger "
+                    "(entry_id, user_id, action, quantity, period_date, metadata_json) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    (
+                        str(uuid.uuid4()),
+                        normalized,
+                        action,
+                        int(quantity),
+                        day,
+                        json.dumps(metadata or {}),
+                    ),
+                )
+                return used + quantity, True
+        finally:
+            conn.close()
+
+    def record_budget_entry(
+        self,
+        user_id: str,
+        action: str,
+        *,
+        quantity: int = 1,
+        period_date: date | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        day = period_date or schemas.current_utc_date()
+        entry_id = str(uuid.uuid4())
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO budget_ledger "
+                    "(entry_id, user_id, action, quantity, period_date, metadata_json) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    (entry_id, normalized, action, int(quantity), day, json.dumps(metadata or {})),
+                )
+            return {
+                "entry_id": entry_id,
+                "user_id": user_id,
+                "action": action,
+                "quantity": int(quantity),
+                "period_date": day.isoformat(),
+            }
+        finally:
+            conn.close()
+
+    def usage_for_day(self, user_id: str, action: str, period_date: date) -> int:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT COALESCE(SUM(quantity), 0) FROM budget_ledger "
+                    "WHERE user_id = %s AND action = %s AND period_date = %s",
+                    (normalized, action, period_date),
+                ).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+
+    def usage_by_action(self, user_id: str, period_date: date) -> dict[str, int]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT action, COALESCE(SUM(quantity), 0) FROM budget_ledger "
+                    "WHERE user_id = %s AND period_date = %s GROUP BY action",
+                    (normalized, period_date),
+                ).fetchall()
+            return {str(row[0]): int(row[1]) for row in rows}
+        finally:
+            conn.close()
+
+    def get_entitlement(self, user_id: str) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT plan_tier, quotas_json, period_start, reset_at, updated_at "
+                    "FROM entitlements WHERE user_id = %s",
+                    (normalized,),
+                ).fetchone()
+            if row is None:
+                return None
+            return {
+                "user_id": normalized,
+                "plan_tier": row[0],
+                "quotas": row[1] if isinstance(row[1], dict) else json.loads(row[1] or "{}"),
+                "period_start": row[2].isoformat() if row[2] else None,
+                "reset_at": row[3].isoformat() if row[3] else None,
+                "updated_at": row[4].isoformat() if row[4] else None,
+            }
+        finally:
+            conn.close()
+
+    def set_entitlement(
+        self,
+        user_id: str,
+        plan_tier: str,
+        *,
+        quotas: dict[str, int] | None = None,
+        reset_at: str | None = None,
+    ) -> dict[str, Any]:
+        tier = schemas.PlanTier(plan_tier)
+        normalized = _normalize_tenant_uuid(user_id)
+        quota_map = dict(quotas or schemas.quotas_for_tier(tier))
+        now = datetime.now(timezone.utc)
+        reset = reset_at or schemas.next_utc_midnight(now).isoformat()
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO entitlements "
+                    "(user_id, plan_tier, quotas_json, period_start, reset_at, updated_at) "
+                    "VALUES (%s, %s, %s, %s, %s, now()) "
+                    "ON CONFLICT (user_id) DO UPDATE SET plan_tier = EXCLUDED.plan_tier, "
+                    "quotas_json = EXCLUDED.quotas_json, reset_at = EXCLUDED.reset_at, "
+                    "updated_at = now()",
+                    (
+                        normalized,
+                        tier.value,
+                        json.dumps(quota_map),
+                        now.replace(hour=0, minute=0, second=0, microsecond=0),
+                        reset,
+                    ),
+                )
+        finally:
+            conn.close()
+        return {
+            "user_id": normalized,
+            "plan_tier": tier.value,
+            "quotas": quota_map,
+            "reset_at": reset,
+        }
+
+    def upsert_document(
+        self, user_id: str, collection: str, doc_id: str, document: dict[str, Any]
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO tenant_documents (user_id, collection, doc_id, doc_json) "
+                    "VALUES (%s, %s, %s, %s) "
+                    "ON CONFLICT (user_id, collection, doc_id) DO UPDATE "
+                    "SET doc_json = EXCLUDED.doc_json, updated_at = now()",
+                    (normalized, str(collection), str(doc_id), json.dumps(document)),
+                )
+            return dict(document)
+        finally:
+            conn.close()
+
+    def get_document(
+        self, user_id: str, collection: str, doc_id: str
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT doc_json FROM tenant_documents "
+                    "WHERE user_id = %s AND collection = %s AND doc_id = %s",
+                    (normalized, str(collection), str(doc_id)),
+                ).fetchone()
+            if row is None:
+                return None
+            value = row[0]
+            return dict(value) if isinstance(value, dict) else json.loads(value or "{}")
+        finally:
+            conn.close()
+
+    def list_documents(self, user_id: str, collection: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT doc_json FROM tenant_documents "
+                    "WHERE user_id = %s AND collection = %s ORDER BY created_at",
+                    (normalized, str(collection)),
+                ).fetchall()
+            result = []
+            for row in rows:
+                value = row[0]
+                result.append(dict(value) if isinstance(value, dict) else json.loads(value or "{}"))
+            return result
+        finally:
+            conn.close()
+
+    def delete_document(self, user_id: str, collection: str, doc_id: str) -> bool:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "DELETE FROM tenant_documents "
+                    "WHERE user_id = %s AND collection = %s AND doc_id = %s",
+                    (normalized, str(collection), str(doc_id)),
+                )
+            return bool(result.rowcount)
+        finally:
+            conn.close()
+
+    def create_application(
+        self,
+        user_id: str,
+        *,
+        job_id: str | None = None,
+        company: str | None = None,
+        title: str | None = None,
+        persona_id: str | None = None,
+        stage: str = "Discovered",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        schemas.ApplicationStage(stage)
+        normalized = _normalize_tenant_uuid(user_id)
+        application_id = str(uuid.uuid4())
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO applications "
+                    "(application_id, user_id, job_id, persona_id, company, title, stage, metadata_json) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        application_id,
+                        normalized,
+                        job_id,
+                        persona_id,
+                        company,
+                        title,
+                        stage,
+                        json.dumps(metadata or {}),
+                    ),
+                )
+        finally:
+            conn.close()
+        return {
+            "application_id": application_id,
+            "user_id": normalized,
+            "job_id": job_id,
+            "persona_id": persona_id,
+            "company": company,
+            "title": title,
+            "stage": stage,
+            "metadata_json": dict(metadata or {}),
+        }
+
+    def get_application(self, user_id: str, application_id: str) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT application_id, job_id, persona_id, company, title, stage, "
+                    "metadata_json FROM applications WHERE user_id = %s AND application_id = %s",
+                    (normalized, str(application_id)),
+                ).fetchone()
+            if row is None:
+                return None
+            return {
+                "application_id": str(row[0]),
+                "job_id": row[1],
+                "persona_id": str(row[2]) if row[2] else None,
+                "company": row[3],
+                "title": row[4],
+                "stage": row[5],
+                "metadata_json": row[6] if isinstance(row[6], dict) else json.loads(row[6] or "{}"),
+            }
+        finally:
+            conn.close()
+
+    def list_applications(self, user_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT application_id, job_id, persona_id, company, title, stage "
+                    "FROM applications WHERE user_id = %s ORDER BY created_at",
+                    (normalized,),
+                ).fetchall()
+            return [
+                {
+                    "application_id": str(row[0]),
+                    "job_id": row[1],
+                    "persona_id": str(row[2]) if row[2] else None,
+                    "company": row[3],
+                    "title": row[4],
+                    "stage": row[5],
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def update_application_stage(
+        self,
+        user_id: str,
+        application_id: str,
+        to_stage: str,
+        *,
+        actor: str = "user",
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT stage FROM applications "
+                    "WHERE user_id = %s AND application_id = %s FOR UPDATE",
+                    (normalized, str(application_id)),
+                ).fetchone()
+                if row is None:
+                    return None
+                target = schemas.validate_stage_transition(row[0], to_stage)
+                conn.execute(
+                    "INSERT INTO application_events "
+                    "(event_id, application_id, user_id, from_stage, to_stage, actor, metadata_json) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        str(uuid.uuid4()),
+                        str(application_id),
+                        normalized,
+                        row[0],
+                        target.value,
+                        actor,
+                        json.dumps(metadata or {}),
+                    ),
+                )
+                conn.execute(
+                    "UPDATE applications SET stage = %s, updated_at = now() "
+                    "WHERE user_id = %s AND application_id = %s",
+                    (target.value, normalized, str(application_id)),
+                )
+            return {"application_id": str(application_id), "stage": target.value}
+        finally:
+            conn.close()
+
+    def list_application_events(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT event_id, from_stage, to_stage, actor, created_at "
+                    "FROM application_events WHERE user_id = %s AND application_id = %s "
+                    "ORDER BY created_at",
+                    (normalized, str(application_id)),
+                ).fetchall()
+            return [
+                {
+                    "event_id": str(row[0]),
+                    "from_stage": row[1],
+                    "to_stage": row[2],
+                    "actor": row[3],
+                    "created_at": row[4].isoformat() if row[4] else None,
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def put_source_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        source_id = str(entry.get("source_id") or "").strip()
+        if not source_id:
+            raise ValueError("source_id is required")
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO source_registry_entries "
+                    "(source_id, domain, tier, connector_type, terms_status, health_status) "
+                    "VALUES (%s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (source_id) DO UPDATE SET tier = EXCLUDED.tier, "
+                    "terms_status = EXCLUDED.terms_status, "
+                    "health_status = EXCLUDED.health_status, updated_at = now()",
+                    (
+                        source_id,
+                        str(entry.get("domain") or ""),
+                        int(entry.get("tier") or 3),
+                        str(entry.get("connector_type") or "manual"),
+                        str(entry.get("terms_status") or "unknown"),
+                        str(entry.get("health_status") or "unknown"),
+                    ),
+                )
+            return dict(entry)
+        finally:
+            conn.close()
+
+    def list_source_entries(self) -> list[dict[str, Any]]:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT source_id, domain, tier, connector_type, terms_status, "
+                    "health_status, failure_streak, rate_limit_rps "
+                    "FROM source_registry_entries ORDER BY source_id"
+                ).fetchall()
+            return [
+                {
+                    "source_id": row[0],
+                    "domain": row[1],
+                    "tier": row[2],
+                    "connector_type": row[3],
+                    "terms_status": row[4],
+                    "health_status": row[5],
+                    "failure_streak": row[6],
+                    "rate_limit_rps": float(row[7]) if row[7] is not None else None,
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def update_source_entry(self, source_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        allowed = {
+            "tier": "tier",
+            "terms_status": "terms_status",
+            "health_status": "health_status",
+            "rate_limit_rps": "rate_limit_rps",
+            "failure_streak": "failure_streak",
+            "connector_type": "connector_type",
+        }
+        assignments = [f"{column} = %s" for key, column in allowed.items() if key in patch]
+        values = [patch[key] for key in allowed if key in patch]
+        if not assignments:
+            return None
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    f"UPDATE source_registry_entries SET {', '.join(assignments)}, "
+                    "updated_at = now() WHERE source_id = %s",
+                    (*values, str(source_id)),
+                )
+                if not result.rowcount:
+                    return None
+            return {"source_id": str(source_id), **patch}
+        finally:
+            conn.close()
+
+    def add_quarantine(self, entry: dict[str, Any]) -> dict[str, Any]:
+        quarantine_id = str(entry.get("quarantine_id") or uuid.uuid4())
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO source_quarantine "
+                    "(quarantine_id, source_id, reason, payload_json, status) "
+                    "VALUES (%s, %s, %s, %s, 'open')",
+                    (
+                        quarantine_id,
+                        str(entry.get("source_id") or ""),
+                        str(entry.get("reason") or "unspecified"),
+                        json.dumps(entry.get("payload_json") or {}),
+                    ),
+                )
+            return {**entry, "quarantine_id": quarantine_id, "status": "open"}
+        finally:
+            conn.close()
+
+    def list_quarantine(self, *, status: str = "open") -> list[dict[str, Any]]:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                if status == "all":
+                    rows = conn.execute(
+                        "SELECT quarantine_id, source_id, reason, status, created_at "
+                        "FROM source_quarantine ORDER BY created_at DESC"
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT quarantine_id, source_id, reason, status, created_at "
+                        "FROM source_quarantine WHERE status = %s ORDER BY created_at DESC",
+                        (status,),
+                    ).fetchall()
+            return [
+                {
+                    "quarantine_id": str(row[0]),
+                    "source_id": row[1],
+                    "reason": row[2],
+                    "status": row[3],
+                    "created_at": row[4].isoformat() if row[4] else None,
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def resolve_quarantine(
+        self, quarantine_id: str, resolution: str, *, note: str = ""
+    ) -> dict[str, Any] | None:
+        if resolution not in {"accepted", "rejected"}:
+            raise ValueError("resolution must be accepted or rejected")
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "UPDATE source_quarantine SET status = %s, resolved_at = now() "
+                    "WHERE quarantine_id = %s",
+                    (resolution, str(quarantine_id)),
+                )
+                if not result.rowcount:
+                    return None
+            return {"quarantine_id": str(quarantine_id), "status": resolution, "note": note}
+        finally:
+            conn.close()
+
+    def record_employer_override(self, employer_id: str, override: dict[str, Any]) -> dict[str, Any]:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO employer_overrides (employer_id, override_json) VALUES (%s, %s) "
+                    "ON CONFLICT (employer_id) DO UPDATE SET override_json = EXCLUDED.override_json, "
+                    "updated_at = now()",
+                    (str(employer_id), json.dumps(override)),
+                )
+            return {"employer_id": str(employer_id), "override_json": dict(override)}
+        finally:
+            conn.close()
+
+    def list_employer_overrides(self) -> list[dict[str, Any]]:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT employer_id, override_json, updated_at FROM employer_overrides"
+                ).fetchall()
+            return [
+                {
+                    "employer_id": row[0],
+                    "override_json": row[1] if isinstance(row[1], dict) else json.loads(row[1] or "{}"),
+                    "updated_at": row[2].isoformat() if row[2] else None,
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def add_model_registry_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
+        model_id = str(entry.get("model_id") or "").strip()
+        if not model_id:
+            raise ValueError("model_id is required")
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                if entry.get("active"):
+                    conn.execute("UPDATE model_registry_entries SET active = FALSE")
+                conn.execute(
+                    "INSERT INTO model_registry_entries (model_id, version, ndcg10, active) "
+                    "VALUES (%s, %s, %s, %s) ON CONFLICT (model_id) DO UPDATE "
+                    "SET version = EXCLUDED.version, ndcg10 = EXCLUDED.ndcg10, "
+                    "active = EXCLUDED.active",
+                    (
+                        model_id,
+                        str(entry.get("version") or ""),
+                        float(entry.get("ndcg10") or 0.0),
+                        bool(entry.get("active")),
+                    ),
+                )
+            return dict(entry, model_id=model_id)
+        finally:
+            conn.close()
+
+    def list_model_registry_entries(self) -> list[dict[str, Any]]:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT model_id, version, ndcg10, active, created_at "
+                    "FROM model_registry_entries ORDER BY created_at DESC"
+                ).fetchall()
+            return [
+                {
+                    "model_id": row[0],
+                    "version": row[1],
+                    "ndcg10": float(row[2]),
+                    "active": bool(row[3]),
+                    "created_at": row[4].isoformat() if row[4] else None,
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def activate_model(self, model_id: str) -> dict[str, Any] | None:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT 1 FROM model_registry_entries WHERE model_id = %s", (str(model_id),)
+                ).fetchone()
+                if row is None:
+                    return None
+                conn.execute("UPDATE model_registry_entries SET active = FALSE")
+                conn.execute(
+                    "UPDATE model_registry_entries SET active = TRUE WHERE model_id = %s",
+                    (str(model_id),),
+                )
+            return {"model_id": str(model_id), "active": True}
+        finally:
+            conn.close()
+
+    def record_cost(
+        self, usd: float, *, action: str = "llm", user_id: str | None = None
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id) if user_id else None
+        cost_id = str(uuid.uuid4())
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO admin_costs (cost_id, user_id, action, usd) VALUES (%s, %s, %s, %s)",
+                    (cost_id, normalized, str(action), round(float(usd), 6)),
+                )
+            return {"cost_id": cost_id, "usd": round(float(usd), 6), "action": action}
+        finally:
+            conn.close()
+
+    def monthly_cost_total(self) -> float:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT COALESCE(SUM(usd), 0) FROM admin_costs "
+                    "WHERE created_at >= date_trunc('month', now())"
+                ).fetchone()
+            return round(float(row[0]), 6) if row else 0.0
+        finally:
+            conn.close()
+
+    def cost_summary(self) -> dict[str, Any]:
+        conn = self._admin_conn()
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT action, SUM(usd), COUNT(*) FROM admin_costs "
+                    "WHERE created_at >= date_trunc('month', now()) GROUP BY action"
+                ).fetchall()
+            by_action = {str(row[0]): round(float(row[1]), 6) for row in rows}
+            return {
+                "period": datetime.now(timezone.utc).strftime("%Y-%m"),
+                "total_usd": round(sum(by_action.values()), 6),
+                "by_action": by_action,
+                "entries": sum(int(row[2]) for row in rows),
+            }
         finally:
             conn.close()
 
