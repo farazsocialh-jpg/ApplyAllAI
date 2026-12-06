@@ -8,3 +8,8 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+.pytest_cache/

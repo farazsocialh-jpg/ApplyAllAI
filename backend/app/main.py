@@ -121,66 +121,43 @@ def _http_unauthorized(message: str) -> Exception:
     return HTTPException(status_code=401, detail=message)
 
 
-def _require_auth(request: Any) -> str:
-    """Resolve the caller from an access JWT or the static API token.
-
-    JWT wins. When neither a token nor ``API_AUTH_TOKEN`` is configured (local
-    dev and tests), callers share the stable ``user:anonymous`` identity so the
-    existing unauthenticated discovery flow keeps working.
-    """
-    header = str(request.headers.get("authorization", "")).strip()
-    token = ""
-    if header.lower().startswith("bearer "):
-        token = header[7:].strip()
-        if token:
-            payload = decode_jwt(token, expected_type="access")
-            if payload and payload.get("sub"):
-                return f"user:{payload['sub']}"
-
-    configured = os.environ.get("API_AUTH_TOKEN", "").strip()
-    if configured:
-        if token and hmac.compare_digest(token, configured):
-            return "api:configured"
-        raise _http_unauthorized("authentication required")
-    return "user:anonymous"
 def _caller_scope(caller_id: str) -> str:
     """Stable, non-reversible tenant key used for ETags and idempotency."""
     return hashlib.sha256(caller_id.encode("utf-8")).hexdigest()[:16]
 
 
 def _require_auth(request: Request) -> str:
-    """Authenticate a Bearer token and return an opaque caller identifier.
+    """Resolve the caller from an access JWT or the static API token.
 
-    ``API_AUTH_TOKEN`` is required in production and optional in local/dev; when
-    it is unset outside production requests fall back to a per-IP caller so
-    ETags and rate limits are still isolated.  Raw tokens are never logged or
-    returned.
+    A valid access JWT wins and maps to ``user:<sub>``, which is what the Android
+    client sends after ``/auth/login``.  Otherwise the request must carry
+    ``API_AUTH_TOKEN``, which is required in production.  When no token is
+    configured outside production, callers fall back to a per-IP ``dev:``
+    identity so the unauthenticated local discovery flow keeps working.
+
+    This is the only definition; an earlier duplicate used to shadow it and
+    silently disabled JWT authentication.
     """
-    from fastapi import HTTPException  # lazy
-
-    expected = os.environ.get("API_AUTH_TOKEN")
-    production = os.environ.get("APP_ENV", "").strip().lower() == "production"
-    authorization = request.headers.get("authorization", "")
+    authorization = str(request.headers.get("authorization", "")).strip()
     scheme, separator, supplied = authorization.partition(" ")
-    supplied = supplied.strip()
-    authenticated = (
-        bool(separator)
-        and scheme.lower() == "bearer"
-        and bool(supplied)
-        and bool(expected)
-        and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
-    )
-    if authenticated:
-        return "token:" + _caller_scope(supplied)
-    if expected is None and not production:
-        client = getattr(request, "client", None)
-        host = getattr(client, "host", None) or "anonymous"
-        return "dev:" + _caller_scope(str(host))
-    raise HTTPException(
-        status_code=401,
-        detail="missing or invalid bearer token",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    token = supplied.strip() if separator and scheme.lower() == "bearer" else ""
+
+    if token:
+        payload = decode_jwt(token, expected_type="access")
+        if payload and payload.get("sub"):
+            return f"user:{payload['sub']}"
+
+    expected = os.environ.get("API_AUTH_TOKEN", "").strip()
+    production = os.environ.get("APP_ENV", "").strip().lower() == "production"
+    if expected:
+        if token and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+            return "token:" + _caller_scope(token)
+        raise _http_unauthorized("missing or invalid bearer token")
+    if production:
+        raise _http_unauthorized("missing or invalid bearer token")
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) or "anonymous"
+    return "dev:" + _caller_scope(str(host))
 
 
 def _enforce_rate_limit(caller_id: str) -> None:
@@ -417,8 +394,6 @@ def create_app() -> Any:
         )
 
     @app.post("/api/v1/discovery/scan")
-    async def discovery_scan(request: Request, connector: str, board: str) -> dict[str, Any]:
-        caller = _require_auth(request)
     async def discovery_scan(
         request: Request,
         connector: str,
@@ -452,6 +427,21 @@ def create_app() -> Any:
         except SSRFError as exc:
             raise HTTPException(status_code=400, detail="source_url rejected") from exc
         return {"allowed": True}
+
+    # Prefix compatibility: the Android client, Docker healthcheck, tests and
+    # the OpenAPI docs all use /api/v1, while Spec Appendix A1 documents /v1.
+    # Expose every API route under both prefixes from its single definition.
+    from fastapi.routing import APIRoute  # lazy, like the rest of FastAPI
+
+    for route in list(app.router.routes):
+        if isinstance(route, APIRoute) and route.path.startswith("/api/v1/"):
+            app.add_api_route(
+                "/v1/" + route.path[len("/api/v1/") :],
+                route.endpoint,
+                methods=sorted(route.methods),
+                status_code=route.status_code,
+                include_in_schema=False,
+            )
 
     return app
 
