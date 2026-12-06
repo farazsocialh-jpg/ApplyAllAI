@@ -38,9 +38,21 @@ jobs:
           python3 -m pip install --quiet \
             fastapi 'pydantic>=2' httpx 'psycopg[binary]' pyjwt argon2-cffi \
             python-multipart pytest
+      - name: Install backend dependencies
+        # Install every dependency declared in backend/pyproject.toml (not just
+        # pytest) so a broken FastAPI/auth/route import fails CI immediately
+        # instead of being skipped via pytest.importorskip.
+        run: python3 -m pip install --quiet -e backend
 
       - name: Run backend tests
         run: python3 -m pytest -q backend
+
+      - name: Verify FastAPI app and route tests are live
+        # Fails loudly if the API app cannot be built or the route tests were
+        # skipped for a missing dependency instead of silently passing.
+        run: |
+          python3 -c "from backend.app.main import create_app; assert create_app() is not None"
+          python3 -m pytest -q backend/tests/test_api_security.py backend/tests/test_auth_and_outbox.py backend/tests/test_wired_routes.py backend/tests/test_schema_pack.py -rs
 
       - name: Run core tests
         run: ./gradlew :core:test --no-daemon

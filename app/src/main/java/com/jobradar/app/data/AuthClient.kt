@@ -4,20 +4,36 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonPrimitive
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Result of one backend authentication call. Tokens are never logged. */
 sealed interface AuthResult {
-    data class Success(val userId: String, val accessToken: String) : AuthResult
+    data class Success(
+        val accessToken: String,
+        val refreshToken: String = "",
+        val userId: String = "",
+    ) : AuthResult
+
     data class Failure(val error: String) : AuthResult
 }
 
+/**
+ * Backend authentication client (register / login / refresh) using only platform
+ * APIs, mirroring [CvImportClient]. Persists the access + refresh tokens to the
+ * shared "radar" preferences so [CvImportClient.authToken] and the discovery
+ * clients pick them up.
+ */
 object AuthClient {
-    const val REFRESH_TOKEN_KEY = "api_refresh_token"
+
+    const val REFRESH_TOKEN_PREFS_KEY = "api_refresh_token"
+
+    private const val REGISTER_ENDPOINT = "/api/v1/auth/register"
+    private const val LOGIN_ENDPOINT = "/api/v1/auth/login"
+    private const val REFRESH_ENDPOINT = "/api/v1/auth/refresh"
 
     suspend fun authenticate(
         preferences: SharedPreferences,
@@ -25,53 +41,49 @@ object AuthClient {
         email: String,
         password: String,
         fullName: String,
-        allowHttp: Boolean,
+        allowHttp: Boolean = false,
     ): AuthResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)
-        val endpoint = if (register) "/api/v1/auth/register" else "/api/v1/auth/login"
-        val parsedUrl = runCatching { URL("$base$endpoint") }.getOrNull()
+        val endpoint = if (register) REGISTER_ENDPOINT else LOGIN_ENDPOINT
+        val parsedUrl = runCatching { URL(base + endpoint) }.getOrNull()
         if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
             return@withContext AuthResult.Failure(
                 if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
             )
         }
-        val payload = buildJsonObject {
-            put("email", email.trim())
-            put("password", password)
-            if (register) put("full_name", fullName.trim())
-        }.toString()
-
         var connection: HttpURLConnection? = null
         try {
             connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
-                readTimeout = 15_000
+                readTimeout = 20_000
                 doInput = true
                 doOutput = true
                 useCaches = false
                 instanceFollowRedirects = false
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 auth")
             }
-            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val body = if (register) {
+                """{"email":${jsonStr(email)},"password":${jsonStr(password)},"full_name":${jsonStr(fullName)}}"""
+            } else {
+                """{"email":${jsonStr(email)},"password":${jsonStr(password)}}"""
+            }
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext AuthResult.Failure("Authentication failed (HTTP $code).")
+            val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            val result = parseAuthResponse(code, responseBody)
+            if (result is AuthResult.Success) {
+                preferences.edit()
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
+                    .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .apply()
             }
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            val obj = Json.parseToJsonElement(body).jsonObject
-            val access = (obj["access_token"] as? JsonPrimitive)?.content?.trim().orEmpty()
-            val refresh = (obj["refresh_token"] as? JsonPrimitive)?.content?.trim().orEmpty()
-            val userId = (obj["user_id"] as? JsonPrimitive)?.content?.trim().orEmpty()
-            if (access.isBlank()) return@withContext AuthResult.Failure("Missing access token in response.")
-            preferences.edit()
-                .putString(CvImportClient.TOKEN_PREFS_KEY, access)
-                .putString(REFRESH_TOKEN_KEY, refresh)
-                .apply()
-            AuthResult.Success(userId, access)
+            result
         } catch (_: Exception) {
-            AuthResult.Failure("Could not reach auth service.")
+            AuthResult.Failure("Could not reach the authentication service.")
         } finally {
             connection?.disconnect()
         }
@@ -113,4 +125,79 @@ object AuthClient {
             connection?.disconnect()
         }
     }
+    /** Exchange a stored refresh token for a new access/refresh pair. */
+    suspend fun refresh(preferences: SharedPreferences, allowHttp: Boolean = false): AuthResult =
+        withContext(Dispatchers.IO) {
+            val refreshToken = preferences.getString(REFRESH_TOKEN_PREFS_KEY, null)?.trim().orEmpty()
+            if (refreshToken.isBlank()) return@withContext AuthResult.Failure("No refresh token stored.")
+            val base = CvImportClient.baseUrl(preferences)
+            val parsedUrl = runCatching { URL(base + REFRESH_ENDPOINT) }.getOrNull()
+            if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
+                return@withContext AuthResult.Failure(
+                    if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
+                )
+            }
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 20_000
+                    doInput = true
+                    doOutput = true
+                    useCaches = false
+                    instanceFollowRedirects = false
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 auth")
+                }
+                connection.outputStream.use {
+                    it.write("""{"refresh_token":${jsonStr(refreshToken)}}""".toByteArray(Charsets.UTF_8))
+                }
+                val code = connection.responseCode
+                val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                    ?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+                if (code !in 200..299) {
+                    return@withContext AuthResult.Failure("Token refresh failed (HTTP $code).")
+                }
+                val root = Json.parseToJsonElement(responseBody).jsonObject
+                val accessToken = root["access_token"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val newRefresh = root["refresh_token"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { refreshToken }
+                if (accessToken.isBlank()) return@withContext AuthResult.Failure("Backend did not return an access token.")
+                preferences.edit()
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, accessToken)
+                    .putString(REFRESH_TOKEN_PREFS_KEY, newRefresh)
+                    .apply()
+                AuthResult.Success(accessToken, newRefresh)
+            } catch (_: Exception) {
+                AuthResult.Failure("Could not reach the authentication service.")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+
+    /**
+     * Map a register/login HTTP response onto [AuthResult]. Pure so the status
+     * and body handling is unit-testable without a device or a server.
+     */
+    internal fun parseAuthResponse(code: Int, body: String): AuthResult {
+        if (code !in 200..299) {
+            val msg = runCatching {
+                Json.parseToJsonElement(body).jsonObject["detail"]?.jsonPrimitive?.content
+            }.getOrNull()
+            return AuthResult.Failure(msg ?: "Authentication failed (HTTP $code).")
+        }
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return AuthResult.Failure("Backend returned an unreadable response.")
+        val accessToken = root["access_token"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val refreshToken = root["refresh_token"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val userId = root["user_id"]?.jsonPrimitive?.content?.trim().orEmpty()
+        if (accessToken.isBlank()) {
+            return AuthResult.Failure("Backend did not return an access token.")
+        }
+        return AuthResult.Success(accessToken, refreshToken, userId)
+    }
+
+    private fun jsonStr(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 }

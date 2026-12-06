@@ -39,17 +39,17 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox_events ORDER BY createdAt ASC")
     suspend fun all(): List<OutboxEventEntity>
 
-    @Query("SELECT * FROM outbox_events WHERE syncedAt IS NULL ORDER BY createdAt ASC")
-    suspend fun pending(): List<OutboxEventEntity>
-
-    @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE eventId IN (:eventIds)")
-    suspend fun markIdsSynced(eventIds: List<String>, syncedAt: Long)
-
     @Query("SELECT COUNT(*) FROM outbox_events WHERE syncedAt IS NULL")
     suspend fun countPending(): Int
 
+    @Query("SELECT * FROM outbox_events WHERE syncedAt IS NULL ORDER BY createdAt ASC")
+    suspend fun pending(): List<OutboxEventEntity>
+
     @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE syncedAt IS NULL")
     suspend fun markSynced(syncedAt: Long)
+
+    @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE eventId = :eventId AND syncedAt IS NULL")
+    suspend fun markSynced(eventId: String, syncedAt: Long)
 
     @Query("DELETE FROM outbox_events")
     suspend fun clear()
@@ -520,6 +520,8 @@ class OutboxRepository(private val dao: OutboxDao) {
 
     suspend fun pendingCount(): Int = dao.countPending()
 
+    suspend fun pendingEvents(): List<OutboxEventEntity> = dao.pending()
+
     /**
      * Local-only reconciliation for this Android increment: the events have
      * already been folded into the in-memory feedback state by [loadFeedback],
@@ -528,6 +530,14 @@ class OutboxRepository(private val dao: OutboxDao) {
      * + server ack before clearing syncedAt.
      */
     suspend fun reconcileLocally() = dao.markSynced(System.currentTimeMillis())
+
+    /**
+     * Mark exactly the event ids the server acknowledged. Anything it did not
+     * ack stays pending, so a partial replay is retried instead of lost.
+     */
+    suspend fun markSynced(eventIds: Collection<String>, syncedAt: Long = System.currentTimeMillis()) {
+        eventIds.forEach { eventId -> dao.markSynced(eventId, syncedAt) }
+    }
 
     suspend fun clear() = dao.clear()
 }

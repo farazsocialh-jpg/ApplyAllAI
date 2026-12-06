@@ -16,6 +16,15 @@ from backend.app.services.discovery import (
 PUBLIC_IP = "93.184.216.34"
 
 
+def pytest_configure(config):
+    """Silence only fastapi's third-party TestClient/httpx deprecation note."""
+    config.addinivalue_line(
+        "filterwarnings",
+        "ignore:Using `httpx` with `starlette.testclient` is deprecated"
+        ":starlette.exceptions.StarletteDeprecationWarning",
+    )
+
+
 class RecordingResolver:
     """DNS resolver stub returning a public address for every hostname."""
 

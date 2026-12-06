@@ -135,6 +135,15 @@ class AuthStore:
             with self._lock:
                 self._revoked_jti.add(str(payload["jti"]))
 
+    def delete_user(self, user_id: str) -> bool:
+        """Remove an account record; tenant data is purged by the tenant store."""
+        with self._lock:
+            for email_hash, user in list(self._users_by_email_hash.items()):
+                if user.user_id == user_id:
+                    self._users_by_email_hash.pop(email_hash, None)
+                    return True
+        return False
+
 
 class PostgresAuthStore:
     def __init__(self, dsn: str) -> None:
@@ -250,6 +259,18 @@ class PostgresAuthStore:
                     )
             finally:
                 conn.close()
+
+    def delete_user(self, user_id: str) -> bool:
+        """Delete the account; tenant tables cascade from ``users``."""
+        conn = self._connect()
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "DELETE FROM users WHERE user_id::text = %s", (str(user_id),)
+                )
+            return bool(result.rowcount)
+        finally:
+            conn.close()
 
 
 def create_auth_store():

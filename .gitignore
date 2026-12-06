@@ -10,3 +10,8 @@ captures/
 .cxx/
 __pycache__/
 *.pyc
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
