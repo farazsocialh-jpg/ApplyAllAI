@@ -1,3 +1,14 @@
+"""Modular FastAPI application.
+
+FastAPI is imported lazily inside ``create_app()`` so the pure helpers and the
+service modules remain importable in a minimal environment (only pydantic and
+pytest installed).  Deploy with::
+
+    uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+
+Logging never includes CV text, names, e-mails, phone numbers or filenames.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -260,15 +271,6 @@ def create_app() -> Any:
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
 
-    @app.get("/api/v1/admin/health-summary")
-    async def admin_health_summary(_caller: str = Depends(_require_auth)) -> dict[str, Any]:
-        return {
-            "status": "ok",
-            "service": "applyallai-backend",
-            "exploration_ratio": 0.10,
-            "psi_rollback_threshold": 0.25,
-        }
-
     @app.post("/api/v1/auth/register", status_code=201)
     async def auth_register(request: Request) -> dict[str, Any]:
         payload = await json_object(request)
@@ -434,7 +436,7 @@ def create_app() -> Any:
         try:
             result = scan(connector, board)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail="invalid board")
+            raise HTTPException(status_code=400, detail="invalid board") from exc
         tenant_store.save_feed(caller, [item.as_dict() for item in result.listings])
         return result.as_dict()
 
