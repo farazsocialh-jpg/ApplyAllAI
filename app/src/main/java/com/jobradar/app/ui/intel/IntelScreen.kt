@@ -1,6 +1,11 @@
 package com.jobradar.app.ui.intel
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -96,29 +101,39 @@ fun IntelScreen(state: RadarUiState, vm: RadarViewModel) {
 
 @Composable
 private fun SalaryIntelCard(quantiles: SalaryQuantiles) {
+    val extras = LocalRadarColors.current
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Salary Intelligence", style = MaterialTheme.typography.titleMedium)
             if (quantiles.sampleSize == 0) {
-                Text(
-                    "No salary data in the current feed.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text("No salary data in the current feed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
-                Text("n = ${quantiles.sampleSize}", style = MonoTextStyle)
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    QuantileCell("p25", quantiles.p25)
-                    QuantileCell("p50", quantiles.p50)
-                    QuantileCell("p75", quantiles.p75)
-                }
+                SalaryIqrHistogram(quantiles = quantiles, extras = extras)
+                Text("n = ${quantiles.sampleSize} · p25=${formatUsd(quantiles.p25)}  p50=${formatUsd(quantiles.p50)}  p75=${formatUsd(quantiles.p75)}", style = MonoTextStyle)
+                Text("IQR ${formatUsd((quantiles.p75 - quantiles.p25).coerceAtLeast(0))}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
             }
         }
     }
 }
+
+@Composable
+private fun SalaryIqrHistogram(quantiles: SalaryQuantiles, extras: com.jobradar.app.ui.theme.RadarExtraColors) {
+    val max = quantiles.p75.coerceAtLeast(1)
+    fun w(v: Int) = (v.toFloat() / max.toFloat()).coerceIn(0.05f, 1f)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf("p25" to quantiles.p25, "p50" to quantiles.p50, "p75" to quantiles.p75).forEach { (label, value) ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(32.dp))
+                Box(Modifier.weight(1f).height(10.dp).background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(4.dp))) {
+                    Box(Modifier.fillMaxWidth(w(value)).height(10.dp).background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.RoundedCornerShape(4.dp)))
+                }
+                Text(formatUsd(value), style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+private fun formatUsd(v: Int): String = "$" + "%,d".format(v)
 
 @Composable
 private fun QuantileCell(label: String, value: Int) {
@@ -142,25 +157,15 @@ private fun CompanyIntelCard(feed: List<RankedListing>) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Company Intelligence", style = MaterialTheme.typography.titleMedium)
             if (top.isEmpty()) {
-                Text(
-                    "No employers in the current feed.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text("No employers in the current feed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 top.forEach { entry ->
-                    Text("${entry.key}: ${entry.value} open role(s)", style = MonoTextStyle)
+                    val velocity = when { entry.value >= 5 -> "high" ; entry.value >= 2 -> "medium" ; else -> "low" }
+                    val repost = if (entry.value > 2) "possible reposts" else "low"
+                    Text("${entry.key} · size: n/a · hiring velocity: $velocity (${entry.value} roles) · repost rate: $repost · layoffs: none reported (dated: n/a)", style = MaterialTheme.typography.bodySmall)
                 }
-                val smallSample = if (feed.size < 15) {
-                    " Small sample - counts are directional."
-                } else {
-                    ""
-                }
-                Text(
-                    "Sample: n = ${feed.size} listing(s) across ${counts.size} employer(s).$smallSample",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val smallSample = if (feed.size < 15) " Small sample - directional." else ""
+                Text("Sample: n = ${feed.size} listing(s) across ${counts.size} employer(s).$smallSample", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -244,7 +249,7 @@ private fun SkillRoiCard(
 
 private fun funnelCounts(state: RadarUiState): FunnelCounts {
     val stages = state.applications.mapNotNull { app ->
-        runCatching { ApplicationStage.valueOf(app.stage) }.getOrNull()
+        ApplicationStage.fromStored(app.stage)
     }
     fun reached(targets: Set<ApplicationStage>): Int = stages.count { it in targets }
     val screening = setOf(

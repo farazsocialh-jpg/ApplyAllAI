@@ -55,6 +55,99 @@ interface OutboxDao {
     suspend fun clear()
 }
 
+/** Cached discovery listings for offline/cold-start Radar feed. */
+@Entity(tableName = "listing_cache")
+data class ListingCacheEntity(
+    @PrimaryKey val id: String,
+    val version: Long = 1L,
+    val title: String,
+    val employer: String,
+    val location: String,
+    val remote: Boolean,
+    val employmentType: String,
+    val salaryMin: Int? = null,
+    val salaryMax: Int? = null,
+    val description: String,
+    val skillsCsv: String = "",
+    val postedHoursAgo: Double = 0.0,
+    val sourceTier: Int = 1,
+    val sourceLabel: String = "",
+    val applyUrl: String,
+    val visaSponsorship: Boolean = true,
+    val requiresLicense: Boolean = false,
+    val requiresClearance: Boolean = false,
+    val languageRequirement: String? = null,
+    val trustEmployer: String = "UNKNOWN",
+    val trustListing: String = "UNVERIFIED",
+    val trustActivity: String = "STALE",
+    val cachedAt: Long = System.currentTimeMillis(),
+) {
+    fun toListing(): Listing = Listing(
+        id = id,
+        version = version,
+        title = title,
+        employer = employer,
+        location = location,
+        remote = remote,
+        employmentType = employmentType,
+        salaryMin = salaryMin,
+        salaryMax = salaryMax,
+        description = description,
+        skills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() },
+        postedHoursAgo = postedHoursAgo,
+        sourceTier = sourceTier,
+        sourceLabel = sourceLabel,
+        applyUrl = applyUrl,
+        visaSponsorship = visaSponsorship,
+        requiresLicense = requiresLicense,
+        requiresClearance = requiresClearance,
+        languageRequirement = languageRequirement,
+        trust = com.jobradar.core.trust.TrustDraft(
+            employer = runCatching { com.jobradar.core.trust.EmployerLegitimacy.valueOf(trustEmployer) }.getOrDefault(com.jobradar.core.trust.EmployerLegitimacy.UNKNOWN),
+            listing = runCatching { com.jobradar.core.trust.ListingAuthenticity.valueOf(trustListing) }.getOrDefault(com.jobradar.core.trust.ListingAuthenticity.UNVERIFIED),
+            activity = runCatching { com.jobradar.core.trust.RecruitmentActivity.valueOf(trustActivity) }.getOrDefault(com.jobradar.core.trust.RecruitmentActivity.STALE),
+            evidence = listOf("Cached feed"),
+        ),
+    )
+
+    companion object {
+        fun fromListing(l: Listing): ListingCacheEntity = ListingCacheEntity(
+            id = l.id,
+            version = l.version,
+            title = l.title,
+            employer = l.employer,
+            location = l.location,
+            remote = l.remote,
+            employmentType = l.employmentType,
+            salaryMin = l.salaryMin,
+            salaryMax = l.salaryMax,
+            description = l.description,
+            skillsCsv = l.skills.joinToString(","),
+            postedHoursAgo = l.postedHoursAgo,
+            sourceTier = l.sourceTier,
+            sourceLabel = l.sourceLabel,
+            applyUrl = l.applyUrl,
+            visaSponsorship = l.visaSponsorship,
+            requiresLicense = l.requiresLicense,
+            requiresClearance = l.requiresClearance,
+            languageRequirement = l.languageRequirement,
+            trustEmployer = l.trust.employer.name,
+            trustListing = l.trust.listing.name,
+            trustActivity = l.trust.activity.name,
+        )
+    }
+}
+
+@Dao
+interface ListingCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<ListingCacheEntity>)
+    @Query("SELECT * FROM listing_cache ORDER BY cachedAt DESC")
+    suspend fun all(): List<ListingCacheEntity>
+    @Query("DELETE FROM listing_cache")
+    suspend fun clear()
+}
+
 @Database(
     entities = [
         OutboxEventEntity::class,
@@ -71,8 +164,9 @@ interface OutboxDao {
         OfferEntity::class,
         HiringContactEntity::class,
         InboxSignalEntity::class,
+        ListingCacheEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -90,6 +184,7 @@ abstract class RadarDatabase : RoomDatabase() {
     abstract fun offerDao(): OfferDao
     abstract fun hiringContactDao(): HiringContactDao
     abstract fun inboxSignalDao(): InboxSignalDao
+    abstract fun listingCacheDao(): ListingCacheDao
 
     companion object {
         /** v1 shipped only the outbox; v2 added the profile/copy/snapshot tables. */
@@ -259,13 +354,44 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS listing_cache (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "version INTEGER NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "employer TEXT NOT NULL, " +
+                        "location TEXT NOT NULL, " +
+                        "remote INTEGER NOT NULL, " +
+                        "employmentType TEXT NOT NULL, " +
+                        "salaryMin INTEGER, " +
+                        "salaryMax INTEGER, " +
+                        "description TEXT NOT NULL, " +
+                        "skillsCsv TEXT NOT NULL, " +
+                        "postedHoursAgo REAL NOT NULL, " +
+                        "sourceTier INTEGER NOT NULL, " +
+                        "sourceLabel TEXT NOT NULL, " +
+                        "applyUrl TEXT NOT NULL, " +
+                        "visaSponsorship INTEGER NOT NULL, " +
+                        "requiresLicense INTEGER NOT NULL, " +
+                        "requiresClearance INTEGER NOT NULL, " +
+                        "languageRequirement TEXT, " +
+                        "trustEmployer TEXT NOT NULL, " +
+                        "trustListing TEXT NOT NULL, " +
+                        "trustActivity TEXT NOT NULL, " +
+                        "cachedAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
         fun build(context: Context): RadarDatabase {
             val app = context.applicationContext
             System.loadLibrary("sqlcipher")
             val passphrase = DbKeyStore.passphrase(app)
             val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
             val builder = Room.databaseBuilder(app, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             if (encryptionReady) {
                 builder.openHelperFactory(
                     SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)),
@@ -331,6 +457,7 @@ object OutboxTypes {
     const val REPORT = "report"
     const val APPLICATION_COMPLETED = "application_completed"
     const val APPLICATION_SKIPPED = "application_skipped"
+    const val APPLICATION_RETURNED = "application_returned"
     const val APPLICATION_STAGE = "application_stage"
     const val FOLLOW_UP_DUE = "follow_up_due"
     const val BROKEN_LINK = "broken_link"

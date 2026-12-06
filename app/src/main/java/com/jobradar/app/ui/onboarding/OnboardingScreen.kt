@@ -63,6 +63,8 @@ private val stepTitles = listOf(
     "Suggested Persona",
     "Baseline Audit",
     "Preferences",
+    "Notifications",
+    "Billing",
     "Radar",
 )
 
@@ -106,6 +108,8 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
                 5 -> PersonaSuggestionStep(state, draft, vm)
                 6 -> AuditStep(state)
                 7 -> PreferencesStep(draft, vm)
+                8 -> NotificationsStep(draft, vm)
+                9 -> BillingStep(vm)
                 else -> InitialFeedStep(state)
             }
             Box(Modifier.height(4.dp))
@@ -857,27 +861,31 @@ private fun AuditStep(state: RadarUiState) {
 
 @Composable
 private fun PreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
-    StepTitle("Preferences & permissions", "Notifications are opt-in. Quiet hours are enforced before any First-Mover alert.")
-    Toggle("Radar notifications (First-Mover threshold)", draft.notifications) { value ->
-        vm.setNotifications(value)
-    }
+    StepTitle("Preferences", "Set alert threshold and quiet hours. Email/inbox intelligence stays off by default.")
     Text("First-Mover alert threshold: ${(draft.firstMoverThreshold * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
     Slider(
         value = draft.firstMoverThreshold,
         onValueChange = { value -> vm.updateOnboarding { it.copy(firstMoverThreshold = value.coerceIn(0.7f, 0.95f)) } },
         valueRange = 0.7f..0.95f,
     )
-    Toggle("Quiet hours", draft.quietHours) { value ->
-        vm.updateOnboarding { it.copy(quietHours = value) }
-    }
-    Toggle("Email intelligence is off", draft.emailIntelOff) { value ->
-        vm.updateOnboarding { it.copy(emailIntelOff = value) }
-    }
-    Text(
-        "Reading your inbox for recruiter signals is a Phase 4 opt-in; it stays off here.",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Toggle("Quiet hours", draft.quietHours) { value -> vm.updateOnboarding { it.copy(quietHours = value) } }
+    Toggle("Email intelligence is off", draft.emailIntelOff) { value -> vm.updateOnboarding { it.copy(emailIntelOff = value) } }
+}
+
+@Composable
+private fun NotificationsStep(draft: OnboardingDraft, vm: RadarViewModel) {
+    StepTitle("Notifications (Step 9)", "Opt in to alerts. POST_NOTIFICATIONS permission is requested when enabled.")
+    Toggle("Enable notifications", draft.notifications) { value -> vm.setNotifications(value) }
+    Text("Categories: First-Mover Alerts, Follow-Up Nudges, Interview Reminders, Sync Status.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Quiet hours: ${if (draft.quietHours) "22:00–07:00" else "off"} (set in Preferences).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun BillingStep(vm: RadarViewModel) {
+    StepTitle("Billing (Step 10)", "Optional Google Play Billing verification hook.")
+    Text("Premium unlock uses Play Billing; verification calls POST /api/v1/billing/verify-play.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = { vm.verifyPlayBilling("pending-purchase-token") }) { Text("Verify Play purchase (hook)") }
+    Text("No purchase is made in this build; this wires the verification call.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

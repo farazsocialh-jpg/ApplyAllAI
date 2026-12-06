@@ -33,8 +33,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -103,6 +105,27 @@ fun RadarFeedScreen(
             label = { Text("Search title or employer") },
             singleLine = true,
         )
+
+        // Cold-start recovery (Tier 3): paste a job URL when feed is empty.
+        if (state.feed.isEmpty()) {
+            var pastedUrl by remember { mutableStateOf("") }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = pastedUrl,
+                    onValueChange = { pastedUrl = it },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Paste a job URL (Tier 3)") },
+                    singleLine = true,
+                )
+                TextButton(onClick = { if (pastedUrl.isNotBlank()) { vm.addPastedJobUrl(pastedUrl); pastedUrl = "" } }) { Text("Add") }
+            }
+            Text(
+                "Cold-start: broaden radius/adjacent roles, or paste a job URL to start tracking.",
+                style = MaterialTheme.typography.labelSmall,
+                color = extras.muted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            )
+        }
 
         LazyRow(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),

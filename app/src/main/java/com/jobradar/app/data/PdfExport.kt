@@ -345,6 +345,13 @@ private class PageWriter(private val template: AtsTemplate) {
         y = drawWrapped(text, bodyPaint, left = MARGIN + 12f, maxWidth = CONTENT_WIDTH - 12f) + 4f
     }
 
+    /** Link text with URL-safe character wrapping (avoids overflow on long URLs). */
+    fun link(label: String, url: String) {
+        ensure(bodyPaint.textSize * 1.6f)
+        val text = if (label.isBlank()) url else "$label: $url"
+        y = drawWrappedUrl(text, mutedPaint) + 2f
+    }
+
     fun space(value: Float) {
         y += value
     }
@@ -402,6 +409,65 @@ private class PageWriter(private val template: AtsTemplate) {
                 ensure(paint.textSize * 1.6f)
                 cursor = y + paint.textSize
                 line = word
+            } else {
+                line = candidate
+            }
+        }
+        if (line.isNotEmpty()) {
+            canvas.drawText(line, left, cursor, paint)
+            cursor += paint.textSize * 1.35f
+        }
+        y = cursor - paint.textSize
+        return cursor
+    }
+
+    /**
+     * Wraps URL-like text allowing breaks after '/', '?', '&', '=', '-', '_', '.' so long
+     * links do not overflow the content width (fix for broken URL wrapping).
+     */
+    private fun drawWrappedUrl(
+        text: String,
+        paint: Paint,
+        left: Float = MARGIN,
+        maxWidth: Float = CONTENT_WIDTH,
+    ): Float {
+        var cursor = y + paint.textSize
+        val tokens = text.split(Regex("""(?<=[/\?&=\-_.])|(?=\s)""")).filter { it.isNotEmpty() }
+        var line = ""
+        fun flush() {
+            if (line.isNotEmpty()) {
+                canvas.drawText(line, left, cursor, paint)
+                cursor += paint.textSize * 1.35f
+                y = cursor - paint.textSize
+                ensure(paint.textSize * 1.6f)
+                cursor = y + paint.textSize
+                line = ""
+            }
+        }
+        tokens.forEach { token ->
+            val t = token.trimEnd()
+            if (t.isEmpty()) return@forEach
+            if (paint.measureText(t) > maxWidth) {
+                flush()
+                var remaining = t
+                while (remaining.isNotEmpty()) {
+                    val fit = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+                    val chunk = remaining.substring(0, fit)
+                    canvas.drawText(chunk, left, cursor, paint)
+                    remaining = remaining.substring(chunk.length)
+                    cursor += paint.textSize * 1.35f
+                    y = cursor - paint.textSize
+                    if (remaining.isNotEmpty()) {
+                        ensure(paint.textSize * 1.6f)
+                        cursor = y + paint.textSize
+                    }
+                }
+                return@forEach
+            }
+            val candidate = if (line.isEmpty()) t else "$line$t"
+            if (paint.measureText(candidate) > maxWidth && line.isNotEmpty()) {
+                flush()
+                line = t.trimStart()
             } else {
                 line = candidate
             }

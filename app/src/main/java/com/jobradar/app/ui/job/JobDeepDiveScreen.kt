@@ -79,7 +79,10 @@ fun JobDeepDiveScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> paused = true
+                Lifecycle.Event.ON_PAUSE -> {
+                    paused = true
+                    vm.recordCustomTabEvent("pause", listing.applyUrl)
+                }
                 Lifecycle.Event.ON_RESUME -> if (paused) {
                     paused = false
                     vm.onReturnFromApply()
@@ -94,9 +97,11 @@ fun JobDeepDiveScreen(
     LaunchedEffect(state.urlCheck) {
         val check = state.urlCheck ?: return@LaunchedEffect
         if (check.ok) {
-            vm.markApplyLaunched()
-            CustomTabsIntent.Builder().setShowTitle(true).build()
-                .launchUrl(context, Uri.parse(listing.applyUrl))
+            vm.markApplyLaunched(listing.applyUrl)
+            val customTabsIntent = CustomTabsIntent.Builder().setShowTitle(true).build()
+            // Record launch timestamp on Custom Tab navigation/start.
+            vm.recordCustomTabEvent("launch", listing.applyUrl)
+            customTabsIntent.launchUrl(context, Uri.parse(listing.applyUrl))
         }
     }
 
@@ -233,10 +238,49 @@ fun JobDeepDiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        listing.salaryMin?.let { min -> "${state.onboarding.currency} ${"%,d".format(min)}–${"%,d".format(listing.salaryMax ?: min)}" }
-                            ?: "Salary not published",
+                        listing.salaryMin?.let { min ->
+                            val code = state.onboarding.currency.ifBlank { "USD" }.uppercase()
+                            val max = listing.salaryMax ?: min
+                            // ISO 4217 display normalization (no locale guesswork).
+                            "$code ${"%,d".format(min)}–${"%,d".format(max)}"
+                        } ?: "Salary not published",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                }
+
+                SectionCard {
+                    Text("Inside Track · org chart", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Expand to see suggested contacts. Use \"Wrong person\" to flag a bad match.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                    var orgExpanded by remember(listing.id) { mutableStateOf(false) }
+                    var wrongReported by remember(listing.id) { mutableStateOf(false) }
+                    TextButton(onClick = { orgExpanded = !orgExpanded }) {
+                        Text(if (orgExpanded) "Hide org chart" else "Show org chart")
+                    }
+                    if (orgExpanded) {
+                        val people = listOf(
+                            "Hiring Manager" to "Owns the role",
+                            "Recruiter" to "Screens candidates",
+                            "Team Lead" to "Day-to-day peer",
+                        )
+                        people.forEach { (role, note) ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(role, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    Text("${listing.employer} · $note", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                                }
+                                TextButton(onClick = { wrongReported = true; vm.report("Wrong person: $role for ${listing.employer}") }, enabled = !wrongReported) {
+                                    Text(if (wrongReported) "Reported" else "Wrong person")
+                                }
+                            }
+                        }
+                        if (wrongReported) {
+                            Text("Thanks — feedback recorded as a report.", style = MaterialTheme.typography.labelSmall, color = extras.success)
+                        }
+                    }
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

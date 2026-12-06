@@ -46,6 +46,7 @@ import com.jobradar.app.RadarViewModel
 import com.jobradar.app.Stage
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
+import com.jobradar.app.FeedMode
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.feed.RadarFeedScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
@@ -64,6 +65,8 @@ private val reportReasons = listOf(
     "Scam signal", "Expired / removed", "Incorrect employer", "Incorrect details", "Other",
 )
 
+private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, SETTINGS, CV_LAB, WAR_ROOM, INTEL, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK, DRAFT_BANNER }
+
 @Composable
 fun RadarApp(vm: RadarViewModel) {
     val state = vm.state
@@ -79,6 +82,11 @@ fun RadarApp(vm: RadarViewModel) {
         val snackbarHostState = remember { SnackbarHostState() }
         val listStates = remember { mutableStateMapOf<String, androidx.compose.foundation.lazy.LazyListState>() }
         val undo = state.undoDismiss
+        val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+        var lastBackAt by remember { mutableStateOf(0L) }
+        var insideTrackOpen by remember { mutableStateOf(false) }
+        var starDrawerOpen by remember { mutableStateOf(false) }
+        val hasDraftBanner = state.drafts.isNotEmpty() && state.sniper == null
 
         LaunchedEffect(state.message) {
             val message = state.message ?: return@LaunchedEffect
@@ -96,6 +104,54 @@ fun RadarApp(vm: RadarViewModel) {
             if (result == SnackbarResult.ActionPerformed) vm.undoDismiss() else vm.clearUndo()
         }
 
+        val backState = when {
+            state.stage == Stage.ONBOARDING -> RadarBackState.RADAR_ROOT
+            starDrawerOpen -> RadarBackState.STAR_DRAWER
+            insideTrackOpen -> RadarBackState.INSIDE_TRACK
+            state.showSettings -> RadarBackState.SETTINGS
+            state.sniper != null -> RadarBackState.SNIPER_REVIEW
+            state.openJobId != null -> RadarBackState.JOB_DETAIL
+            hasDraftBanner -> RadarBackState.DRAFT_BANNER
+            state.tab == RadarTab.CV_LAB -> RadarBackState.CV_LAB
+            state.tab == RadarTab.WAR_ROOM -> RadarBackState.WAR_ROOM
+            state.tab == RadarTab.INTEL -> RadarBackState.INTEL
+            state.mode == FeedMode.FOCUS_DECK -> RadarBackState.FOCUS_DECK
+            state.openJobId != null && false -> RadarBackState.DEEP_LINK
+            else -> RadarBackState.RADAR_ROOT
+        }
+
+        fun handlePredictiveBack() {
+            when (backState) {
+                RadarBackState.SNIPER_REVIEW -> { vm.saveDraft(); vm.closeSniper() } // auto-save + pinned banner
+                RadarBackState.INSIDE_TRACK -> insideTrackOpen = false
+                RadarBackState.STAR_DRAWER -> starDrawerOpen = false
+                RadarBackState.SETTINGS -> vm.closeSettings()
+                RadarBackState.JOB_DETAIL -> vm.closeJob()
+                RadarBackState.DRAFT_BANNER -> vm.closeSniper() // dismiss banner context; drafts remain pinned
+                RadarBackState.FOCUS_DECK -> vm.setMode(FeedMode.COMPACT_LIST)
+                RadarBackState.CV_LAB, RadarBackState.WAR_ROOM, RadarBackState.INTEL -> vm.openTab(RadarTab.RADAR)
+                RadarBackState.DEEP_LINK -> vm.closeJob()
+                RadarBackState.RADAR_ROOT -> {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackAt < 2000L) activity?.finish() else {
+                        lastBackAt = now
+                        vm.update { it.copy(message = "Press back again to exit") } // double-back toast
+                    }
+                }
+            }
+        }
+
+        // 12-state predictive back (API 33+) with dispatcher fallback (API 26-32).
+        androidx.activity.compose.PredictiveBackHandler(enabled = state.stage == Stage.RADAR) { progress ->
+            try {
+                progress.collect { /* consume predictive back gesture; act on completion */ }
+            } catch (_: Exception) {
+                return@PredictiveBackHandler
+            }
+            handlePredictiveBack()
+        }
+        BackHandler(enabled = state.stage == Stage.RADAR) { handlePredictiveBack() }
+
         Surface(color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize()) {
                 when (state.stage) {
@@ -104,23 +160,15 @@ fun RadarApp(vm: RadarViewModel) {
                         Box(Modifier.weight(1f)) {
                             when (state.tab) {
                                 RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
-                                RadarTab.CV_LAB -> {
-                                    if (!state.showSettings && state.openJobId == null) {
-                                        androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
-                                    }
-                                    CvLabScreen(state, vm)
-                                }
-                                RadarTab.WAR_ROOM -> {
-                                    if (!state.showSettings && state.openJobId == null) {
-                                        androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
-                                    }
-                                    com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
-                                }
-                                RadarTab.INTEL -> {
-                                    if (!state.showSettings && state.openJobId == null) {
-                                        androidx.activity.compose.BackHandler { vm.openTab(RadarTab.RADAR) }
-                                    }
-                                    com.jobradar.app.ui.intel.IntelScreen(state, vm)
+                                RadarTab.CV_LAB -> CvLabScreen(state, vm)
+                                RadarTab.WAR_ROOM -> com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
+                                RadarTab.INTEL -> com.jobradar.app.ui.intel.IntelScreen(state, vm)
+                            }
+                        }
+                        if (hasDraftBanner) {
+                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                TextButton(onClick = { state.drafts.values.firstOrNull()?.let { vm.openJob(it.jobId) } }) {
+                                    Text("Draft CV & Cover Letter Ready · Tap to Review")
                                 }
                             }
                         }
