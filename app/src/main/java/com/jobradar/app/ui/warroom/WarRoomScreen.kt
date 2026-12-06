@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -76,11 +77,11 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
     var engagementHours by remember { mutableFloatStateOf(10f) }
 
     val filtered = state.applications.filter { app ->
-        val stage = runCatching { ApplicationStage.valueOf(app.stage) }.getOrNull()
+        val stage = ApplicationStage.fromStored(app.stage)
         when (filter) {
             "All" -> true
             "Active" -> stage != null && !stage.isTerminal
-            "Applied" -> app.stage == ApplicationStage.APPLIED.name || app.stage == ApplicationStage.ACKNOWLEDGED.name
+            "Applied" -> app.stage == ApplicationStage.APPLIED.name
             "Interview" -> app.stage == ApplicationStage.INTERVIEW.name || app.stage == ApplicationStage.ASSESSMENT.name || app.stage == ApplicationStage.FINAL_INTERVIEW.name
             "Offer" -> app.stage == ApplicationStage.OFFER.name || app.stage == ApplicationStage.NEGOTIATION.name
             "Closed" -> stage?.isTerminal == true
@@ -133,6 +134,8 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
                     onEngagementChange = { engagementHours = it },
                 )
             }
+            item { WeeklyTimeBlockGrid() }
+            item { NetIncomeSimulatorCard() }
             items(filtered, key = { it.applicationId }) { app ->
                 ApplicationCard(app = app, onClick = { selectedAppId = app.applicationId })
             }
@@ -172,6 +175,48 @@ private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
             if (app.nextFollowUpAt != null) {
                 Text("Follow-up: ${formatFollowUp(app.nextFollowUpAt)}", style = MonoTextStyle)
             }
+        }
+    }
+}
+
+@Composable
+private fun WeeklyTimeBlockGrid() {
+    val extras = LocalRadarColors.current
+    val days = listOf("Mon","Tue","Wed","Thu","Fri")
+    // simple deterministic block model (no new state persistence needed)
+    val blocks = remember { mutableStateOf(days.associateWith { mutableListOf("09:00-11:00 Focus", "14:00-16:00 Interviews") }) }
+    Card(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Mon–Fri weekly time-block grid", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            days.forEach { day ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(day, style = MonoTextStyle, modifier = Modifier.width(44.dp))
+                    Text(blocks.value[day]?.joinToString(" · ") ?: "—", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                }
+            }
+            // conflict review card
+            val conflict = blocks.value.values.flatten().groupingBy { it }.eachCount().any { it.value > 1 }
+            val msg = if (conflict) "Conflict: overlapping blocks detected. Resolve before committing." else "No conflicts detected."
+            Text(msg, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = if (conflict) extras.warning else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun NetIncomeSimulatorCard() {
+    var rate by remember { mutableStateOf("80") }
+    var hours by remember { mutableStateOf("20") }
+    var tax by remember { mutableStateOf("25") }
+    val gross = (rate.toDoubleOrNull() ?: 0.0) * (hours.toDoubleOrNull() ?: 0.0) * 4.3
+    val net = gross * (1.0 - ((tax.toDoubleOrNull() ?: 0.0) / 100.0))
+    Card(Modifier.fillMaxWidth(), shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp), elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Net Income Simulator", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+            OutlinedTextField(value = rate, onValueChange = { rate = it }, label = { Text("Hourly rate") }, singleLine = true)
+            OutlinedTextField(value = hours, onValueChange = { hours = it }, label = { Text("Hours / week") }, singleLine = true)
+            OutlinedTextField(value = tax, onValueChange = { tax = it }, label = { Text("Tax %") }, singleLine = true)
+            Text("Est. monthly net: ${"%,.0f".format(net)}", style = MonoTextStyle)
+            Text("Estimate only; excludes expenses/benefits.", style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -369,7 +414,7 @@ private fun ApplicationDetailSheet(
         // Stage stepper
         item {
             Text("Stage Stepper", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            val currentStage = runCatching { ApplicationStage.valueOf(app.stage) }.getOrNull()
+            val currentStage = ApplicationStage.fromStored(app.stage)
             Text("Current: ${currentStage?.label ?: app.stage}")
             val allowed = if (currentStage != null) WarRoomTransitions.allowedTransitions(currentStage) else emptySet()
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

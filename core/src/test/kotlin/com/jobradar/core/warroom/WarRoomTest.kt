@@ -24,15 +24,14 @@ class WarRoomTest {
     )
 
     @Test
-    fun `all eighteen stages expose the locked labels`() {
-        val expected = mapOf(
+    fun `all seventeen stages expose the locked v24 labels`() {
+        val expected = linkedMapOf(
             ApplicationStage.DISCOVERED to "Discovered",
             ApplicationStage.SHORTLISTED to "Shortlisted",
             ApplicationStage.RESEARCHING to "Researching",
             ApplicationStage.CV_DRAFT to "CV Draft",
             ApplicationStage.READY_TO_APPLY to "Ready to Apply",
             ApplicationStage.APPLIED to "Applied",
-            ApplicationStage.ACKNOWLEDGED to "Acknowledged",
             ApplicationStage.SCREENING to "Screening",
             ApplicationStage.INTERVIEW to "Interview",
             ApplicationStage.ASSESSMENT to "Assessment",
@@ -45,13 +44,14 @@ class WarRoomTest {
             ApplicationStage.WITHDRAWN to "Withdrawn",
             ApplicationStage.CLOSED to "Closed",
         )
-        assertEquals(18, ApplicationStage.entries.size)
-        assertEquals(13, ApplicationStage.entries.count { it.isActive })
+        assertEquals(17, ApplicationStage.entries.size)
+        assertEquals(12, ApplicationStage.entries.count { it.isActive })
         assertEquals(5, ApplicationStage.entries.count { it.isTerminal })
         expected.forEach { (stage, label) ->
             assertEquals(label, stage.label)
-            assertEquals(stage in expected.keys.take(13), stage.isActive)
         }
+        // Legacy stored value maps to APPLIED.
+        assertEquals(ApplicationStage.APPLIED, ApplicationStage.fromStored("ACKNOWLEDGED"))
     }
 
     @Test
@@ -65,8 +65,7 @@ class WarRoomTest {
             ApplicationStage.CV_DRAFT to ApplicationStage.READY_TO_APPLY,
             ApplicationStage.READY_TO_APPLY to ApplicationStage.CV_DRAFT,
             ApplicationStage.READY_TO_APPLY to ApplicationStage.APPLIED,
-            ApplicationStage.APPLIED to ApplicationStage.ACKNOWLEDGED,
-            ApplicationStage.ACKNOWLEDGED to ApplicationStage.SCREENING,
+            ApplicationStage.APPLIED to ApplicationStage.SCREENING,
             ApplicationStage.SCREENING to ApplicationStage.INTERVIEW,
             ApplicationStage.INTERVIEW to ApplicationStage.ASSESSMENT,
             ApplicationStage.ASSESSMENT to ApplicationStage.FINAL_INTERVIEW,

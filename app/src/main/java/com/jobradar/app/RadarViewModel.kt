@@ -26,6 +26,7 @@ import com.jobradar.app.data.CvImportResult
 import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
+import com.jobradar.app.data.AuthClient
 import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
@@ -141,12 +142,12 @@ fun shouldFireFirstMoverAlert(
     return true
 }
 
-/** Due 4-day nudges only apply to APPLIED / ACKNOWLEDGED applications. */
+/** Due 4-day nudges only apply to APPLIED applications (v2.4 17-state lifecycle). */
 fun dueFollowUps(applications: List<ApplicationEntity>, nowMs: Long): List<ApplicationEntity> =
     applications
         .filter { application ->
             val stage = application.stage.asStage()
-            stage in setOf(ApplicationStage.APPLIED, ApplicationStage.ACKNOWLEDGED) &&
+            stage == ApplicationStage.APPLIED &&
                 application.nextFollowUpAt != null &&
                 application.nextFollowUpAt <= nowMs
         }
@@ -241,7 +242,7 @@ private object OnboardingStore {
         val raw = preferences.getString(KEY, null) ?: return@runCatching null
         val obj = Json.parseToJsonElement(raw).jsonObject
         OnboardingDraft(
-            step = obj.int("step").coerceIn(0, 8),
+            step = obj.int("step").coerceIn(0, 10),
             fullName = obj.string("fullName").orEmpty(),
             email = obj.string("email").orEmpty(),
             targetTitles = obj.string("targetTitles").orEmpty(),
@@ -512,7 +513,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun update(transform: (RadarUiState) -> RadarUiState) {
+    fun update(transform: (RadarUiState) -> RadarUiState) {
         val before = state
         val next = transform(before)
         state = next
@@ -541,7 +542,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         updateOnboarding { it.copy(notifications = enabled) }
     }
 
-    fun goToStep(step: Int) = updateOnboarding { it.copy(step = step.coerceIn(0, 8)) }
+    fun goToStep(step: Int) = updateOnboarding { it.copy(step = step.coerceIn(0, 10)) }
 
     fun backStep() {
         if (state.onboarding.parseStatus == "parsing") return
@@ -624,11 +625,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             3 -> if (canContinue()) goToStep(4)
-            4 -> prepareProfile()
-            5 -> confirmProfile()
+            4 -> prepareProfile()          // -> step 5
+            5 -> confirmProfile()          // -> step 6
             6 -> goToStep(7)
-            7 -> goToStep(8)
-            8 -> enterRadar()
+            7 -> goToStep(8)               // preferences -> notifications (Step 9)
+            8 -> goToStep(9)               // notifications -> billing
+            9 -> goToStep(10)              // billing -> radar/cold start
+            10 -> enterRadar()
             else -> if (canContinue()) goToStep(step + 1)
         }
     }
@@ -823,9 +826,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * set, but the profile no longer treats a hand-written persona as the market.
      */
     private fun demandSkills(persona: Persona): List<String> {
-        // The indexed set for this increment is the labelled demo feed. Scoring must
-        // not change when the user dismisses a card, so use the full fixture set.
-        val listings = DemoData.listings
+        // Use live/cached discovery listings (no DemoData feed dependency).
+        val listings = state.liveListings
         val market = listings
             .flatMap { it.skills }
             .map { it.trim().lowercase() }
@@ -1019,11 +1021,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enterRadar() {
+        // Cold-start recovery: try cached/live discovery; never depend on DemoData.
+        refreshLiveFeed()
         update {
             val next = it.copy(stage = Stage.RADAR, onboarding = it.onboarding.copy(step = 0))
             refreshFeed(next)
         }
-        update { it.copy(message = "Radar ready · demo listings, not real postings") }
+        update {
+            val msg = if (it.feed.isEmpty()) {
+                "Radar ready · no feed yet. Broaden radius/roles or paste a Tier 3 job URL."
+            } else "Radar ready"
+            it.copy(message = msg)
+        }
     }
 
     // ---------------------------------------------------------------------- feed
@@ -1031,7 +1040,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private fun refreshFeed(current: RadarUiState): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
-        val sourceListings = current.liveListings.ifEmpty { DemoData.listings }
+        val sourceListings = when {
+            current.liveListings.isNotEmpty() -> current.liveListings
+            else -> emptyList() // no DemoData dependency for Radar; use cache/paste URL recovery
+        }
         val listings = sourceListings.filter { it.id !in active }
         val feed = RadarRanker.rank(
             listings = listings,
@@ -1158,13 +1170,39 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun markApplyLaunched() = update { it.copy(awaitingApplyReturn = true, urlCheck = null) }
+    private var applyLaunchAtMs: Long = 0L
+    private var applyReadyMarked: Boolean = false
 
-    /** Called when the app resumes after the Custom Tab; ask if they applied. */
+    fun markApplyLaunched(url: String? = null) {
+        applyLaunchAtMs = System.currentTimeMillis()
+        applyReadyMarked = state.urlCheck?.ok == true
+        update { it.copy(awaitingApplyReturn = true, urlCheck = null) }
+    }
+
+    /** Record Custom Tab lifecycle/navigation event (launch/pause). */
+    fun recordCustomTabEvent(event: String, url: String? = null) {
+        if ((event == "launch" || event == "pause") && applyLaunchAtMs == 0L) {
+            applyLaunchAtMs = System.currentTimeMillis()
+        }
+    }
+
+    /** Called when the app resumes after the Custom Tab; ask only if dwell >=20s or Ready to Apply. */
     fun onReturnFromApply() {
         val jobId = state.openJobId ?: return
         if (!state.awaitingApplyReturn) return
+        val dwellMs = if (applyLaunchAtMs > 0L) System.currentTimeMillis() - applyLaunchAtMs else 0L
+        val shouldPrompt = dwellMs >= 20_000L || applyReadyMarked
+        applyLaunchAtMs = 0L
+        applyReadyMarked = false
+        if (!shouldPrompt) {
+            update { it.copy(awaitingApplyReturn = false) }
+            return
+        }
         update { it.copy(awaitingApplyReturn = false, applyReturnPrompt = jobId) }
+        viewModelScope.launch {
+            outbox.append(OutboxTypes.APPLICATION_RETURNED, jobId)
+            scheduleOutboxSync()
+        }
     }
 
     fun completeApplication(completed: Boolean) {
@@ -2067,6 +2105,32 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Predictive back / close before applying: keep the draft and pin a banner. */
+    fun saveDraft() {
+        val sniper = state.sniper ?: return
+        val ranked = state.ranked(sniper.jobId) ?: return
+        val master = state.masterVersionId ?: state.currentVersionId ?: "unversioned"
+        val entity = com.jobradar.app.data.CvDraftEntity(
+            jobId = sniper.jobId,
+            jobTitle = ranked.listing.title,
+            jobVersion = sniper.jobVersion,
+            masterVersionId = master,
+            applyUrl = ranked.listing.applyUrl,
+            fitBefore = sniper.fitBefore,
+            fitAfter = sniper.fitAfter,
+            sniperJson = "{}",
+            createdAt = System.currentTimeMillis(),
+        )
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { store.saveDraft(entity) }
+            update {
+                it.copy(
+                    drafts = it.drafts + (sniper.jobId to com.jobradar.app.data.CvDraftInfo(sniper.jobId, ranked.listing.title, sniper.fitAfter, entity.createdAt, "{}")),
+                    message = "Draft saved · Draft CV & Cover Letter Ready · Tap to Review",
+                )
+            }
+        }
+    }
+
     fun closeSniper() {
         val sniper = state.sniper ?: return
         val touched = sniper.summaryDecision != ReviewDecision.PROPOSED ||
@@ -2251,7 +2315,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val signal = withContext(Dispatchers.IO) { store.inboxSignalById(signalId) } ?: return@launch
             if (signal.status != InboxSignalStatus.PENDING) return@launch
-            val target = runCatching { ApplicationStage.valueOf(signal.suggestedStage) }.getOrNull()
+            val target = ApplicationStage.fromStored(signal.suggestedStage)
             withContext(Dispatchers.IO) {
                 store.saveInboxSignal(signal.copy(status = InboxSignalStatus.CONFIRMED))
             }
@@ -2286,8 +2350,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         "REJECTION", "REJECTED" -> ApplicationStage.REJECTED
         "WITHDRAWAL", "WITHDRAWN" -> ApplicationStage.WITHDRAWN
         "ACKNOWLEDGEMENT", "ACKNOWLEDGED", "APPLICATION_RECEIVED" ->
-            ApplicationStage.ACKNOWLEDGED
-        else -> ApplicationStage.ACKNOWLEDGED
+            ApplicationStage.APPLIED
+        else -> ApplicationStage.APPLIED
     }
 
     fun saveApplicationNotes(applicationId: String, notes: String) {
@@ -2520,7 +2584,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun followUpFor(stage: ApplicationStage, now: Long): Long? = when (stage) {
-        ApplicationStage.APPLIED, ApplicationStage.ACKNOWLEDGED -> now + FOLLOW_UP_WINDOW_MS
+        ApplicationStage.APPLIED -> now + FOLLOW_UP_WINDOW_MS
         else -> null
     }
 
@@ -2799,8 +2863,53 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         update {
             it.copy(
                 apiAuthToken = clean,
-                message = if (clean.isBlank()) "API token cleared" else "API token saved",
+                message = if (clean.isBlank()) "Backend token cleared" else "Backend token saved",
             )
+        }
+    }
+
+    /** Google Play Billing hook: verifies purchase token with backend endpoint. */
+    fun verifyPlayBilling(purchaseToken: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                AuthClient.verifyPlayPurchase(preferences, purchaseToken, CvImportClient.isDebuggable(getApplication()))
+            }
+            update { it.copy(message = result) }
+        }
+    }
+
+    /** Cold-start recovery: paste a Tier 3 job URL and add to feed. */
+    fun addPastedJobUrl(url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http")) {
+            update { it.copy(message = "Paste a valid job URL (https://...)") }
+            return
+        }
+        val listing = com.jobradar.app.data.Listing(
+            id = "pasted-${trimmed.hashCode()}",
+            title = "Pasted role",
+            employer = "Pasted URL",
+            location = "Unknown",
+            remote = false,
+            employmentType = "Full-Time",
+            salaryMin = null,
+            salaryMax = null,
+            description = "User-provided Tier 3 job URL. Open to review and apply.",
+            skills = emptyList(),
+            postedHoursAgo = 0.0,
+            sourceTier = 3,
+            sourceLabel = "Pasted URL",
+            applyUrl = trimmed,
+            trust = com.jobradar.core.trust.TrustDraft(
+                employer = com.jobradar.core.trust.EmployerLegitimacy.UNKNOWN,
+                listing = com.jobradar.core.trust.ListingAuthenticity.UNVERIFIED,
+                activity = com.jobradar.core.trust.RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
+                evidence = listOf("User pasted URL (Tier 3)"),
+            ),
+        )
+        update {
+            val merged = (listOf(listing) + it.liveListings).distinctBy { l -> l.id }
+            refreshFeed(it.copy(liveListings = merged, message = "Added pasted job URL to Radar"))
         }
     }
 
@@ -2859,29 +2968,46 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Pull the tenant feed from the backend and swap the Radar from demo to live
-     * jobs. First-Mover alerts are re-checked once fresh listings land.
+     * Pull the tenant feed from the backend (and Room cache for cold start) into Radar.
+     * No DemoData dependency.
      */
     private fun refreshLiveFeed() {
+        if (state.discoveryInFlight) return
         viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
+            if (cached.isNotEmpty()) {
+                update { refreshFeed(it.copy(liveListings = cached)) }
+            }
+            if (state.apiAuthToken.isBlank()) {
+                if (cached.isEmpty()) update { it.copy(message = "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL.") }
+                return@launch
+            }
+            update { it.copy(discoveryInFlight = true) }
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             when (val res = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
                 is com.jobradar.app.data.DiscoveryResult.Success -> {
-                    update { cur ->
+                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(res.listings) } }
+                    update {
                         refreshFeed(
-                            cur.copy(
-                                liveListings = res.listings.ifEmpty { cur.liveListings },
-                                message = if (res.listings.isEmpty()) {
-                                    cur.message
-                                } else {
-                                    "Live feed · ${res.listings.size} backend listing(s)"
+                            it.copy(
+                                liveListings = if (res.listings.isEmpty()) it.liveListings else res.listings,
+                                discoveryInFlight = false,
+                                message = when {
+                                    res.listings.isNotEmpty() -> "Live feed · ${res.listings.size} listing(s)"
+                                    it.liveListings.isEmpty() -> "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
+                                    else -> it.message
                                 },
                             ),
                         )
                     }
                     checkFirstMoverAlerts()
                 }
-                is com.jobradar.app.data.DiscoveryResult.Failure -> update { it.copy(message = res.error) }
+                is com.jobradar.app.data.DiscoveryResult.Failure -> update {
+                    it.copy(
+                        discoveryInFlight = false,
+                        message = if (it.liveListings.isEmpty()) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL." else res.error,
+                    )
+                }
             }
         }
     }

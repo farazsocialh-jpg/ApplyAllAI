@@ -94,6 +94,7 @@ object ClaimExtractor {
         Regex("""\bpower[\s-]*bi\b""", RegexOption.IGNORE_CASE) to ("Power BI" to "powerbi"),
     )
 
+    // 500-entry LRU cache for extracted claims (Fact-Diff v2 pre-check hot path).
     private val CACHE: MutableMap<String, List<ExtractedClaim>> = java.util.Collections.synchronizedMap(
         object : LinkedHashMap<String, List<ExtractedClaim>>(256, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ExtractedClaim>>?): Boolean =

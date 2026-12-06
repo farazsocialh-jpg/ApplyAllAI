@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Spec preference step: notifications are opt-in, so ask for the runtime grant. */
+    /** Spec preference step: notifications are opt-in, so ask for the runtime grant (Step 9). */
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val granted = ContextCompat.checkSelfPermission(
@@ -40,5 +40,11 @@ class MainActivity : ComponentActivity() {
         if (!granted && optedIn) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    /** Call from onboarding Step 9 to request POST_NOTIFICATIONS inline. */
+    fun requestNotificationsPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }

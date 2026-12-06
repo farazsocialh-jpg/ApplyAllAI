@@ -76,4 +76,41 @@ object AuthClient {
             connection?.disconnect()
         }
     }
+
+    suspend fun verifyPlayPurchase(
+        preferences: SharedPreferences,
+        purchaseToken: String,
+        allowHttp: Boolean,
+    ): String = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL("$base/api/v1/billing/verify-play") }.getOrNull()
+        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
+            return@withContext "Billing verify unavailable: invalid API base URL."
+        }
+        val token = CvImportClient.authToken(preferences)
+        if (token.isBlank()) return@withContext "Sign in before verifying billing."
+        val payload = buildJsonObject { put("purchase_token", purchaseToken) }.toString()
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                doInput = true
+                doOutput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            if (code in 200..299) "Play purchase verification requested." else "Billing verify failed (HTTP $code)."
+        } catch (_: Exception) {
+            "Could not reach billing service."
+        } finally {
+            connection?.disconnect()
+        }
+    }
 }
