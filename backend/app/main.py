@@ -208,7 +208,30 @@ def _http_unauthorized(message: str) -> Exception:
     """Create an HTTPException lazily without importing fastapi at module load."""
     from fastapi import HTTPException  # lazy
 
-    return HTTPException(status_code=401, detail=message)
+    return HTTPException(
+        status_code=401,
+        detail=message,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _require_auth(request: Request) -> str:
+    """Authenticate a Bearer access JWT, or the static service token.
+
+    JWTs are verified with :func:`decode_jwt`. ``API_AUTH_TOKEN`` is consulted
+    only when configured, for service-to-service and local tooling use. Missing
+    or invalid credentials always yield 401.
+    """
+    header = str(request.headers.get("authorization", "")).strip()
+    token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if token:
+        payload = decode_jwt(token, expected_type="access")
+        if payload and payload.get("sub"):
+            return f"user:{payload['sub']}"
+        configured = os.environ.get("API_AUTH_TOKEN", "").strip()
+        if configured and hmac.compare_digest(token, configured):
+            return "token:" + _caller_scope(token)
+    raise _http_unauthorized("missing or invalid bearer token")
 
 
 def _caller_scope(caller_id: str) -> str:

@@ -33,6 +33,11 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Install backend test dependencies
+        run: |
+          python3 -m pip install --quiet \
+            fastapi 'pydantic>=2' httpx 'psycopg[binary]' pyjwt argon2-cffi \
+            python-multipart pytest
       - name: Install backend dependencies
         # Install every dependency declared in backend/pyproject.toml (not just
         # pytest) so a broken FastAPI/auth/route import fails CI immediately

@@ -15,7 +15,6 @@ enum class ApplicationStage(val label: String, val isTerminal: Boolean = false) 
     CV_DRAFT("CV Draft"),
     READY_TO_APPLY("Ready to Apply"),
     APPLIED("Applied"),
-    ACKNOWLEDGED("Acknowledged"),
     SCREENING("Screening"),
     INTERVIEW("Interview"),
     ASSESSMENT("Assessment"),
@@ -30,6 +29,15 @@ enum class ApplicationStage(val label: String, val isTerminal: Boolean = false) 
     ;
 
     val isActive: Boolean get() = !isTerminal
+
+    companion object {
+        /** v2.4: 17-state lifecycle. Legacy ACKNOWLEDGED maps to APPLIED. */
+        fun fromStored(value: String): ApplicationStage? =
+            when (value) {
+                "ACKNOWLEDGED" -> APPLIED
+                else -> entries.firstOrNull { it.name == value }
+            }
+    }
 }
 
 /**
@@ -75,10 +83,6 @@ object WarRoomTransitions {
             ApplicationStage.APPLIED,
         ),
         ApplicationStage.APPLIED to setOf(
-            ApplicationStage.ACKNOWLEDGED,
-            ApplicationStage.SCREENING,
-        ),
-        ApplicationStage.ACKNOWLEDGED to setOf(
             ApplicationStage.SCREENING,
             ApplicationStage.INTERVIEW,
         ),
