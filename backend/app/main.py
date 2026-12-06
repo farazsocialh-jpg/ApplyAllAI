@@ -22,6 +22,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
+from . import schemas
 from .auth import AuthStore, create_auth_store, decode_jwt
 from .db import TenantStore, create_tenant_store
 from .http_helpers import (
@@ -581,6 +582,40 @@ def create_app() -> Any:
         if status is None:
             raise HTTPException(status_code=404, detail="no deletion request for this caller")
         return status
+
+    @app.post("/api/v1/applications/{application_id}/transitions")
+    async def application_transition(
+        application_id: str,
+        request: Request,
+        _caller: str = Depends(_require_auth),
+    ) -> Any:
+        """Validate one of the 18 Spec application stages (RFC 7807 on reject)."""
+        payload = await json_object(request)
+        try:
+            from_stage = schemas.ApplicationStage(str(payload.get("from_stage") or ""))
+            to_stage = schemas.ApplicationStage(str(payload.get("to_stage") or ""))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="from_stage and to_stage must be valid application stages",
+            ) from exc
+        try:
+            schemas.validate_stage_transition(from_stage, to_stage)
+        except schemas.InvalidStageTransition as exc:
+            from fastapi.responses import JSONResponse  # lazy, like the rest of FastAPI
+
+            return JSONResponse(
+                status_code=409,
+                content=exc.as_problem(instance=request.url.path),
+                media_type=schemas.PROBLEM_JSON_CONTENT_TYPE,
+            )
+        return {
+            "application_id": application_id,
+            "from_stage": from_stage.value,
+            "to_stage": to_stage.value,
+            "valid": True,
+            "allowed_transitions": list(schemas.allowed_stage_transitions(to_stage)),
+        }
 
     @app.post("/api/v1/ats/parse-check")
     async def ats_parse_check(
