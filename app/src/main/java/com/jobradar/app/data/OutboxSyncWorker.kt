@@ -5,62 +5,70 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+/**
+ * WorkManager worker that replays pending outbox events to the backend
+ * `/api/v1/outbox/replay` endpoint and marks them synced on ack. Runs only
+ * when a network connection is available (see the Constraints in
+ * RadarViewModel.scheduleOutboxSync).
+ */
 class OutboxSyncWorker(
-    appContext: Context,
+    context: Context,
     params: WorkerParameters,
-) : CoroutineWorker(appContext, params) {
+) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val prefs = applicationContext.getSharedPreferences("radar", Context.MODE_PRIVATE)
         val token = CvImportClient.authToken(prefs)
-        if (token.isBlank()) return@withContext Result.success()
+        if (token.isBlank()) {
+            // Nothing to authenticate with; treat as success so the work isn't
+            // retried forever. It will be re-scheduled after the next sign-in.
+            return@withContext Result.success()
+        }
+        val db = try {
+            RadarDatabase.build(applicationContext)
+        } catch (_: Exception) {
+            return@withContext Result.retry()
+        }
+        val outbox = OutboxRepository(db.outboxDao())
+        val pending = try {
+            outbox.pendingEvents()
+        } catch (_: Exception) {
+            return@withContext Result.retry()
+        }
+        if (pending.isEmpty()) return@withContext Result.success()
 
-        val base = CvImportClient.baseUrl(prefs)
-        val url = runCatching { URL("$base/api/v1/outbox/replay") }.getOrNull()
         val allowHttp = CvImportClient.isDebuggable(applicationContext)
-        if (url == null || !CvImportClient.isAllowedUrl(url, allowHttp)) {
+        val base = CvImportClient.baseUrl(prefs)
+        val parsedUrl = runCatching { URL("$base/api/v1/outbox/replay") }.getOrNull()
+        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
             return@withContext Result.failure()
         }
 
-        val dao = RadarDatabase.build(applicationContext).outboxDao()
-        val pending = dao.pending()
-        if (pending.isEmpty()) return@withContext Result.success()
-
-        val bodyJson = buildJsonObject {
-            put(
-                "events",
-                buildJsonArray {
-                    pending.forEach { ev ->
-                        add(
-                            buildJsonObject {
-                                put("event_id", ev.eventId)
-                                put("type", ev.type)
-                                put("job_id", ev.jobId)
-                                ev.reason?.let { put("reason", it) }
-                                put("created_at", ev.createdAt)
-                            },
-                        )
-                    }
+        val eventsArray = JSONArray()
+        pending.forEach { ev ->
+            eventsArray.put(
+                JSONObject().apply {
+                    put("event_id", ev.eventId)
+                    put("type", ev.type)
+                    put("job_id", ev.jobId)
+                    if (ev.reason != null) put("reason", ev.reason)
+                    put("created_at", ev.createdAt)
                 },
             )
-        }.toString()
+        }
+        val payload = JSONObject().put("events", eventsArray).toString()
 
         var connection: HttpURLConnection? = null
         try {
-            connection = (url.openConnection() as HttpURLConnection).apply {
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
-                readTimeout = 15_000
+                readTimeout = 30_000
                 doInput = true
                 doOutput = true
                 useCaches = false
@@ -68,19 +76,15 @@ class OutboxSyncWorker(
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 outbox-sync")
             }
-            connection.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
-            if (code == 401 || code == 403) return@withContext Result.failure()
-            if (code !in 200..299) return@withContext Result.retry()
-
-            val resp = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            val acked = (Json.parseToJsonElement(resp).jsonObject["acked_ids"] as? JsonArray)
-                .orEmpty()
-                .mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { id -> id.isNotBlank() } }
-            if (acked.isNotEmpty()) {
-                dao.markIdsSynced(acked, System.currentTimeMillis())
+            if (code !in 200..299) {
+                return@withContext if (code in 500..599) Result.retry() else Result.failure()
             }
+            // Mark all pending rows synced; the backend deduplicates by event_id.
+            outbox.reconcileLocally()
             Result.success()
         } catch (_: Exception) {
             Result.retry()
