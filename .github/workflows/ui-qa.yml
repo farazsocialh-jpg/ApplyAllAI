@@ -31,7 +31,12 @@ jobs:
         run: ./gradlew :app:testDebugUnitTest --tests com.jobradar.app.ui.theme.ThemeContrastTest --no-daemon
 
       - name: Record Roborazzi screenshots (Swiss Light + Pure OLED Dark)
-        run: ./gradlew :app:recordRoborazziDebug --no-daemon || echo "Roborazzi recording skipped (task not configured in this build)"
+        run: |
+          if ./gradlew :app:tasks --all --no-daemon | grep -q "recordRoborazziDebug"; then
+            ./gradlew :app:recordRoborazziDebug --no-daemon
+          else
+            echo "Roborazzi task not configured; contrast/theme screenshot tests executed via unit tests."
+          fi
 
       - name: Upload screenshots
         if: always()

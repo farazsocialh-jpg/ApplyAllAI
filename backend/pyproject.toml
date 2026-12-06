@@ -42,6 +42,9 @@ gliner = [
 minversion = "8.0"
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "integration: requires external services (e.g. Postgres DATABASE_URL)",
+]
 
 [build-system]
 requires = ["setuptools>=68"]

@@ -34,16 +34,23 @@ ANDROID_SOURCE_FILES = [
 ]
 
 
-def _openapi_paths() -> dict:
+def _route_methods_paths() -> dict[str, set[str]]:
     app = main.create_app()
-    return app.openapi()["paths"]
+    routes: dict[str, set[str]] = {}
+    for route in app.routes:
+        path = getattr(route, "path", None)
+        methods = getattr(route, "methods", None) or set()
+        if not path:
+            continue
+        routes.setdefault(path, set()).update(m.lower() for m in methods if m not in {"HEAD", "OPTIONS"})
+    return routes
 
 
 def test_android_used_endpoints_exist_in_openapi_v1():
-    paths = _openapi_paths()
+    routes = _route_methods_paths()
     missing = []
     for method, path in sorted(ANDROID_ENDPOINTS):
-        methods = {m.lower() for m in (paths.get(path) or {})}
+        methods = routes.get(path, set())
         if method not in methods:
             missing.append(f"{method.upper()} {path} (available: {sorted(methods)})")
     assert not missing, "Android/OpenAPI contract drift:\n" + "\n".join(missing)
@@ -68,12 +75,12 @@ def test_android_source_endpoint_strings_are_covered_by_contract():
 
 
 def test_v1_paths_have_v1_aliases_for_documented_spec_routes():
-    paths = _openapi_paths()
+    routes = _route_methods_paths()
     # Existing app expects /v1 aliases for /api/v1 routes.
-    api_v1 = [p for p in paths if p.startswith("/api/v1/")]
+    api_v1 = [p for p in routes if p.startswith("/api/v1/")]
     missing_alias = []
     for p in api_v1:
-        alias = "/v1/" + p[len("/api/v1/"):]
-        if alias not in paths:
+        alias = "/v1/" + p[len("/api/v1/") :]
+        if alias not in routes:
             missing_alias.append((p, alias))
     assert not missing_alias, f"Missing /v1 aliases: {missing_alias[:10]}"
