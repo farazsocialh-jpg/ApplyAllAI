@@ -19,6 +19,7 @@ import os
 import re
 import time
 from contextvars import ContextVar
+from datetime import datetime, timezone
 from typing import Any
 
 from .auth import AuthStore, create_auth_store, decode_jwt
@@ -37,6 +38,8 @@ from .http_helpers import (
     valid_correlation_id,
     validate_upload,
 )
+from .services import fractional, inside_track, intel, ltr, ranking
+from .services.ats_parse_check import check_docx, check_pdf
 from .services.cv_parser import CvEnsembleParser
 from .services.discovery import SPECS, scan
 
@@ -70,6 +73,63 @@ rate_limiter = SlidingWindowRateLimiter()
 _RATE_LIMIT_REQUESTS = 30
 _RATE_LIMIT_WINDOW_SECONDS = 60.0
 _ETAG_JSON = dict(sort_keys=True, separators=(",", ":"))
+
+#: Defaults for Spec settings; callers override individual keys via PATCH.
+DEFAULT_PREFERENCES: dict[str, Any] = {
+    "email_notifications": True,
+    "weekly_digest": False,
+    "live_feed_interval_minutes": 15,
+    "theme": "system",
+    "locale": "en",
+    "exploration_ratio": 0.10,
+}
+_PREFERENCE_TYPES: dict[str, type] = {
+    "email_notifications": bool,
+    "weekly_digest": bool,
+    "live_feed_interval_minutes": int,
+    "theme": str,
+    "locale": str,
+    "exploration_ratio": float,
+}
+
+#: Privacy deletion progress, keyed by opaque caller scope.  In-memory for the
+#: single-process deployment; move to Redis/Postgres for multi-worker setups.
+_DELETION_STATUS: dict[str, dict[str, Any]] = {}
+
+
+def _caller_user_id(caller: str) -> str | None:
+    """The JWT subject for an access-token caller, else None."""
+    return caller.split(":", 1)[1] if caller.startswith("user:") and ":" in caller else None
+
+
+def _float_list(value: Any) -> list[float] | None:
+    """Coerce a JSON list of numbers, returning None when malformed."""
+    if not isinstance(value, list):
+        return None
+    out: list[float] = []
+    for item in value:
+        try:
+            out.append(float(item))
+        except (TypeError, ValueError):
+            return None
+    return out
+
+
+def _contact_dict(contact: Any) -> dict[str, Any]:
+    """Serialise an Inside Track contact without leaking anything extra."""
+    return {
+        "id": contact.id,
+        "application_id": contact.application_id,
+        "name": contact.name,
+        "role_title": contact.role_title,
+        "email": contact.email,
+        "verification": contact.verification.value,
+        "verification_label": contact.verification.label,
+        "requires_caution": contact.verification.requires_caution,
+        "catch_all_domain": contact.catch_all_domain,
+        "source_note": contact.source_note,
+        "outreach_ready": contact.outreach_ready,
+    }
 
 
 def request_etag(body: Any) -> str:
@@ -427,6 +487,335 @@ def create_app() -> Any:
         except SSRFError as exc:
             raise HTTPException(status_code=400, detail="source_url rejected") from exc
         return {"allowed": True}
+
+    @app.get("/api/v1/auth/me")
+    async def auth_me(caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Identify the authenticated caller without exposing credentials."""
+        user_id = _caller_user_id(caller)
+        if user_id is not None:
+            caller_type = "user"
+        elif caller.startswith("token:"):
+            caller_type = "service_token"
+        else:
+            caller_type = "development"
+        return {
+            "authenticated": True,
+            "caller_type": caller_type,
+            "user_id": user_id,
+            "scopes": ["profile:read", "profile:write", "feed:read", "outbox:write"],
+        }
+
+    @app.get("/api/v1/settings/preferences")
+    async def get_preferences(caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        stored = tenant_store.get_preferences(caller)
+        return {**DEFAULT_PREFERENCES, **stored}
+
+    @app.patch("/api/v1/settings/preferences")
+    async def patch_preferences(
+        request: Request, caller: str = Depends(_require_auth)
+    ) -> dict[str, Any]:
+        payload = await json_object(request)
+        unknown = set(payload) - set(_PREFERENCE_TYPES)
+        if unknown:
+            raise HTTPException(
+                status_code=400, detail=f"unknown preference keys: {', '.join(sorted(unknown))}"
+            )
+        updates: dict[str, Any] = {}
+        for key, value in payload.items():
+            expected = _PREFERENCE_TYPES[key]
+            if expected is bool:
+                if not isinstance(value, bool):
+                    raise HTTPException(status_code=400, detail=f"{key} must be a boolean")
+            elif expected is int:
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    raise HTTPException(status_code=400, detail=f"{key} must be a positive integer")
+            elif expected is float:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise HTTPException(status_code=400, detail=f"{key} must be a number")
+                value = float(value)
+                if not 0.0 <= value <= 1.0:
+                    raise HTTPException(status_code=400, detail=f"{key} must be between 0 and 1")
+            elif not isinstance(value, str) or not value.strip():
+                raise HTTPException(status_code=400, detail=f"{key} must be a non-empty string")
+            updates[key] = value
+        merged = {**DEFAULT_PREFERENCES, **tenant_store.get_preferences(caller), **updates}
+        return tenant_store.save_preferences(caller, merged)
+
+    @app.get("/api/v1/privacy/export")
+    async def privacy_export(caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Export the caller's stored data (feed, outbox receipts, settings).
+
+        Binary documents in object storage are intentionally not included; they
+        are deleted by the deletion flow below and exported separately by the
+        storage worker once MinIO wiring lands.
+        """
+        return {
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+            "caller_type": "user" if _caller_user_id(caller) else "opaque",
+            "preferences": {**DEFAULT_PREFERENCES, **tenant_store.get_preferences(caller)},
+            "radar_feed": tenant_store.get_feed(caller),
+            "acked_outbox_ids": tenant_store.get_outbox_ids(caller),
+        }
+
+    @app.post("/api/v1/privacy/deletion-request", status_code=202)
+    async def privacy_deletion_request(caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Purge tenant-scoped rows and the account record for a JWT caller."""
+        scope = _caller_scope(caller)
+        requested_at = datetime.now(timezone.utc).isoformat()
+        deleted = tenant_store.delete_user_data(caller)
+        user_id = _caller_user_id(caller)
+        account_deleted = bool(user_id and auth_store.delete_user(user_id))
+        status = {
+            "status": "completed",
+            "requested_at": requested_at,
+            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "deleted": deleted,
+            "account_deleted": account_deleted,
+        }
+        _DELETION_STATUS[scope] = status
+        return status
+
+    @app.get("/api/v1/privacy/deletion-status")
+    async def privacy_deletion_status(caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        status = _DELETION_STATUS.get(_caller_scope(caller))
+        if status is None:
+            raise HTTPException(status_code=404, detail="no deletion request for this caller")
+        return status
+
+    @app.post("/api/v1/ats/parse-check")
+    async def ats_parse_check(
+        request: Request,
+        caller: str = Depends(_require_auth),
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        """Deterministic ATS round-trip check for a PDF or DOCX upload."""
+        _enforce_rate_limit(caller)
+        data = _read_upload_sync(file)
+        try:
+            validated = validate_upload(
+                filename=file.filename,
+                content_type=file.content_type,
+                data=data,
+                max_bytes=_MAX_UPLOAD_BYTES,
+            )
+        except FileValidationError as exc:
+            raise HTTPException(status_code=415, detail=str(exc)) from exc
+        result = check_pdf(data) if validated.kind == "pdf" else check_docx(data)
+        return {"kind": validated.kind, **result.as_dict()}
+
+    @app.post("/api/v1/jobs/rank")
+    async def jobs_rank(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Hybrid BM25 + dense-placeholder ranking fused with RRF (k=60)."""
+        _enforce_rate_limit(caller)
+        payload = await json_object(request)
+        query = str(payload.get("query") or "").strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="query is required")
+        jobs = payload.get("jobs")
+        if not isinstance(jobs, list) or not jobs:
+            raise HTTPException(status_code=400, detail="jobs must be a non-empty list")
+        for job in jobs:
+            if not isinstance(job, dict) or job.get("id") is None:
+                raise HTTPException(status_code=400, detail="each job needs an id")
+        feedback = payload.get("feedback") or []
+        if not isinstance(feedback, list):
+            raise HTTPException(status_code=400, detail="feedback must be a list")
+        ranked = ranking.rank_jobs(query, jobs, feedback=feedback)
+        return {
+            "query": query,
+            "results": [{"job_id": job_id, "score": round(score, 6)} for job_id, score in ranked],
+        }
+
+    def _research_contact(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        domain = str(payload.get("company_domain") or "").strip()
+        if not domain:
+            raise HTTPException(status_code=400, detail="company_domain is required")
+        name = str(payload.get("contact_name") or "").strip()
+        inferred = inside_track.infer_email_pattern(name, domain) if name else None
+        email = payload.get("email") or inferred
+        contact = inside_track.classify_contact(
+            id=str(payload.get("contact_id") or job_id),
+            application_id=job_id,
+            name=name,
+            role_title=str(payload.get("contact_role") or ""),
+            email=email,
+            source_note=str(payload.get("source_note") or "Public company domain"),
+            catch_all_domain=bool(payload.get("catch_all_domain", False)),
+            public_verified=bool(payload.get("public_verified", False)),
+            pattern_inferred=bool(payload.get("pattern_inferred", inferred is not None)),
+            smtp_deliverable=bool(payload.get("smtp_deliverable", False)),
+        )
+        return {
+            "job_id": job_id,
+            "company_domain": domain,
+            "inferred_email": inferred,
+            "contact": _contact_dict(contact),
+        }
+
+    @app.post("/api/v1/jobs/{job_id}/research")
+    async def job_research(
+        job_id: str, request: Request, _caller: str = Depends(_require_auth)
+    ) -> dict[str, Any]:
+        """Inside Track hiring-contact verification for an application."""
+        payload = await json_object(request)
+        return _research_contact(job_id, payload)
+
+    @app.get("/api/v1/companies/{company_id}/snapshot")
+    async def company_snapshot(
+        company_id: str,
+        company_domain: str = "",
+        contact_name: str = "",
+        _caller: str = Depends(_require_auth),
+    ) -> dict[str, Any]:
+        """Company-level Inside Track snapshot (no network call is made)."""
+        payload = {"company_domain": company_domain, "contact_name": contact_name}
+        snapshot = _research_contact(company_id, payload)
+        snapshot["company_id"] = company_id
+        return snapshot
+
+    @app.get("/api/v1/capacity")
+    async def capacity_get(
+        budget_hours: float = 0.0,
+        active_hours: str = "",
+        _caller: str = Depends(_require_auth),
+    ) -> dict[str, Any]:
+        """Fractional capacity with the Spec 5.2 15% admin buffer."""
+        try:
+            hours = [float(part) for part in active_hours.split(",") if part.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="active_hours must be comma-separated numbers") from exc
+        return fractional.assess_capacity(budget_hours, hours)
+
+    @app.post("/api/v1/engagements/capacity")
+    async def capacity_post(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+        hours = _float_list(payload.get("active_hours", []))
+        if hours is None:
+            raise HTTPException(status_code=400, detail="active_hours must be a list of numbers")
+        try:
+            budget = float(payload.get("budget_hours") or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="budget_hours must be a number") from exc
+        return fractional.assess_capacity(budget, hours)
+
+    @app.post("/api/v1/engagements/signals")
+    async def engagement_signals(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+        text = str(payload.get("text") or "")
+        if not text.strip():
+            raise HTTPException(status_code=400, detail="text is required")
+        return {"signals": fractional.detect_fractional_signals(text)}
+
+    @app.post("/api/v1/engagements/conflict-check")
+    async def conflict_check(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+
+        def context(raw: Any, field: str) -> fractional.EngagementContext:
+            if not isinstance(raw, dict):
+                raise HTTPException(status_code=400, detail=f"{field} must be an object")
+            return fractional.EngagementContext(
+                industry=str(raw.get("industry") or ""),
+                product=str(raw.get("product") or ""),
+                exclusivity=str(raw.get("exclusivity") or "unknown"),
+            )
+
+        active_raw = payload.get("active") or []
+        if not isinstance(active_raw, list):
+            raise HTTPException(status_code=400, detail="active must be a list")
+        candidate = context(payload.get("candidate"), "candidate")
+        active = [context(item, "active") for item in active_raw]
+        return fractional.assess_non_legal_conflict(candidate, active)
+
+    @app.post("/api/v1/intel/salary")
+    async def intel_salary(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+        salaries = _float_list(payload.get("salaries", []))
+        if salaries is None:
+            raise HTTPException(status_code=400, detail="salaries must be a list of numbers")
+        return intel.salary_quantiles(salaries)
+
+    @app.post("/api/v1/intel/conversion")
+    async def intel_conversion(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+        stages = payload.get("stages", [])
+        if not isinstance(stages, list) or not all(isinstance(s, str) for s in stages):
+            raise HTTPException(status_code=400, detail="stages must be a list of strings")
+        return intel.conversion_funnel(stages)
+
+    @app.post("/api/v1/intel/skill-roi")
+    async def intel_skill_roi(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+        skills = payload.get("user_skills", [])
+        jobs = payload.get("jobs", [])
+        candidate_skill = str(payload.get("candidate_skill") or "").strip()
+        if not isinstance(skills, list) or not isinstance(jobs, list):
+            raise HTTPException(status_code=400, detail="user_skills and jobs must be lists")
+        if not candidate_skill:
+            raise HTTPException(status_code=400, detail="candidate_skill is required")
+        return intel.compute_skill_roi(skills, jobs, candidate_skill)
+
+    @app.post("/api/v1/intel/companies")
+    async def intel_companies(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        payload = await json_object(request)
+        jobs = payload.get("jobs", [])
+        if not isinstance(jobs, list):
+            raise HTTPException(status_code=400, detail="jobs must be a list")
+        counts: dict[str, int] = {}
+        salaries: dict[str, list[float]] = {}
+        for job in jobs:
+            if not isinstance(job, dict):
+                continue
+            name = str(job.get("company") or "unknown").strip() or "unknown"
+            counts[name] = counts.get(name, 0) + 1
+            try:
+                mid = float(job.get("salary_mid") or 0)
+            except (TypeError, ValueError):
+                mid = 0.0
+            if mid > 0:
+                salaries.setdefault(name, []).append(mid)
+        companies = [
+            {
+                "company": name,
+                "job_count": counts[name],
+                "salary": intel.salary_quantiles(salaries.get(name, [])),
+            }
+            for name in sorted(counts, key=lambda n: (-counts[n], n))
+        ]
+        return {"companies": companies}
+
+    @app.post("/api/v1/ranking/exploration")
+    async def ranking_exploration(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Spec 7.1: keep Top-K pure and badge exploration slots below it."""
+        payload = await json_object(request)
+        primary = payload.get("primary", [])
+        exploration = payload.get("exploration", [])
+        if not isinstance(primary, list) or not isinstance(exploration, list):
+            raise HTTPException(status_code=400, detail="primary and exploration must be lists")
+        try:
+            top_k = int(payload.get("top_k", 10))
+            ratio = float(payload.get("exploration_ratio", 0.10))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="top_k and exploration_ratio must be numbers") from exc
+        return {
+            "ranked": ltr.mix_exploration_slots(
+                primary, exploration, top_k=top_k, exploration_ratio=ratio
+            )
+        }
+
+    @app.post("/api/v1/models/drift")
+    async def model_drift(request: Request, _caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Population Stability Index plus the rollback decision for the LTR model."""
+        payload = await json_object(request)
+        expected = _float_list(payload.get("expected", []))
+        actual = _float_list(payload.get("actual", []))
+        if expected is None or actual is None:
+            raise HTTPException(status_code=400, detail="expected and actual must be lists of numbers")
+        try:
+            threshold = float(payload.get("threshold", 0.25))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="threshold must be a number") from exc
+        psi = ltr.compute_psi(expected, actual)
+        return {"psi": psi, "threshold": threshold, "rollback": ltr.should_rollback_model(psi, threshold)}
 
     # Prefix compatibility: the Android client, Docker healthcheck, tests and
     # the OpenAPI docs all use /api/v1, while Spec Appendix A1 documents /v1.

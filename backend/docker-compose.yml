@@ -35,7 +35,9 @@ services:
       APP_ENV: ${APP_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Never log raw CV text: enforced by the application logger config.
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-applyall}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-applyall}
+      # psycopg connects with a plain ``postgresql://`` URI; the SQLAlchemy
+      # ``postgresql+psycopg://`` dialect prefix is rejected by libpq.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-applyall}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-applyall}
       REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: ${S3_BUCKET:-cv-documents}

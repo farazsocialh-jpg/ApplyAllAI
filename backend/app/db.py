@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS tenant_feeds (
 ALTER TABLE tenant_feeds ENABLE ROW LEVEL SECURITY;
 CREATE POLICY feed_tenant_isolation ON tenant_feeds
     USING (user_id = current_setting('app.current_user_id', true)::uuid);
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id UUID PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    preferences_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE user_preferences ENABLE ROW LEVEL SECURITY;
+CREATE POLICY preferences_tenant_isolation ON user_preferences
+    USING (user_id = current_setting('app.current_user_id', true)::uuid);
 """
 
 
@@ -68,6 +76,7 @@ class TenantStore:
     def __init__(self) -> None:
         self._outbox_seen: dict[str, set[str]] = {}
         self._feeds: dict[str, list[dict[str, Any]]] = {}
+        self._preferences: dict[str, dict[str, Any]] = {}
         self._lock = threading.Lock()
 
     def replay_outbox(self, user_id: str, events: list[dict[str, Any]]) -> list[str]:
@@ -88,6 +97,27 @@ class TenantStore:
     def get_feed(self, user_id: str) -> list[dict[str, Any]]:
         with self._lock:
             return list(self._feeds.get(user_id, []))
+
+    def get_preferences(self, user_id: str) -> dict[str, Any]:
+        with self._lock:
+            return dict(self._preferences.get(user_id, {}))
+
+    def save_preferences(self, user_id: str, preferences: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._preferences[user_id] = dict(preferences)
+            return dict(self._preferences[user_id])
+
+    def get_outbox_ids(self, user_id: str) -> list[str]:
+        with self._lock:
+            return sorted(self._outbox_seen.get(user_id, set()))
+
+    def delete_user_data(self, user_id: str) -> dict[str, int]:
+        """Purge every in-memory record owned by the caller."""
+        with self._lock:
+            feed = len(self._feeds.pop(user_id, []))
+            outbox = len(self._outbox_seen.pop(user_id, set()))
+            preferences = 1 if self._preferences.pop(user_id, None) is not None else 0
+        return {"feed_listings": feed, "outbox_events": outbox, "preferences": preferences}
 
 
 class PostgresTenantStore:
@@ -168,6 +198,69 @@ class PostgresTenantStore:
 
                 value = _json.loads(value)
             return list(value)
+        finally:
+            conn.close()
+
+    def get_preferences(self, user_id: str) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT preferences_json FROM user_preferences WHERE user_id = %s",
+                    (normalized,),
+                ).fetchone()
+            if row is None or row[0] is None:
+                return {}
+            value = row[0]
+            if isinstance(value, str):
+                value = json.loads(value)
+            return dict(value)
+        finally:
+            conn.close()
+
+    def save_preferences(self, user_id: str, preferences: dict[str, Any]) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO user_preferences (user_id, preferences_json, updated_at) "
+                    "VALUES (%s, %s, now()) "
+                    "ON CONFLICT (user_id) DO UPDATE SET preferences_json = EXCLUDED.preferences_json, "
+                    "updated_at = now()",
+                    (normalized, json.dumps(preferences)),
+                )
+            return dict(preferences)
+        finally:
+            conn.close()
+
+    def get_outbox_ids(self, user_id: str) -> list[str]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT event_id FROM outbox_events WHERE user_id = %s ORDER BY created_at",
+                    (normalized,),
+                ).fetchall()
+            return [str(row[0]) for row in rows]
+        finally:
+            conn.close()
+
+    def delete_user_data(self, user_id: str) -> dict[str, int]:
+        """Delete every tenant-scoped row for the caller inside one transaction."""
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        counts: dict[str, int] = {}
+        try:
+            with conn.transaction():
+                for table in ("outbox_events", "jobs", "master_profiles", "tenant_feeds", "user_preferences"):
+                    result = conn.execute(
+                        f"DELETE FROM {table} WHERE user_id = %s", (normalized,)
+                    )
+                    counts[table] = max(0, result.rowcount or 0)
+            return counts
         finally:
             conn.close()
 
