@@ -33,16 +33,11 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Install backend test dependencies
-        run: |
-          python3 -m pip install --quiet \
-            fastapi 'pydantic>=2' httpx 'psycopg[binary]' pyjwt argon2-cffi \
-            python-multipart pytest
       - name: Install backend dependencies
         # Install every dependency declared in backend/pyproject.toml (not just
         # pytest) so a broken FastAPI/auth/route import fails CI immediately
         # instead of being skipped via pytest.importorskip.
-        run: python3 -m pip install --quiet -e backend
+        run: python3 -m pip install --quiet -e "backend[prod]"
 
       - name: Run backend tests
         run: python3 -m pytest -q backend
@@ -92,5 +87,31 @@ jobs:
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Decode Android release keystore
+        if: github.event_name != 'pull_request' && env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/signing"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build release AAB (R8, signed when secrets present)
+        if: github.event_name != 'pull_request'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:bundleRelease --no-daemon
+
+      - name: Upload release AAB
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 30

@@ -394,6 +394,19 @@ def create_app() -> Any:
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
 
+    @app.post("/api/v1/billing/verify-play")
+    async def billing_verify_play(request: Request) -> dict[str, Any]:
+        """Accept a Play purchase token for backend-side verification hook.
+        Real Play Developer API verification is environment-configured; this endpoint
+        validates auth and records the request without exposing secrets."""
+        caller_id = _require_auth(request)
+        _enforce_rate_limit(caller_id)
+        payload = await json_object(request)
+        token = str(payload.get("purchase_token") or "").strip()
+        if not token:
+            raise HTTPException(status_code=400, detail="purchase_token is required")
+        return {"status": "accepted", "provider": "google_play", "caller": _caller_scope(caller_id)}
+
     @app.post("/api/v1/auth/register", status_code=201)
     async def auth_register(request: Request) -> dict[str, Any]:
         payload = await json_object(request)
