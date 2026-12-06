@@ -1057,21 +1057,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         return current.copy(feed = feed, focusIndex = 0)
     }
 
-    fun refreshLiveFeed() {
-        val token = CvImportClient.authToken(preferences)
-        if (token.isBlank()) return
-        viewModelScope.launch {
-            val allowHttp = CvImportClient.isDebuggable(getApplication())
-            val res = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)
-            if (res is com.jobradar.app.data.DiscoveryResult.Success && res.listings.isNotEmpty()) {
-                update { cur ->
-                    val merged = (res.listings + cur.liveListings).distinctBy { item -> item.id }
-                    refreshFeed(cur.copy(liveListings = merged))
-                }
-                checkFirstMoverAlerts()
-            }
-        }
-    }
+
 
     fun selectPersona(id: String) = update { refreshFeed(it.copy(activePersonaId = id)) }
 
@@ -3110,7 +3096,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     // keeps the old theme while the next launch reverts.
                     theme = ThemeChoice.SWISS_LIGHT,
                     fontScale = 1f,
-                    apiAuthToken = "",
                     message = "All local data deleted · profile versions, drafts and exports included",
                 )
             }

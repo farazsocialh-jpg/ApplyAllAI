@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -29,14 +30,13 @@ class OutboxSyncWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val prefs = applicationContext.getSharedPreferences("radar", Context.MODE_PRIVATE)
         val token = CvImportClient.authToken(prefs)
-        if (token.isBlank()) return@withContext Result.success()
-        // 401 pause: do not drop queued events; resume after re-auth.
-        if (prefs.getBoolean("outbox_paused_auth", false)) return@withContext Result.success()
         if (token.isBlank()) {
             // Nothing to authenticate with; treat as success so the work isn't
             // retried forever. It will be re-scheduled after the next sign-in.
             return@withContext Result.success()
         }
+        // 401 pause: do not drop queued events; resume after re-auth.
+        if (prefs.getBoolean("outbox_paused_auth", false)) return@withContext Result.success()
         val db = try {
             RadarDatabase.build(applicationContext)
         } catch (_: Exception) {
@@ -87,19 +87,6 @@ class OutboxSyncWorker(
                 prefs.edit().putBoolean("outbox_conflict", true).apply()
                 return@withContext Result.success()
             }
-            if (code in 200..299) {
-                val resp = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-                val acked = (Json.parseToJsonElement(resp).jsonObject["acked_ids"] as? JsonArray)
-                    .orEmpty()
-                    .mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { id -> id.isNotBlank() } }
-                if (acked.isNotEmpty()) {
-                    dao.markIdsSynced(acked, System.currentTimeMillis())
-                }
-                connection.getHeaderField("ETag")?.let { prefs.edit().putString("outbox_etag", it).apply() }
-                prefs.edit().putBoolean("outbox_paused_auth", false).putBoolean("outbox_conflict", false).apply()
-                return@withContext Result.success()
-            }
-            return@withContext Result.retry()
             if (code !in 200..299) {
                 return@withContext if (code in 500..599) Result.retry() else Result.failure()
             }
@@ -108,6 +95,8 @@ class OutboxSyncWorker(
             // so the next run replays it. An unreadable ack is retried rather
             // than silently dropping events.
             if (!applyAck(outbox, body)) return@withContext Result.retry()
+            connection.getHeaderField("ETag")?.let { prefs.edit().putString("outbox_etag", it).apply() }
+            prefs.edit().putBoolean("outbox_paused_auth", false).putBoolean("outbox_conflict", false).apply()
             Result.success()
         } catch (_: Exception) {
             Result.retry()
