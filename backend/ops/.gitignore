@@ -1,0 +1,7 @@
+# Never commit decrypted/rendered material.
+pgbackrest.conf
+secrets.plain.yaml
+*.decrypted
+*.key
+*.agekey
+*.pem
