@@ -6,7 +6,17 @@ package com.jobradar.app.data
  * lines are never copied into bullets. Anything it cannot see becomes a
  * diagnostic so the Structured Review step can ask the user to confirm it.
  */
+interface OcrEngine {
+    fun extractText(bytes: ByteArray): String
+}
+
 object CvTextParser {
+
+    /** True when selectable text density is below 50 chars/page (scanned/image PDF). */
+    fun lowTextDensity(text: String, pageCount: Int): Boolean {
+        if (pageCount <= 0) return text.length < 50
+        return (text.length.toDouble() / pageCount) < 50.0
+    }
 
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
     private val PHONE = Regex("""(?:\+?\d[\d\s().\-]{6,}\d)""")

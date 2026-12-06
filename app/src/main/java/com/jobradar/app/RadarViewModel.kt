@@ -22,6 +22,7 @@ import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.CvImportClient
+import com.jobradar.app.data.DbKeyStore
 import com.jobradar.app.data.CvImportResult
 import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
@@ -2936,14 +2937,31 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteEverything() {
         pendingApplyDraft = null
+        val token = CvImportClient.authToken(preferences)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
+                if (token.isNotBlank()) {
+                    runCatching {
+                        val base = CvImportClient.baseUrl(preferences)
+                        val url = URL("$base/api/v1/privacy/deletion-request")
+                        val connection = (url.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 10_000
+                            readTimeout = 20_000
+                            setRequestProperty("Authorization", "Bearer $token")
+                            setRequestProperty("User-Agent", "APPLYALLAI/0.3 privacy")
+                        }
+                        connection.responseCode
+                        connection.disconnect()
+                    }
+                }
                 store.clearAll()
                 outbox.clear()
                 listOf("exports", "preview").forEach { name ->
                     File(getApplication<Application>().filesDir, name).deleteRecursively()
                 }
                 File(getApplication<Application>().filesDir, "radar-export.json").delete()
+                DbKeyStore.delete(getApplication())
             }
             androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("outbox_sync")
             preferences.edit().clear().apply()

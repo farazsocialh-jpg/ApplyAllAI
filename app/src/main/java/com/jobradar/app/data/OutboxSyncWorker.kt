@@ -73,6 +73,15 @@ class OutboxSyncWorker(
             }
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
+            if (code == 401) {
+                // Pause and attempt a silent token refresh before retrying.
+                val refreshed = com.jobradar.app.data.AuthClient.refresh(prefs, allowHttp)
+                return@withContext if (refreshed is com.jobradar.app.data.AuthResult.Success) Result.retry() else Result.failure()
+            }
+            if (code == 409) {
+                // ETag/If-Match conflict: leave events pending for side-by-side resolution.
+                return@withContext Result.failure()
+            }
             if (code !in 200..299) {
                 return@withContext if (code in 500..599) Result.retry() else Result.failure()
             }
