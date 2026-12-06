@@ -74,23 +74,14 @@ object AuthClient {
             val code = connection.responseCode
             val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
                 ?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
-            if (code !in 200..299) {
-                val msg = runCatching { Json.parseToJsonElement(responseBody).jsonObject["detail"]?.jsonPrimitive?.content }
-                    .getOrNull()
-                return@withContext AuthResult.Failure(msg ?: "Authentication failed (HTTP $code).")
+            val result = parseAuthResponse(code, responseBody)
+            if (result is AuthResult.Success) {
+                preferences.edit()
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
+                    .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .apply()
             }
-            val root = Json.parseToJsonElement(responseBody).jsonObject
-            val accessToken = root["access_token"]?.jsonPrimitive?.content?.trim().orEmpty()
-            val refreshToken = root["refresh_token"]?.jsonPrimitive?.content?.trim().orEmpty()
-            val userId = root["user_id"]?.jsonPrimitive?.content?.trim().orEmpty()
-            if (accessToken.isBlank()) {
-                return@withContext AuthResult.Failure("Backend did not return an access token.")
-            }
-            preferences.edit()
-                .putString(CvImportClient.TOKEN_PREFS_KEY, accessToken)
-                .putString(REFRESH_TOKEN_PREFS_KEY, refreshToken)
-                .apply()
-            AuthResult.Success(accessToken, refreshToken, userId)
+            result
         } catch (_: Exception) {
             AuthResult.Failure("Could not reach the authentication service.")
         } finally {
@@ -148,6 +139,28 @@ object AuthClient {
                 connection?.disconnect()
             }
         }
+
+    /**
+     * Map a register/login HTTP response onto [AuthResult]. Pure so the status
+     * and body handling is unit-testable without a device or a server.
+     */
+    internal fun parseAuthResponse(code: Int, body: String): AuthResult {
+        if (code !in 200..299) {
+            val msg = runCatching {
+                Json.parseToJsonElement(body).jsonObject["detail"]?.jsonPrimitive?.content
+            }.getOrNull()
+            return AuthResult.Failure(msg ?: "Authentication failed (HTTP $code).")
+        }
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return AuthResult.Failure("Backend returned an unreadable response.")
+        val accessToken = root["access_token"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val refreshToken = root["refresh_token"]?.jsonPrimitive?.content?.trim().orEmpty()
+        val userId = root["user_id"]?.jsonPrimitive?.content?.trim().orEmpty()
+        if (accessToken.isBlank()) {
+            return AuthResult.Failure("Backend did not return an access token.")
+        }
+        return AuthResult.Success(accessToken, refreshToken, userId)
+    }
 
     private fun jsonStr(value: String): String =
         "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""

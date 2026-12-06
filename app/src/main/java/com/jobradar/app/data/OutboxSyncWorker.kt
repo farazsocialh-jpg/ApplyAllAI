@@ -5,16 +5,21 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 
 /**
  * WorkManager worker that replays pending outbox events to the backend
- * `/api/v1/outbox/replay` endpoint and marks them synced on ack. Runs only
- * when a network connection is available (see the Constraints in
- * RadarViewModel.scheduleOutboxSync).
+ * `/api/v1/outbox/replay` endpoint and marks only the events the server
+ * acknowledged as synced. Runs only when a network connection is available
+ * (see the Constraints in RadarViewModel.scheduleOutboxSync).
  */
 class OutboxSyncWorker(
     context: Context,
@@ -49,19 +54,7 @@ class OutboxSyncWorker(
             return@withContext Result.failure()
         }
 
-        val eventsArray = JSONArray()
-        pending.forEach { ev ->
-            eventsArray.put(
-                JSONObject().apply {
-                    put("event_id", ev.eventId)
-                    put("type", ev.type)
-                    put("job_id", ev.jobId)
-                    if (ev.reason != null) put("reason", ev.reason)
-                    put("created_at", ev.createdAt)
-                },
-            )
-        }
-        val payload = JSONObject().put("events", eventsArray).toString()
+        val payload = replayPayload(pending)
 
         var connection: HttpURLConnection? = null
         try {
@@ -83,8 +76,11 @@ class OutboxSyncWorker(
             if (code !in 200..299) {
                 return@withContext if (code in 500..599) Result.retry() else Result.failure()
             }
-            // Mark all pending rows synced; the backend deduplicates by event_id.
-            outbox.reconcileLocally()
+            val body = connection.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
+            // Only the acked ids are marked synced; anything else stays pending
+            // so the next run replays it. An unreadable ack is retried rather
+            // than silently dropping events.
+            if (!applyAck(outbox, body)) return@withContext Result.retry()
             Result.success()
         } catch (_: Exception) {
             Result.retry()
@@ -92,4 +88,46 @@ class OutboxSyncWorker(
             connection?.disconnect()
         }
     }
+}
+
+/** JSON body for `/api/v1/outbox/replay`. */
+internal fun replayPayload(events: List<OutboxEventEntity>): String = buildJsonObject {
+    put(
+        "events",
+        buildJsonArray {
+            events.forEach { ev ->
+                add(
+                    buildJsonObject {
+                        put("event_id", ev.eventId)
+                        put("type", ev.type)
+                        put("job_id", ev.jobId)
+                        ev.reason?.let { put("reason", it) }
+                        put("created_at", ev.createdAt)
+                    },
+                )
+            }
+        },
+    )
+}.toString()
+
+/**
+ * The event ids the server acknowledged, or null when the response does not
+ * carry an `acked_ids` array (an older backend, an error page, malformed JSON).
+ */
+internal fun parseAckedIds(responseBody: String): Set<String>? {
+    val root = runCatching { Json.parseToJsonElement(responseBody) as? JsonObject }.getOrNull() ?: return null
+    val acked = root["acked_ids"] as? JsonArray ?: return null
+    return acked.mapNotNull { element ->
+        (element as? JsonPrimitive)?.content?.trim()?.takeIf { it.isNotBlank() }
+    }.toSet()
+}
+
+/**
+ * Mark only the server-acked events synced. Returns false when the ack could
+ * not be read, in which case nothing is touched.
+ */
+internal suspend fun applyAck(outbox: OutboxRepository, responseBody: String): Boolean {
+    val acked = parseAckedIds(responseBody) ?: return false
+    outbox.markSynced(acked)
+    return true
 }

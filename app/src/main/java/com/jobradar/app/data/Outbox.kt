@@ -48,6 +48,9 @@ interface OutboxDao {
     @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE syncedAt IS NULL")
     suspend fun markSynced(syncedAt: Long)
 
+    @Query("UPDATE outbox_events SET syncedAt = :syncedAt WHERE eventId = :eventId AND syncedAt IS NULL")
+    suspend fun markSynced(eventId: String, syncedAt: Long)
+
     @Query("DELETE FROM outbox_events")
     suspend fun clear()
 }
@@ -400,6 +403,14 @@ class OutboxRepository(private val dao: OutboxDao) {
      * + server ack before clearing syncedAt.
      */
     suspend fun reconcileLocally() = dao.markSynced(System.currentTimeMillis())
+
+    /**
+     * Mark exactly the event ids the server acknowledged. Anything it did not
+     * ack stays pending, so a partial replay is retried instead of lost.
+     */
+    suspend fun markSynced(eventIds: Collection<String>, syncedAt: Long = System.currentTimeMillis()) {
+        eventIds.forEach { eventId -> dao.markSynced(eventId, syncedAt) }
+    }
 
     suspend fun clear() = dao.clear()
 }
