@@ -1016,6 +1016,7 @@ def create_app() -> Any:
                 route.endpoint,
                 methods=sorted(route.methods),
                 status_code=route.status_code,
+                response_model=getattr(route, "response_model", None),
                 include_in_schema=False,
             )
 

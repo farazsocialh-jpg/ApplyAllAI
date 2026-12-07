@@ -17,6 +17,7 @@ import hmac
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -93,26 +94,89 @@ class EventBus:
 
     Each subscriber owns a bounded queue.  A slow or disconnected client loses
     its oldest pending event instead of blocking the request that publishes it.
-    The bus is per process; a multi-worker deployment fans out through its own
-    broker and this class remains the API-side delivery primitive.
+
+    When ``REDIS_URL`` is configured (or passed as ``redis_url``) events are
+    published to and consumed from the Redis Pub/Sub channel ``t:{user_id}:events``
+    so multiple workers share a single fan-out.  When Redis is unavailable or
+    unset the bus falls back to the in-process ``asyncio.Queue`` behaviour, which
+    keeps unit tests and single-process deployments working.
     """
 
-    def __init__(self, *, max_queue: int = 64) -> None:
+    def __init__(self, *, max_queue: int = 64, redis_url: str | None = None) -> None:
         self.max_queue = max(1, int(max_queue))
+        self.redis_url = redis_url if redis_url is not None else os.environ.get("REDIS_URL")
         self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+        self._redis_listeners: dict[int, tuple[Any, Any]] = {}
+
+    def _channel(self, caller: str) -> str:
+        return f"t:{caller}:events"
+
+    def _deliver(self, queue: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
+        if queue.full():
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:  # pragma: no cover - race with a consumer
+                pass
+        try:
+            queue.put_nowait(event)
+        except asyncio.QueueFull:  # pragma: no cover - bounded queue race
+            pass
 
     def subscribe(self, caller: str) -> asyncio.Queue[dict[str, Any]]:
         queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=self.max_queue)
         self._subscribers.setdefault(caller, set()).add(queue)
+        if self.redis_url:
+            try:
+                import redis as _redis
+
+                stop = threading.Event()
+                client = _redis.Redis.from_url(self.redis_url, decode_responses=True)
+                pubsub = client.pubsub()
+                pubsub.subscribe(self._channel(caller))
+
+                def _listen() -> None:
+                    try:
+                        for message in pubsub.listen():
+                            if stop.is_set():
+                                break
+                            if not isinstance(message, dict) or message.get("type") != "message":
+                                continue
+                            try:
+                                event = json.loads(message.get("data") or "{}")
+                            except (TypeError, ValueError):
+                                continue
+                            try:
+                                loop = asyncio.get_event_loop()
+                                loop.call_soon_threadsafe(self._deliver, queue, event)
+                            except RuntimeError:
+                                self._deliver(queue, event)
+                    finally:
+                        try:
+                            pubsub.unsubscribe(self._channel(caller))
+                        except Exception:  # noqa: BLE001 - best effort cleanup
+                            pass
+                        try:
+                            pubsub.close()
+                        except Exception:  # noqa: BLE001 - best effort cleanup
+                            pass
+
+                thread = threading.Thread(target=_listen, daemon=True, name=f"eventbus-{caller}")
+                thread.start()
+                self._redis_listeners[id(queue)] = (thread, stop)
+            except Exception:  # noqa: BLE001 - fall back to in-process delivery
+                self.redis_url = None
         return queue
 
     def unsubscribe(self, caller: str, queue: asyncio.Queue[dict[str, Any]]) -> None:
         subscribers = self._subscribers.get(caller)
-        if not subscribers:
-            return
-        subscribers.discard(queue)
-        if not subscribers:
-            self._subscribers.pop(caller, None)
+        if subscribers:
+            subscribers.discard(queue)
+            if not subscribers:
+                self._subscribers.pop(caller, None)
+        listener = self._redis_listeners.pop(id(queue), None)
+        if listener is not None:
+            _thread, stop = listener
+            stop.set()
 
     def publish(self, caller: str, event_type: str, data: Mapping[str, Any]) -> dict[str, Any]:
         event = {
@@ -121,16 +185,19 @@ class EventBus:
             "data": dict(data),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        for queue in list(self._subscribers.get(caller, ())):
-            if queue.full():
-                try:
-                    queue.get_nowait()
-                except asyncio.QueueEmpty:  # pragma: no cover - race with a consumer
-                    pass
+        if self.redis_url:
             try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:  # pragma: no cover - bounded queue race
-                pass
+                import redis as _redis
+
+                client = _redis.Redis.from_url(self.redis_url, decode_responses=True)
+                client.publish(self._channel(caller), json.dumps(event, default=str))
+                # Do not also deliver in-process: the Redis listener for each
+                # subscriber (including this process) receives the message.
+                return event
+            except Exception:  # noqa: BLE001 - fall back to in-process delivery
+                self.redis_url = None
+        for queue in list(self._subscribers.get(caller, ())):
+            self._deliver(queue, event)
         return event
 
     def subscriber_count(self, caller: str) -> int:
@@ -1129,6 +1196,112 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             {"application_id": application_id, "event_id": record["event_id"]},
         )
         return record
+
+    @app.get("/api/v1/personas/{persona_id}")
+    async def personas_get(persona_id: str, caller: str = Depends(require_auth)) -> Any:
+        record = store.get_persona(caller, persona_id)
+        if record is None:
+            return problem(404, "Unknown persona", "no such persona", "unknown-persona")
+        return _public_persona(record)
+
+    @app.delete("/api/v1/personas/{persona_id}", status_code=204, response_model=None)
+    async def personas_delete(persona_id: str, caller: str = Depends(require_auth)) -> Response:
+        deleted = store.delete_persona(caller, persona_id)
+        if not deleted:
+            return problem(404, "Unknown persona", "no such persona", "unknown-persona")
+        deps.event_bus.publish(caller, "persona.deleted", {"persona_id": persona_id})
+        return Response(status_code=204)
+
+    @app.get("/api/v1/applications/{application_id}/interviews")
+    async def interviews_list(
+        application_id: str, caller: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        _require_application(caller, application_id)
+        return {"interviews": store.list_interviews(caller, application_id)}
+
+    @app.get("/api/v1/applications/{application_id}/interviews/{interview_id}")
+    async def interviews_get(
+        application_id: str, interview_id: str, caller: str = Depends(require_auth)
+    ) -> Any:
+        _require_application(caller, application_id)
+        record = store.get_interview(caller, application_id, interview_id)
+        if record is None:
+            return problem(404, "Unknown interview", "no such interview", "unknown-interview")
+        return record
+
+    @app.delete("/api/v1/applications/{application_id}/interviews/{interview_id}", status_code=204, response_model=None)
+    async def interviews_delete(
+        application_id: str, interview_id: str, caller: str = Depends(require_auth)
+    ) -> Response:
+        _require_application(caller, application_id)
+        deleted = store.delete_interview(caller, application_id, interview_id)
+        if not deleted:
+            return problem(404, "Unknown interview", "no such interview", "unknown-interview")
+        deps.event_bus.publish(
+            caller, "interview.deleted", {"application_id": application_id, "interview_id": interview_id}
+        )
+        return Response(status_code=204)
+
+    @app.get("/api/v1/applications/{application_id}/offers")
+    async def offers_list(
+        application_id: str, caller: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        _require_application(caller, application_id)
+        return {"offers": store.list_offers(caller, application_id)}
+
+    @app.patch("/api/v1/applications/{application_id}/offers/{offer_id}")
+    async def offers_patch(
+        application_id: str,
+        offer_id: str,
+        request: Request,
+        caller: str = Depends(require_auth),
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        patch: dict[str, Any] = {}
+        for key in ("compensation", "payload"):
+            if key in payload:
+                patch[key] = payload[key]
+        record = store.update_offer(caller, application_id, offer_id, patch)
+        if record is None:
+            return problem(404, "Unknown offer", "no such offer", "unknown-offer")
+        deps.event_bus.publish(
+            caller, "offer.updated", {"application_id": application_id, "offer_id": offer_id}
+        )
+        return record
+
+    @app.delete("/api/v1/applications/{application_id}/offers/{offer_id}", status_code=204, response_model=None)
+    async def offers_delete(
+        application_id: str, offer_id: str, caller: str = Depends(require_auth)
+    ) -> Response:
+        _require_application(caller, application_id)
+        deleted = store.delete_offer(caller, application_id, offer_id)
+        if not deleted:
+            return problem(404, "Unknown offer", "no such offer", "unknown-offer")
+        deps.event_bus.publish(
+            caller, "offer.deleted", {"application_id": application_id, "offer_id": offer_id}
+        )
+        return Response(status_code=204)
+
+    @app.get("/api/v1/applications/{application_id}/outreach-drafts")
+    async def outreach_drafts_list(
+        application_id: str, caller: str = Depends(require_auth)
+    ) -> dict[str, Any]:
+        _require_application(caller, application_id)
+        return {"outreach_drafts": store.list_outreach_drafts(caller, application_id)}
+
+    @app.delete("/api/v1/applications/{application_id}/outreach-drafts/{draft_id}", status_code=204, response_model=None)
+    async def outreach_drafts_delete(
+        application_id: str, draft_id: str, caller: str = Depends(require_auth)
+    ) -> Response:
+        _require_application(caller, application_id)
+        deleted = store.delete_outreach_draft(caller, application_id, draft_id)
+        if not deleted:
+            return problem(404, "Unknown outreach draft", "no such draft", "unknown-outreach-draft")
+        deps.event_bus.publish(
+            caller, "outreach.draft.deleted", {"application_id": application_id, "draft_id": draft_id}
+        )
+        return Response(status_code=204)
 
     # ------------------------------------------------------------------
     # Real-time in-app alerts (Server-Sent Events)

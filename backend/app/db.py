@@ -1048,6 +1048,16 @@ class TenantStore:
             record["updated_at"] = datetime.now(timezone.utc).isoformat()
             return {**dict(record), "is_active": True}
 
+    def delete_persona(self, user_id: str, persona_id: str) -> bool:
+        with self._lock:
+            bucket = self._personas.get(user_id, {})
+            record = bucket.pop(str(persona_id), None)
+            if record is None:
+                return False
+            if self._active_persona.get(user_id) == str(persona_id):
+                self._active_persona[user_id] = next(iter(bucket), None)
+            return True
+
     # -- War Room interviews, offers and outreach --------------------------
     def create_interview(
         self, user_id: str, application_id: str, fields: dict[str, Any]
@@ -1096,6 +1106,25 @@ class TenantStore:
                 if record.get("application_id") == str(application_id)
             ]
 
+    def get_interview(
+        self, user_id: str, application_id: str, interview_id: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._interviews.get(user_id, {}).get(str(interview_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return None
+            return dict(record)
+
+    def delete_interview(
+        self, user_id: str, application_id: str, interview_id: str
+    ) -> bool:
+        with self._lock:
+            record = self._interviews.get(user_id, {}).get(str(interview_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return False
+            del self._interviews[user_id][str(interview_id)]
+            return True
+
     def create_offer(
         self, user_id: str, application_id: str, fields: dict[str, Any]
     ) -> dict[str, Any]:
@@ -1118,6 +1147,38 @@ class TenantStore:
                 for record in self._offers.get(user_id, {}).values()
                 if record.get("application_id") == str(application_id)
             ]
+
+    def get_offer(
+        self, user_id: str, application_id: str, offer_id: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._offers.get(user_id, {}).get(str(offer_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return None
+            return dict(record)
+
+    def update_offer(
+        self, user_id: str, application_id: str, offer_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._offers.get(user_id, {}).get(str(offer_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return None
+            if isinstance(patch.get("compensation"), dict):
+                record["compensation_json"] = dict(patch["compensation"])
+            if isinstance(patch.get("payload"), dict):
+                record["payload_json"] = {**dict(record.get("payload_json") or {}), **patch["payload"]}
+            return dict(record)
+
+    def delete_offer(
+        self, user_id: str, application_id: str, offer_id: str
+    ) -> bool:
+        with self._lock:
+            record = self._offers.get(user_id, {}).get(str(offer_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return False
+            del self._offers[user_id][str(offer_id)]
+            return True
 
     def create_outreach_draft(
         self, user_id: str, application_id: str, fields: dict[str, Any]
@@ -1163,6 +1224,25 @@ class TenantStore:
                 for record in self._outreach_drafts.get(user_id, {}).values()
                 if record.get("application_id") == str(application_id)
             ]
+
+    def get_outreach_draft(
+        self, user_id: str, application_id: str, draft_id: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._outreach_drafts.get(user_id, {}).get(str(draft_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return None
+            return dict(record)
+
+    def delete_outreach_draft(
+        self, user_id: str, application_id: str, draft_id: str
+    ) -> bool:
+        with self._lock:
+            record = self._outreach_drafts.get(user_id, {}).get(str(draft_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return False
+            del self._outreach_drafts[user_id][str(draft_id)]
+            return True
 
     def record_outreach_event(
         self, user_id: str, application_id: str, fields: dict[str, Any]
@@ -2072,6 +2152,21 @@ class PostgresTenantStore:
         finally:
             conn.close()
 
+    def delete_persona(self, user_id: str, persona_id: str) -> bool:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "UPDATE career_personas SET soft_deleted_at = now(), is_active = FALSE, "
+                    "updated_at = now() WHERE user_id = %s AND persona_id = %s "
+                    "AND soft_deleted_at IS NULL",
+                    (normalized, str(persona_id)),
+                )
+            return bool(result.rowcount)
+        finally:
+            conn.close()
+
     # -- War Room interviews, offers and outreach --------------------------
     def create_interview(
         self, user_id: str, application_id: str, fields: dict[str, Any]
@@ -2173,6 +2268,47 @@ class PostgresTenantStore:
         finally:
             conn.close()
 
+    def get_interview(
+        self, user_id: str, application_id: str, interview_id: str
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT interview_id, round_name, scheduled_at, payload_json "
+                    "FROM interviews WHERE user_id = %s AND application_id = %s "
+                    "AND interview_id = %s",
+                    (normalized, str(application_id), str(interview_id)),
+                ).fetchone()
+            if row is None:
+                return None
+            return {
+                "interview_id": str(row[0]),
+                "application_id": str(application_id),
+                "round_name": row[1],
+                "scheduled_at": row[2].isoformat() if row[2] else None,
+                "payload_json": _json_value(row[3], {}),
+            }
+        finally:
+            conn.close()
+
+    def delete_interview(
+        self, user_id: str, application_id: str, interview_id: str
+    ) -> bool:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "DELETE FROM interviews WHERE user_id = %s AND application_id = %s "
+                    "AND interview_id = %s",
+                    (normalized, str(application_id), str(interview_id)),
+                )
+            return bool(result.rowcount)
+        finally:
+            conn.close()
+
     def create_offer(
         self, user_id: str, application_id: str, fields: dict[str, Any]
     ) -> dict[str, Any]:
@@ -2222,6 +2358,75 @@ class PostgresTenantStore:
                 }
                 for row in rows
             ]
+        finally:
+            conn.close()
+
+    def get_offer(
+        self, user_id: str, application_id: str, offer_id: str
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT offer_id, compensation_json, payload_json "
+                    "FROM offers WHERE user_id = %s AND application_id = %s "
+                    "AND offer_id = %s",
+                    (normalized, str(application_id), str(offer_id)),
+                ).fetchone()
+            if row is None:
+                return None
+            return {
+                "offer_id": str(row[0]),
+                "application_id": str(application_id),
+                "compensation_json": _json_value(row[1], {}),
+                "payload_json": _json_value(row[2], {}),
+            }
+        finally:
+            conn.close()
+
+    def update_offer(
+        self, user_id: str, application_id: str, offer_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        assignments = []
+        values: list[Any] = []
+        if isinstance(patch.get("compensation"), dict):
+            assignments.append("compensation_json = %s")
+            values.append(json.dumps(patch["compensation"]))
+        if isinstance(patch.get("payload"), dict):
+            assignments.append("payload_json = payload_json || %s::jsonb")
+            values.append(json.dumps(patch["payload"]))
+        if not assignments:
+            return self.get_offer(user_id, application_id, offer_id)
+        values.extend([normalized, str(application_id), str(offer_id)])
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    f"UPDATE offers SET {', '.join(assignments)} "
+                    "WHERE user_id = %s AND application_id = %s AND offer_id = %s",
+                    tuple(values),
+                )
+            if not result.rowcount:
+                return None
+            return self.get_offer(user_id, application_id, offer_id)
+        finally:
+            conn.close()
+
+    def delete_offer(
+        self, user_id: str, application_id: str, offer_id: str
+    ) -> bool:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "DELETE FROM offers WHERE user_id = %s AND application_id = %s "
+                    "AND offer_id = %s",
+                    (normalized, str(application_id), str(offer_id)),
+                )
+            return bool(result.rowcount)
         finally:
             conn.close()
 
@@ -2325,6 +2530,47 @@ class PostgresTenantStore:
                 }
                 for row in rows
             ]
+        finally:
+            conn.close()
+
+    def get_outreach_draft(
+        self, user_id: str, application_id: str, draft_id: str
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT draft_id, content, payload_json FROM outreach_drafts "
+                    "WHERE user_id = %s AND application_id = %s AND draft_id = %s",
+                    (normalized, str(application_id), str(draft_id)),
+                ).fetchone()
+            if row is None:
+                return None
+            stored = _json_value(row[2], {})
+            return {
+                "draft_id": str(row[0]),
+                "application_id": str(application_id),
+                "content": row[1],
+                "payload_json": stored,
+                "status": stored.get("status", "draft"),
+            }
+        finally:
+            conn.close()
+
+    def delete_outreach_draft(
+        self, user_id: str, application_id: str, draft_id: str
+    ) -> bool:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    "DELETE FROM outreach_drafts WHERE user_id = %s AND application_id = %s "
+                    "AND draft_id = %s",
+                    (normalized, str(application_id), str(draft_id)),
+                )
+            return bool(result.rowcount)
         finally:
             conn.close()
 

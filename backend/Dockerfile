@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir --break-system-packages ".[prod,embeddings,temporal]" \
+RUN pip install --no-cache-dir --break-system-packages ".[prod,embeddings]" \
     && rm -rf /root/.cache/pip
 
 COPY app/ ./app/

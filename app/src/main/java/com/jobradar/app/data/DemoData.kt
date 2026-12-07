@@ -1,5 +1,7 @@
 package com.jobradar.app.data
 
+import com.jobradar.app.BuildConfig
+
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
@@ -50,7 +52,7 @@ object DemoData {
         ),
     )
 
-    val listings: List<Listing> = listOf(
+    val listings: List<Listing> = if (BuildConfig.DEBUG) listOf(
         Listing(
             id = "job-northwind-staff-backend",
             title = "Staff Backend Engineer, Billing",
@@ -267,7 +269,7 @@ object DemoData {
                 evidence = listOf("Application form asks for an onboarding equipment fee"),
             ),
         ),
-    )
+    ) else emptyList()
 
     const val SAMPLE_CV = """Led a team of 6 engineers to rebuild the billing platform, cutting checkout latency 40%
 Shipped the multi-tenant PostgreSQL migration for 3M monthly sessions
