@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import api_v24, schemas
-from .auth import AuthStore, create_auth_store, decode_jwt
+from .auth import AuthStore, create_auth_store, decode_jwt, verify_google_id_token
 from .db import TenantStore, create_tenant_store
 from .http_helpers import (
     FileValidationError,
@@ -436,6 +436,22 @@ def create_app() -> Any:
         if result is None:
             raise HTTPException(status_code=401, detail="invalid credentials")
         user_id, access_token, refresh_token = result
+        return {
+            "user_id": user_id,
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+        }
+
+    @app.post("/api/v1/auth/google")
+    async def auth_google(request: Request) -> dict[str, Any]:
+        payload = await json_object(request)
+        try:
+            claims = verify_google_id_token(str(payload.get("id_token") or ""))
+            user_id, access_token, refresh_token = auth_store.federated(
+                str(claims["email"]), str(claims.get("name") or "")
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
         return {
             "user_id": user_id,
             "access_token": access_token,

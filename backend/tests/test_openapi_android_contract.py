@@ -18,6 +18,7 @@ from backend.app import main
 ANDROID_ENDPOINTS = {
     ("post", "/api/v1/auth/register"),
     ("post", "/api/v1/auth/login"),
+    ("post", "/api/v1/auth/google"),
     ("post", "/api/v1/auth/refresh"),
     ("post", "/api/v1/outbox/replay"),
     ("get", "/api/v1/radar/feed"),

@@ -80,6 +80,34 @@ def decode_jwt(token: str, *, expected_type: str = "access") -> dict | None:
         return None
 
 
+def verify_google_id_token(id_token: str) -> dict:
+    """Validate a Google ID token with Google's tokeninfo endpoint.
+
+    Returns the decoded claims on success and raises ``ValueError`` otherwise.
+    Optional ``GOOGLE_CLIENT_ID`` pins the expected audience.
+    """
+    token = (id_token or "").strip()
+    if not token or token.count(".") != 2:
+        raise ValueError("invalid id_token")
+    from urllib.parse import quote
+    from urllib.request import Request, urlopen
+
+    url = f"https://oauth2.googleapis.com/tokeninfo?id_token={quote(token, safe='')}"
+    try:
+        with urlopen(Request(url, headers={"User-Agent": "applyallai-backend/0.1"}), timeout=5) as response:
+            claims = json.loads(response.read().decode("utf-8"))
+    except Exception as exc:  # network / non-2xx / malformed JSON
+        raise ValueError("id_token verification failed") from exc
+    if not isinstance(claims, dict) or not claims.get("sub") or not claims.get("email"):
+        raise ValueError("id_token missing subject or email")
+    if claims.get("email_verified") not in (True, "true", "1"):
+        raise ValueError("email not verified by Google")
+    expected_aud = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    if expected_aud and claims.get("aud") != expected_aud:
+        raise ValueError("id_token audience mismatch")
+    return claims
+
+
 @dataclass
 class UserRecord:
     user_id: str
@@ -128,6 +156,23 @@ class AuthStore:
                 return None
             self._revoked_jti.add(jti)
         return issue_jwt(sub, ttl_seconds=900, token_type="access"), issue_jwt(sub, ttl_seconds=7 * 86400, token_type="refresh")
+
+    def federated(self, email: str, full_name: str) -> tuple[str, str, str]:
+        """Find or create an account verified by an external identity provider."""
+        if "@" not in email:
+            raise ValueError("valid email required")
+        eh = self._email_hash(email)
+        with self._lock:
+            user = self._users_by_email_hash.get(eh)
+            if user is None:
+                # No password is stored for federated-only accounts.
+                user = UserRecord(uuid.uuid4().hex, eh, "", full_name.strip() or email.split("@")[0])
+                self._users_by_email_hash[eh] = user
+        return (
+            user.user_id,
+            issue_jwt(user.user_id, ttl_seconds=900, token_type="access"),
+            issue_jwt(user.user_id, ttl_seconds=7 * 86400, token_type="refresh"),
+        )
 
     def logout(self, refresh_token: str) -> None:
         payload = decode_jwt(refresh_token, expected_type="refresh")
@@ -243,6 +288,43 @@ class PostgresAuthStore:
                 )
             return issue_jwt(sub, ttl_seconds=900, token_type="access"), issue_jwt(
                 sub, ttl_seconds=7 * 86400, token_type="refresh"
+            )
+        finally:
+            conn.close()
+
+    def federated(self, email: str, full_name: str) -> tuple[str, str, str]:
+        """Find or create an account verified by an external identity provider."""
+        if "@" not in email:
+            raise ValueError("valid email required")
+        eh = self._email_hash(email)
+        conn = self._connect()
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT user_id FROM users WHERE email_hash = %s", (eh,)
+                ).fetchone()
+                if row is None:
+                    user_id = uuid.uuid4().hex
+                    try:
+                        conn.execute(
+                            "INSERT INTO users (user_id, email_hash, password_hash) VALUES (%s, %s, %s)",
+                            (user_id, eh, ""),
+                        )
+                    except Exception as exc:  # concurrent create, re-read
+                        if exc.__class__.__name__ != "UniqueViolation":
+                            raise
+                        row = conn.execute(
+                            "SELECT user_id FROM users WHERE email_hash = %s", (eh,)
+                        ).fetchone()
+                        if row is None:
+                            raise
+                        user_id = str(row[0])
+                else:
+                    user_id = str(row[0])
+            return (
+                user_id,
+                issue_jwt(user_id, ttl_seconds=900, token_type="access"),
+                issue_jwt(user_id, ttl_seconds=7 * 86400, token_type="refresh"),
             )
         finally:
             conn.close()
