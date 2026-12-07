@@ -215,8 +215,14 @@ private fun AccountStep(draft: OnboardingDraft, vm: RadarViewModel) {
         visualTransformation = PasswordVisualTransformation(),
         modifier = Modifier.fillMaxWidth(),
     )
+    val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    OutlinedButton(
+        onClick = { vm.continueWithGoogle(activity) },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Continue with Google") }
     Text(
-        "Google Sign-In is optional and lands with the backend auth increment.",
+        "Google Sign-In uses AndroidX Credential Manager and exchanges the ID token with " +
+            "the same backend account as email and password.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
