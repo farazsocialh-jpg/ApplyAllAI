@@ -365,7 +365,19 @@ data class RadarUiState(
     val contactRoleFilter: String = "All",
 ) {
     val activePersona: Persona
-        get() = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
+        get() = personas.firstOrNull { it.id == activePersonaId }
+            ?: personas.firstOrNull()
+            ?: Persona(
+                id = "p-default",
+                name = "Default",
+                targetTitles = emptyList(),
+                seniority = "",
+                location = "",
+                workMode = "Remote",
+                employmentTypes = setOf("Full-Time"),
+                salaryFloor = null,
+                demandSkills = emptyList(),
+            )
 
     fun ranked(jobId: String): RankedListing? = feed.firstOrNull { it.listing.id == jobId }
 

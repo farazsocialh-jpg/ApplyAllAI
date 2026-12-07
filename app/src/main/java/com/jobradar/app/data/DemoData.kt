@@ -278,3 +278,4 @@ Introduced async design reviews, raising deploy frequency from weekly to daily
 Responsible for mentoring 4 engineers across two squads
 Designed the event-driven ledger API used by three product teams
 """ else ""
+}
