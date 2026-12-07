@@ -80,21 +80,27 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         val stage = ApplicationStage.fromStored(app.stage)
         when (filter) {
             "All" -> true
-            "Active" -> stage != null && !stage.isTerminal
+            "Saved" -> app.jobId in state.saved
             "Applied" -> app.stage == ApplicationStage.APPLIED.name
             "Interview" -> app.stage == ApplicationStage.INTERVIEW.name || app.stage == ApplicationStage.ASSESSMENT.name || app.stage == ApplicationStage.FINAL_INTERVIEW.name
             "Offer" -> app.stage == ApplicationStage.OFFER.name || app.stage == ApplicationStage.NEGOTIATION.name
-            "Closed" -> stage?.isTerminal == true
             else -> true
         }
     }
 
+    var toolsOpen by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("War Room", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
-            IconButton(onClick = { vm.openSettings() }) {
-                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+            Text("Tracker", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+            IconButton(onClick = { toolsOpen = true }) {
+                Icon(Icons.Filled.Build, contentDescription = "Tools")
             }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SummaryCell("Saved", state.saved.size, Modifier.weight(1f))
+            SummaryCell("Applied", state.applied.size, Modifier.weight(1f))
+            SummaryCell("Interview", state.applications.count { it.stage == com.jobradar.core.warroom.ApplicationStage.INTERVIEW.name || it.stage == com.jobradar.core.warroom.ApplicationStage.ASSESSMENT.name || it.stage == com.jobradar.core.warroom.ApplicationStage.FINAL_INTERVIEW.name }, Modifier.weight(1f))
         }
 
         if (state.dueFollowUps.isNotEmpty()) {
@@ -114,7 +120,7 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(listOf("All", "Active", "Applied", "Interview", "Offer", "Closed")) { f ->
+            items(listOf("All", "Saved", "Applied", "Interview", "Offer")) { f ->
                 FilterChip(
                     selected = filter == f,
                     onClick = { filter = f },
@@ -124,7 +130,18 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         }
 
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
+            items(filtered, key = { it.applicationId }) { app ->
+                ApplicationCard(app = app, onClick = { selectedAppId = app.applicationId })
+            }
+        }
+    }
+
+    if (toolsOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { toolsOpen = false }, sheetState = sheetState) {
+            Column(Modifier.padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Tools", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+                com.jobradar.app.ui.intel.IntelScreen(state, vm)
                 FractionalCapacityCard(
                     expanded = capacityExpanded,
                     onToggle = { capacityExpanded = !capacityExpanded },
@@ -133,11 +150,8 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
                     engagementHours = engagementHours,
                     onEngagementChange = { engagementHours = it },
                 )
-            }
-            item { WeeklyTimeBlockGrid() }
-            item { NetIncomeSimulatorCard() }
-            items(filtered, key = { it.applicationId }) { app ->
-                ApplicationCard(app = app, onClick = { selectedAppId = app.applicationId })
+                WeeklyTimeBlockGrid()
+                NetIncomeSimulatorCard()
             }
         }
     }
@@ -161,6 +175,8 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
 
 @Composable
 private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
+    val stage = com.jobradar.core.warroom.ApplicationStage.fromStored(app.stage)
+    val badge = if (app.nextFollowUpAt != null) "${stage?.label ?: app.stage} · ${formatFollowUp(app.nextFollowUpAt)}" else (stage?.label ?: app.stage)
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -169,12 +185,13 @@ private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
         border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(app.jobTitle, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-            Text(app.employer, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
-            Text("Stage: ${app.stage}", style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
-            if (app.nextFollowUpAt != null) {
-                Text("Follow-up: ${formatFollowUp(app.nextFollowUpAt)}", style = MonoTextStyle)
-            }
+            Text(app.employer, style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+            Text(app.jobTitle, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            Box(
+                Modifier
+                    .background(com.jobradar.app.ui.theme.SignalLime.copy(alpha = 0.18f), androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) { Text(badge, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = com.jobradar.app.ui.theme.MatteInk) }
         }
     }
 }
@@ -879,4 +896,19 @@ private fun formatFollowUp(ts: Long): String {
     if (ts <= now) return "Due now"
     val dt = java.time.Instant.ofEpochMilli(ts).atZone(java.time.ZoneId.systemDefault())
     return dt.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+}
+
+@Composable
+private fun SummaryCell(label: String, count: Int, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.material3.MaterialTheme.colorScheme.outline),
+    ) {
+        Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("$count", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+            Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+        }
+    }
 }
