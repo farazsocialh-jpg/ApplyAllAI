@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.OnboardingDraft
 import com.jobradar.app.RadarUiState
@@ -332,6 +335,16 @@ private fun ChipRow(
 @Composable
 private fun ParseDiagnoseStep(draft: OnboardingDraft, vm: RadarViewModel) {
     val extras = LocalRadarColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val retryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "cv"
+        val mime = resolver.getType(uri)?.lowercase().orEmpty()
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null) return@rememberLauncherForActivityResult
+        vm.importCvFile(bytes, name, mime)
+    }
     StepTitle(
         "Parse & diagnose",
         "Real parser status only. No timed progress bar and no invented stages; " +
@@ -343,13 +356,18 @@ private fun ParseDiagnoseStep(draft: OnboardingDraft, vm: RadarViewModel) {
             style = MaterialTheme.typography.bodyMedium,
         )
         "error" -> {
-            Text("Import failed: ${draft.parseError}", style = MaterialTheme.typography.bodyMedium, color = extras.danger)
+            val importError = draft.parseError
+            Text(
+                if (importError.startsWith("Import failed", ignoreCase = true)) importError
+                else "Import failed: $importError",
+                style = MaterialTheme.typography.bodyMedium,
+                color = extras.danger,
+            )
             Text(
                 "You can still paste CV text and parse it locally, or enter the profile manually.",
                 style = MaterialTheme.typography.labelSmall,
                 color = extras.muted,
             )
-            TextButton(onClick = vm::startParse) { Text("Parse pasted text locally") }
         }
         "done" -> Text("Complete: ${draft.parseStageLabel}", style = MaterialTheme.typography.bodyMedium)
         else -> Text("Nothing has been parsed yet. Go back and import or paste a CV.", style = MaterialTheme.typography.bodyMedium)
@@ -361,11 +379,47 @@ private fun ParseDiagnoseStep(draft: OnboardingDraft, vm: RadarViewModel) {
         Text("Backend stage: ${draft.backendStage}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
     }
     if (draft.parseStatus == "parsing") {
-        TextButton(onClick = vm::cancelParse) { Text("Cancel import") }
+        OutlinedButton(onClick = vm::cancelParse) { Text("Cancel import") }
     }
     draft.diagnostics.forEach { line ->
         Text("• $line", style = MaterialTheme.typography.labelSmall, color = extras.muted)
     }
+    // Fallback UX for failed/unavailable backend import.
+    OutlinedButton(
+        onClick = {
+            retryLauncher.launch(
+                arrayOf(
+                    "application/pdf",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "text/plain", "text/markdown",
+                ),
+            )
+        },
+        enabled = draft.parseStatus != "parsing",
+    ) { Text(if (draft.parseStatus == "parsing") "Retrying…" else "Retry backend import") }
+    Text(
+        "Server may take up to 60s to wake up",
+        style = MaterialTheme.typography.labelSmall,
+        color = extras.muted,
+    )
+    OutlinedTextField(
+        value = draft.cvText,
+        onValueChange = { value -> vm.updateOnboarding { it.copy(cvText = value, importSource = "pasted") } },
+        label = { Text("Paste CV text here") },
+        minLines = 4,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    FilledTonalButton(
+        onClick = vm::startParse,
+        enabled = draft.cvText.isNotBlank() && draft.parseStatus != "parsing",
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = Color(0xFF141416),
+            contentColor = Color(0xFFA3E635),
+        ),
+    ) { Text("Parse pasted text locally") }
+    OutlinedButton(
+        onClick = { vm.buildManually(); vm.goToStep(4) },
+    ) { Text("Enter details manually") }
     Text(
         "Pasted text cannot reveal scanned pages or scrambled columns; use the self-checks in Structured Review.",
         style = MaterialTheme.typography.labelSmall,

@@ -74,53 +74,61 @@ object CvImportClient {
             )
         }
 
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 30_000
-                doInput = true
-                doOutput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.2 cv-import")
-                val token = authToken(preferences)
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+        fun attempt(): Pair<CvImportResult, Int> {
+            var connection: HttpURLConnection? = null
+            return try {
+                connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 90_000
+                    readTimeout = 90_000
+                    doInput = true
+                    doOutput = true
+                    useCaches = false
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 cv-import")
+                    val token = authToken(preferences)
+                    if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+                }
+                val boundary = "----ApplyAllAiBoundary${System.currentTimeMillis().toString(16)}"
+                connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                val safeName = fileName.replace(Regex("""[\r\n"]"""), "_").take(180)
+                val safeMime = mimeType.replace(Regex("""[\r\n"]"""), "").take(120)
+                    .ifBlank { "application/octet-stream" }
+                connection.outputStream.use { output ->
+                    output.write(
+                        (
+                            "--$boundary\r\n" +
+                                "Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n" +
+                                "Content-Type: $safeMime\r\n\r\n"
+                            ).toByteArray(Charsets.UTF_8),
+                    )
+                    output.write(bytes)
+                    output.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+                    output.flush()
+                }
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    CvImportResult.Failure("Import failed (HTTP $code). Paste CV text or enter details manually.") to code
+                } else {
+                    val body = connection.inputStream.use { it.readBytes() }
+                    parseResponse(String(body, Charsets.UTF_8)) to code
+                }
+            } catch (_: Exception) {
+                CvImportResult.Failure("Could not reach the import service. Paste CV text or enter details manually.") to 0
+            } finally {
+                connection?.disconnect()
             }
-            val boundary = "----ApplyAllAiBoundary${System.currentTimeMillis().toString(16)}"
-            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            val safeName = fileName.replace(Regex("""[\r\n"]"""), "_").take(180)
-            val safeMime = mimeType.replace(Regex("""[\r\n"]"""), "").take(120)
-                .ifBlank { "application/octet-stream" }
-            connection.outputStream.use { output ->
-                output.write(
-                    (
-                        "--$boundary\r\n" +
-                            "Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n" +
-                            "Content-Type: $safeMime\r\n\r\n"
-                        ).toByteArray(Charsets.UTF_8),
-                )
-                output.write(bytes)
-                output.write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
-                output.flush()
-            }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext CvImportResult.Failure(
-                    "Import failed (HTTP $code). Paste CV text or enter details manually.",
-                )
-            }
-            val body = connection.inputStream.use { it.readBytes() }
-            parseResponse(String(body, Charsets.UTF_8))
-        } catch (_: Exception) {
-            CvImportResult.Failure(
-                "Could not reach the import service. Paste CV text or enter details manually.",
-            )
-        } finally {
-            connection?.disconnect()
         }
+
+        var (result, code) = attempt()
+        if (code in setOf(502, 503)) {
+            Thread.sleep(2_500)
+            val retry = attempt()
+            result = retry.first
+            code = retry.second
+        }
+        result
     }
 
     private fun parseResponse(body: String): CvImportResult {
