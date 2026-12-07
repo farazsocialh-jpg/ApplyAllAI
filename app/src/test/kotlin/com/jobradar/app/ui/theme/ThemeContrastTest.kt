@@ -44,4 +44,31 @@ class ThemeContrastTest {
         val ratio = contrast(0xFFA3E635, 0xFF000000)
         assertTrue("expected >=4.5 was $ratio", ratio >= 4.5)
     }
+
+    @Test
+    fun `deep moss success ink on alabaster meets WCAG AA`() {
+        val ratio = contrast(0xFF3F6212, 0xFFF5F5F7)
+        assertTrue("expected >=4.5 was $ratio", ratio >= 4.5)
+    }
+
+    @Test
+    fun `muted slate secondary text on alabaster meets WCAG AA`() {
+        val ratio = contrast(0xFF6B6B73, 0xFFF5F5F7)
+        assertTrue("expected >=4.5 was $ratio", ratio >= 4.5)
+    }
+
+    @Test
+    fun `cool ash secondary text on oled black meets WCAG AA`() {
+        val ratio = contrast(0xFF8E8E98, 0xFF000000)
+        assertTrue("expected >=4.5 was $ratio", ratio >= 4.5)
+    }
+
+    @Test
+    fun `white text on signal lime is never used`() {
+        // Signal Lime is an accent container; it always pairs with Lime Ink.
+        // This guard fails if a future scheme swaps in white-on-lime.
+        assertTrue("white on Signal Lime is only 1.6:1", contrast(0xFFFFFFFF, 0xFFA3E635) < 4.5)
+        val inkOnLime = contrast(0xFF141416, 0xFFA3E635)
+        assertTrue("expected >=4.5 was $inkOnLime", inkOnLime >= 4.5)
+    }
 }

@@ -5,50 +5,94 @@ import com.jobradar.app.FeedMode
 import com.jobradar.app.RadarSharedState
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.data.RadarTab
-import kotlinx.coroutines.flow.StateFlow
+import com.jobradar.app.data.WarRoomDetailTab
+import com.jobradar.app.deepLinkTo
 
 /**
- * Real feature-scoped ViewModels introduced for v2.4. Behaviour still lives in
- * the app-scoped [com.jobradar.app.RadarViewModel] for now, but each screen owns
- * a lifecycle ViewModel that observes the shared state and exposes only the
- * intents its screen needs. That keeps the monolithic ViewModel from growing
- * new per-screen code while the split is completed.
+ * Base for the screen-scoped ViewModels introduced in v2.4.
+ *
+ * Every screen VM shares one [RadarSharedState] (owned by
+ * [com.jobradar.app.RadarViewModel]) and only exposes the intents its screen
+ * needs. Data-heavy work (repositories, outbox, scheduling) stays in the
+ * app-scoped owner; navigation, selection and filter state live here.
  */
 abstract class RadarScreenViewModel(protected val shared: RadarSharedState) : ViewModel() {
-    val state: StateFlow<RadarUiState> = shared.state
+    val state: RadarUiState get() = shared.state
 
     protected fun update(block: (RadarUiState) -> RadarUiState) = shared.update(block)
 }
 
-class RadarFeedViewModel(shared: RadarSharedState) : RadarScreenViewModel(shared) {
-    fun openJob(id: String) = update { it.copy(openJobId = id, deepLinkJobId = null, sniper = null) }
-    fun closeJob() = update { it.copy(openJobId = null, deepLinkJobId = null, sniper = null) }
-    fun setMode(mode: FeedMode) = update { it.copy(mode = mode) }
+class RadarFeedViewModel(
+    shared: RadarSharedState,
+    private val refresh: (RadarUiState) -> RadarUiState = { it },
+) : RadarScreenViewModel(shared) {
+
+    fun selectPersona(id: String) = update { refresh(it.copy(activePersonaId = id)) }
+    fun setFilter(filter: com.jobradar.app.data.FeedFilter) =
+        update { refresh(it.copy(filter = filter)) }
+
+    fun setSearch(query: String) = update { refresh(it.copy(search = query)) }
+
+    fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
+
+    fun setPlausibleOptIn(show: Boolean) = update { refresh(it.copy(plausibleOptIn = show)) }
+
+    fun focusNext() = update {
+        if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex + 1) % it.feed.size)
+    }
+
+    fun focusPrevious() = update {
+        if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex - 1 + it.feed.size) % it.feed.size)
+    }
+
+    fun openJob(id: String) = update {
+        it.copy(openJobId = id, deepLinkJobId = null, urlCheck = null, sniper = null)
+    }
+
+    /** Notification/deep-link entry: synthesizes the parent Radar -> Job stack. */
+    fun openDeepLink(id: String) = update { it.deepLinkTo(id) }
+
+    fun closeJob() = update {
+        it.copy(openJobId = null, deepLinkJobId = null, urlCheck = null, applyInFlight = false, sniper = null)
+    }
 }
 
 class CvLabViewModel(shared: RadarSharedState) : RadarScreenViewModel(shared) {
-    fun openTab() = update { it.copy(tab = RadarTab.CV_LAB) }
     fun selectTemplate(templateId: String) = update { it.copy(selectedTemplate = templateId) }
 }
 
 class WarRoomViewModel(shared: RadarSharedState) : RadarScreenViewModel(shared) {
-    fun openTab() = update { it.copy(tab = RadarTab.WAR_ROOM) }
-    fun selectApplication(id: String?) = update { it.copy(selectedAppId = id) }
+    fun selectApplication(
+        applicationId: String,
+        tab: WarRoomDetailTab = WarRoomDetailTab.STAGE,
+    ) = update { it.copy(selectedAppId = applicationId, warRoomDetailTab = tab) }
+
+    fun clearSelectedApplication() = update {
+        it.copy(selectedAppId = null, warRoomDetailTab = WarRoomDetailTab.STAGE)
+    }
+
+    fun setDetailTab(tab: WarRoomDetailTab) = update { it.copy(warRoomDetailTab = tab) }
+
+    fun setContactRoleFilter(filter: String) =
+        update { it.copy(contactRoleFilter = filter.ifBlank { "All" }) }
 }
 
 class IntelViewModel(shared: RadarSharedState) : RadarScreenViewModel(shared) {
     fun openTab() = update { it.copy(tab = RadarTab.INTEL) }
-    fun setContactRoleFilter(role: String) = update { it.copy(contactRoleFilter = role) }
 }
 
 class AuthSettingsViewModel(shared: RadarSharedState) : RadarScreenViewModel(shared) {
     fun openSettings() = update { it.copy(showSettings = true) }
+
     fun closeSettings() = update { it.copy(showSettings = false) }
-    fun setApiBaseUrl(url: String) = update { it.copy(apiBaseUrl = url) }
 }
 
-class RadarViewModelGraph(val shared: RadarSharedState = RadarSharedState()) {
-    val feed = RadarFeedViewModel(shared)
+/** Manual DI graph: one shared state, one VM per screen, no extra framework. */
+class RadarViewModelGraph(
+    val shared: RadarSharedState,
+    refresh: (RadarUiState) -> RadarUiState = { it },
+) {
+    val feed = RadarFeedViewModel(shared, refresh)
     val cvLab = CvLabViewModel(shared)
     val warRoom = WarRoomViewModel(shared)
     val intel = IntelViewModel(shared)

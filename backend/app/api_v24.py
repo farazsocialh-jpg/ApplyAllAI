@@ -11,6 +11,7 @@ minimal test environment.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -49,6 +50,20 @@ CONSENT_COLLECTION = "consent_records"
 
 STRIPE_TOLERANCE_SECONDS = 300
 PLAY_TOKEN_MIN_LENGTH = 20
+SSE_HEARTBEAT_SECONDS = 15.0
+PERSONA_DEFAULTS: dict[str, Any] = {
+    "name": "",
+    "target_titles": [],
+    "seniority": None,
+    "locations": [],
+    "work_mode": None,
+    "employment_types": [],
+    "salary_floor": None,
+    "currency": None,
+    "hard_exclusions": [],
+    "preferred_tone": None,
+    "is_active": False,
+}
 DEFAULT_PLAY_PRODUCTS = {
     "applyallai_pro_monthly": "pro",
     "applyallai_pro_annual": "pro",
@@ -70,6 +85,56 @@ class V24Deps:
     llm_router: Any
     factdiff: FactDiffV2 = field(default_factory=FactDiffV2)
     play_verifier: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None
+    event_bus: "EventBus" = field(default_factory=lambda: EventBus())
+
+
+class EventBus:
+    """Per-caller fan-out for the in-app SSE stream.
+
+    Each subscriber owns a bounded queue.  A slow or disconnected client loses
+    its oldest pending event instead of blocking the request that publishes it.
+    The bus is per process; a multi-worker deployment fans out through its own
+    broker and this class remains the API-side delivery primitive.
+    """
+
+    def __init__(self, *, max_queue: int = 64) -> None:
+        self.max_queue = max(1, int(max_queue))
+        self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = {}
+
+    def subscribe(self, caller: str) -> asyncio.Queue[dict[str, Any]]:
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=self.max_queue)
+        self._subscribers.setdefault(caller, set()).add(queue)
+        return queue
+
+    def unsubscribe(self, caller: str, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        subscribers = self._subscribers.get(caller)
+        if not subscribers:
+            return
+        subscribers.discard(queue)
+        if not subscribers:
+            self._subscribers.pop(caller, None)
+
+    def publish(self, caller: str, event_type: str, data: Mapping[str, Any]) -> dict[str, Any]:
+        event = {
+            "event_id": uuid.uuid4().hex,
+            "type": str(event_type)[:64],
+            "data": dict(data),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        for queue in list(self._subscribers.get(caller, ())):
+            if queue.full():
+                try:
+                    queue.get_nowait()
+                except asyncio.QueueEmpty:  # pragma: no cover - race with a consumer
+                    pass
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:  # pragma: no cover - bounded queue race
+                pass
+        return event
+
+    def subscriber_count(self, caller: str) -> int:
+        return len(self._subscribers.get(caller, ()))
 
 
 def _etag(payload: Any) -> str:
@@ -668,6 +733,27 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             headers={"ETag": session["_etag"]},
         )
 
+    def _require_application(caller: str, application_id: str) -> dict[str, Any]:
+        record = store.get_application(caller, application_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="application not found")
+        return record
+
+    def _public_persona(record: Mapping[str, Any]) -> dict[str, Any]:
+        public = {**PERSONA_DEFAULTS, **{key: value for key, value in record.items() if key != "_etag"}}
+        return public
+
+    def _parse_scheduled_at(value: Any) -> str | None:
+        if value in (None, ""):
+            return None
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("scheduled_at must be an ISO-8601 timestamp") from exc
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat()
+
     def _load_session(caller: str, session_id: str) -> dict[str, Any]:
         session = store.get_document(caller, TAILORING_COLLECTION, session_id)
         if session is None:
@@ -839,6 +925,246 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             headers={"ETag": record.get("_etag", "")},
         )
 
+    # ------------------------------------------------------------------
+    # Annex A1 career personas
+    # ------------------------------------------------------------------
+    @app.get("/api/v1/personas")
+    async def personas_list(caller: str = Depends(require_auth)) -> dict[str, Any]:
+        return {"personas": [_public_persona(r) for r in store.list_personas(caller)]}
+
+    @app.post("/api/v1/personas", status_code=201)
+    async def personas_create(request: Request, caller: str = Depends(require_auth)) -> Any:
+        payload = await body(request)
+        try:
+            record = store.create_persona(caller, payload)
+        except ValueError as exc:
+            return problem(400, "Invalid persona", str(exc), "invalid-persona")
+        public = _public_persona(record)
+        deps.event_bus.publish(caller, "persona.created", {"persona_id": public["persona_id"]})
+        return Response(
+            content=json.dumps(public, default=str),
+            status_code=201,
+            media_type="application/json",
+            headers={"ETag": _etag(public)},
+        )
+
+    @app.patch("/api/v1/personas/{persona_id}")
+    async def personas_patch(
+        persona_id: str, request: Request, caller: str = Depends(require_auth)
+    ) -> Any:
+        payload = await body(request)
+        try:
+            record = store.update_persona(caller, persona_id, payload)
+        except ValueError as exc:
+            return problem(400, "Invalid persona", str(exc), "invalid-persona")
+        if record is None:
+            return problem(404, "Unknown persona", "no such persona", "unknown-persona")
+        public = _public_persona(record)
+        deps.event_bus.publish(caller, "persona.updated", {"persona_id": public["persona_id"]})
+        return Response(
+            content=json.dumps(public, default=str),
+            status_code=200,
+            media_type="application/json",
+            headers={"ETag": _etag(public)},
+        )
+
+    @app.post("/api/v1/personas/{persona_id}/activate")
+    async def personas_activate(persona_id: str, caller: str = Depends(require_auth)) -> Any:
+        record = store.activate_persona(caller, persona_id)
+        if record is None:
+            return problem(404, "Unknown persona", "no such persona", "unknown-persona")
+        public = _public_persona(record)
+        deps.event_bus.publish(caller, "persona.activated", {"persona_id": public["persona_id"]})
+        return {"persona": public}
+
+    # ------------------------------------------------------------------
+    # War Room interviews, offers and outreach
+    # ------------------------------------------------------------------
+    @app.post("/api/v1/applications/{application_id}/interviews", status_code=201)
+    async def interviews_create(
+        application_id: str, request: Request, caller: str = Depends(require_auth)
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        try:
+            record = store.create_interview(
+                caller,
+                application_id,
+                {
+                    "round_name": payload.get("round_name"),
+                    "scheduled_at": _parse_scheduled_at(payload.get("scheduled_at")),
+                    "payload": payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+                },
+            )
+        except ValueError as exc:
+            return problem(400, "Invalid interview", str(exc), "invalid-interview")
+        deps.event_bus.publish(
+            caller, "interview.created", {"application_id": application_id, "interview_id": record["interview_id"]}
+        )
+        return record
+
+    @app.patch("/api/v1/applications/{application_id}/interviews/{interview_id}")
+    async def interviews_patch(
+        application_id: str,
+        interview_id: str,
+        request: Request,
+        caller: str = Depends(require_auth),
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        patch: dict[str, Any] = {}
+        for key in ("round_name", "payload"):
+            if key in payload:
+                patch[key] = payload[key]
+        if "scheduled_at" in payload:
+            try:
+                patch["scheduled_at"] = _parse_scheduled_at(payload.get("scheduled_at"))
+            except ValueError as exc:
+                return problem(400, "Invalid interview", str(exc), "invalid-interview")
+        try:
+            record = store.update_interview(caller, application_id, interview_id, patch)
+        except ValueError as exc:
+            return problem(400, "Invalid interview", str(exc), "invalid-interview")
+        if record is None:
+            return problem(404, "Unknown interview", "no such interview", "unknown-interview")
+        deps.event_bus.publish(
+            caller, "interview.updated", {"application_id": application_id, "interview_id": interview_id}
+        )
+        return record
+
+    @app.post("/api/v1/applications/{application_id}/offers", status_code=201)
+    async def offers_create(
+        application_id: str, request: Request, caller: str = Depends(require_auth)
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        compensation = payload.get("compensation")
+        if not isinstance(compensation, dict) or not compensation:
+            return problem(
+                400, "Invalid offer", "compensation must be a non-empty object", "invalid-offer"
+            )
+        record = store.create_offer(
+            caller,
+            application_id,
+            {
+                "compensation": compensation,
+                "payload": payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+            },
+        )
+        deps.event_bus.publish(
+            caller, "offer.created", {"application_id": application_id, "offer_id": record["offer_id"]}
+        )
+        return record
+
+    @app.post("/api/v1/applications/{application_id}/outreach-drafts", status_code=201)
+    async def outreach_drafts_create(
+        application_id: str, request: Request, caller: str = Depends(require_auth)
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        try:
+            record = store.create_outreach_draft(
+                caller,
+                application_id,
+                {
+                    "content": payload.get("content"),
+                    "status": payload.get("status"),
+                    "payload": payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+                },
+            )
+        except ValueError as exc:
+            return problem(400, "Invalid outreach draft", str(exc), "invalid-outreach-draft")
+        deps.event_bus.publish(
+            caller, "outreach.draft.created", {"application_id": application_id, "draft_id": record["draft_id"]}
+        )
+        return record
+
+    @app.patch("/api/v1/applications/{application_id}/outreach-drafts/{draft_id}")
+    async def outreach_drafts_patch(
+        application_id: str,
+        draft_id: str,
+        request: Request,
+        caller: str = Depends(require_auth),
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        patch: dict[str, Any] = {}
+        for key in ("content", "status", "payload"):
+            if key in payload:
+                patch[key] = payload[key]
+        try:
+            record = store.update_outreach_draft(
+                caller, application_id, draft_id, patch
+            )
+        except ValueError as exc:
+            return problem(400, "Invalid outreach draft", str(exc), "invalid-outreach-draft")
+        if record is None:
+            return problem(404, "Unknown outreach draft", "no such draft", "unknown-outreach-draft")
+        deps.event_bus.publish(
+            caller, "outreach.draft.updated", {"application_id": application_id, "draft_id": draft_id}
+        )
+        return record
+
+    @app.post("/api/v1/applications/{application_id}/outreach-events", status_code=201)
+    async def outreach_events_create(
+        application_id: str, request: Request, caller: str = Depends(require_auth)
+    ) -> Any:
+        _require_application(caller, application_id)
+        payload = await body(request)
+        try:
+            record = store.record_outreach_event(
+                caller,
+                application_id,
+                {
+                    "draft_id": payload.get("draft_id"),
+                    "event_type": payload.get("event_type"),
+                    "payload": payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+                },
+            )
+        except ValueError as exc:
+            return problem(400, "Invalid outreach event", str(exc), "invalid-outreach-event")
+        deps.event_bus.publish(
+            caller,
+            "outreach.event.recorded",
+            {"application_id": application_id, "event_id": record["event_id"]},
+        )
+        return record
+
+    # ------------------------------------------------------------------
+    # Real-time in-app alerts (Server-Sent Events)
+    # ------------------------------------------------------------------
+    @app.get("/api/v1/events/stream")
+    async def events_stream(request: Request, caller: str = Depends(require_auth)) -> Any:
+        from fastapi.responses import StreamingResponse
+
+        async def event_source():
+            queue = deps.event_bus.subscribe(caller)
+            try:
+                yield ": connected\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        event = await asyncio.wait_for(
+                            queue.get(), timeout=SSE_HEARTBEAT_SECONDS
+                        )
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    yield (
+                        f"id: {event['event_id']}\n"
+                        f"event: {event['type']}\n"
+                        f"data: {json.dumps(event, default=str)}\n\n"
+                    )
+            finally:
+                deps.event_bus.unsubscribe(caller, queue)
+
+        return StreamingResponse(
+            event_source(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     @app.post("/api/v1/cover-letter-exports", status_code=201)
     async def cover_letter_exports(request: Request, caller: str = Depends(require_auth)) -> Any:
         payload = await body(request)
@@ -934,6 +1260,9 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             stage=stage,
             metadata=payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {},
         )
+        deps.event_bus.publish(
+            caller, "application.created", {"application_id": record["application_id"]}
+        )
         return record
 
     @app.get("/api/v1/applications/{application_id}/events")
@@ -976,6 +1305,11 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             return problem(400, "Invalid stage", "to_stage is not a canonical stage", "invalid-stage")
         if updated is None:
             raise HTTPException(status_code=404, detail="application not found")
+        deps.event_bus.publish(
+            caller,
+            "application.stage_changed",
+            {"application_id": application_id, "to_stage": updated.get("stage")},
+        )
         return updated
 
     # ------------------------------------------------------------------

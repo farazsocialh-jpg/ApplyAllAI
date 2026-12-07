@@ -38,6 +38,16 @@ jobs:
             echo "Roborazzi task not configured; contrast/theme screenshot tests executed via unit tests."
           fi
 
+      - name: Verify Roborazzi visual regressions
+        # Pixel comparison against committed goldens when the repository has
+        # them; otherwise the record step above is the rendering gate.
+        run: |
+          if [ -d app/src/test/resources/roborazzi ]; then
+            ./gradlew :app:verifyRoborazziDebug --no-daemon
+          else
+            echo "No committed Roborazzi goldens yet; recording screenshots instead."
+          fi
+
       - name: Zip Roborazzi screenshots
         if: always()
         run: |

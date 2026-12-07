@@ -42,8 +42,17 @@ jobs:
       - name: Run backend tests
         run: python3 -m pytest -q backend
 
-      - name: Run Fact-Diff golden eval
-        run: python3 -m pytest -q backend/tests/test_factdiff_golden.py
+      - name: v2.4 Android OpenAPI contract
+        # Fails when an Android client endpoint drifts from the served schema.
+        run: python3 -m pytest -q backend/tests/test_openapi_android_contract.py -rs
+
+      - name: Run Fact-Diff golden eval (250+ pairs, <=0.1% unsupported)
+        run: python3 -m pytest -q backend/tests/test_factdiff_golden.py -rs
+
+      - name: RLS isolation gates
+        # The Postgres integration tests skip when DATABASE_URL is absent; the
+        # schema-coverage tests always run and assert all 26 tenant tables.
+        run: python3 -m pytest -q backend/tests/test_db_rls.py backend/tests/test_postgres_rls_isolation.py -rs
 
       - name: Build backend Docker image
         run: docker build -t applyallai-backend:ci backend
@@ -63,7 +72,7 @@ jobs:
           # Fail the build on any fixable CRITICAL CVE in the image.  Unfixed
           # upstream issues stay visible in the report without blocking on
           # something the project cannot patch.
-          severity: CRITICAL
+          severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: '1'
 
@@ -85,6 +94,23 @@ jobs:
 
       - name: Build debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Verify R8 release minification
+        # assembleRelease runs R8/shrinking without needing signing secrets.
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon
+          test -f app/build/outputs/mapping/release/mapping.txt
+          test -f app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Verify Roborazzi visual regressions
+        # Only runs when golden screenshots are committed; otherwise the record
+        # step in ui-qa.yml is the visual gate.
+        run: |
+          if [ -d app/src/test/resources/roborazzi ]; then
+            ./gradlew :app:verifyRoborazziDebug --no-daemon
+          else
+            echo "No committed Roborazzi goldens; ui-qa record job covers rendering."
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

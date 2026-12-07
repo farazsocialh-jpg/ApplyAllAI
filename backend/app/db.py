@@ -221,6 +221,21 @@ CREATE POLICY jobs_tenant_isolation ON jobs
     USING ({_RLS_PREDICATE})
     WITH CHECK ({_RLS_PREDICATE});
 
+-- ParadeDB BM25 index on jobs.  pg_search is optional, so the DDL is guarded:
+-- plain Postgres and CI boot normally while production ParadeDB gets native
+-- BM25 ranking instead of the tsvector fallback.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_search') THEN
+        CREATE INDEX IF NOT EXISTS jobs_bm25_idx ON jobs
+            USING bm25 (job_id, title, company, description)
+            WITH (key_field = 'job_id');
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_search bm25 index unavailable: %', SQLERRM;
+END
+$$;
+
 CREATE TABLE IF NOT EXISTS tenant_feeds (
     user_id UUID PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
     listings_json JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -630,6 +645,53 @@ def _normalize_tenant_uuid(user_id: str) -> str:
         return str(uuid.uuid5(uuid.NAMESPACE_DNS, uid))
 
 
+def _json_value(value: Any, default: Any) -> Any:
+    if value is None:
+        return default
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _persona_fields(fields: dict[str, Any], *, partial: bool = False) -> dict[str, Any]:
+    """Normalize Annex A1 career-persona fields shared by both stores."""
+    clean: dict[str, Any] = {}
+    string_fields = (
+        "name",
+        "seniority",
+        "work_mode",
+        "currency",
+        "preferred_tone",
+    )
+    for key in string_fields:
+        if key in fields:
+            value = fields.get(key)
+            clean[key] = str(value).strip()[:120] if value is not None else None
+    for key in ("target_titles", "locations", "employment_types", "hard_exclusions"):
+        if key in fields:
+            value = fields.get(key)
+            if not isinstance(value, list):
+                raise ValueError(f"{key} must be a list")
+            clean[key] = [str(item).strip()[:200] for item in value if str(item).strip()]
+    if "salary_floor" in fields:
+        value = fields.get("salary_floor")
+        if value is None:
+            clean["salary_floor"] = None
+        else:
+            try:
+                clean["salary_floor"] = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("salary_floor must be a number") from exc
+            if clean["salary_floor"] < 0:
+                raise ValueError("salary_floor must be >= 0")
+    if "is_active" in fields and not partial:
+        clean["is_active"] = bool(fields.get("is_active", True))
+    return clean
+
+
 class TenantStore:
     def __init__(self) -> None:
         self._outbox_seen: dict[str, set[str]] = {}
@@ -641,6 +703,12 @@ class TenantStore:
         self._entitlements: dict[str, dict[str, Any]] = {}
         self._applications: dict[str, dict[str, dict[str, Any]]] = {}
         self._application_events: dict[str, list[dict[str, Any]]] = {}
+        self._personas: dict[str, dict[str, dict[str, Any]]] = {}
+        self._active_persona: dict[str, str] = {}
+        self._interviews: dict[str, dict[str, dict[str, Any]]] = {}
+        self._offers: dict[str, dict[str, dict[str, Any]]] = {}
+        self._outreach_drafts: dict[str, dict[str, dict[str, Any]]] = {}
+        self._outreach_events: dict[str, dict[str, dict[str, Any]]] = {}
         self._costs: list[dict[str, Any]] = []
         self._source_registry: dict[str, dict[str, Any]] = {}
         self._quarantine: dict[str, dict[str, Any]] = {}
@@ -691,6 +759,12 @@ class TenantStore:
             )
             applications = len(self._applications.pop(user_id, {}))
             events = len(self._application_events.pop(user_id, []))
+            personas = len(self._personas.pop(user_id, {}))
+            self._active_persona.pop(user_id, None)
+            interviews = len(self._interviews.pop(user_id, {}))
+            offers = len(self._offers.pop(user_id, {}))
+            outreach_drafts = len(self._outreach_drafts.pop(user_id, {}))
+            outreach_events = len(self._outreach_events.pop(user_id, {}))
             entitlements = 1 if self._entitlements.pop(user_id, None) is not None else 0
             ledger_keys = [k for k in self._budget if k[0] == user_id]
             ledger = 0
@@ -704,6 +778,11 @@ class TenantStore:
             "documents": documents,
             "applications": applications,
             "application_events": events,
+            "personas": personas,
+            "interviews": interviews,
+            "offers": offers,
+            "outreach_drafts": outreach_drafts,
+            "outreach_events": outreach_events,
             "entitlements": entitlements,
             "budget_entries": ledger,
         }
@@ -908,6 +987,212 @@ class TenantStore:
                 dict(event)
                 for event in self._application_events.get(user_id, [])
                 if event.get("application_id") == str(application_id)
+            ]
+
+    # -- career personas ---------------------------------------------------
+    def list_personas(self, user_id: str) -> list[dict[str, Any]]:
+        active = self._active_persona.get(user_id)
+        with self._lock:
+            return [
+                {**dict(record), "is_active": record["persona_id"] == active}
+                for record in self._personas.get(user_id, {}).values()
+            ]
+
+    def get_persona(self, user_id: str, persona_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._personas.get(user_id, {}).get(str(persona_id))
+            if record is None:
+                return None
+            return {**dict(record), "is_active": self._active_persona.get(user_id) == str(persona_id)}
+
+    def create_persona(self, user_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        clean = _persona_fields(fields)
+        if not clean.get("name"):
+            raise ValueError("name is required")
+        now = datetime.now(timezone.utc).isoformat()
+        record = {
+            "persona_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            **clean,
+            "created_at": now,
+            "updated_at": now,
+        }
+        with self._lock:
+            bucket = self._personas.setdefault(user_id, {})
+            record["is_active"] = not bucket
+            if not bucket:
+                self._active_persona[user_id] = record["persona_id"]
+            bucket[record["persona_id"]] = record
+            return dict(record)
+
+    def update_persona(
+        self, user_id: str, persona_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        clean = _persona_fields(patch, partial=True)
+        with self._lock:
+            bucket = self._personas.get(user_id, {})
+            record = bucket.get(str(persona_id))
+            if record is None:
+                return None
+            record.update(clean)
+            record["updated_at"] = datetime.now(timezone.utc).isoformat()
+            return {**dict(record), "is_active": self._active_persona.get(user_id) == str(persona_id)}
+
+    def activate_persona(self, user_id: str, persona_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            bucket = self._personas.get(user_id, {})
+            record = bucket.get(str(persona_id))
+            if record is None:
+                return None
+            self._active_persona[user_id] = str(persona_id)
+            record["updated_at"] = datetime.now(timezone.utc).isoformat()
+            return {**dict(record), "is_active": True}
+
+    # -- War Room interviews, offers and outreach --------------------------
+    def create_interview(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        now = datetime.now(timezone.utc).isoformat()
+        record = {
+            "interview_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "application_id": str(application_id),
+            "round_name": str(fields.get("round_name") or "").strip()[:200],
+            "scheduled_at": fields.get("scheduled_at"),
+            "payload_json": dict(fields.get("payload") or {}),
+            "created_at": now,
+            "updated_at": now,
+        }
+        if not record["round_name"]:
+            raise ValueError("round_name is required")
+        with self._lock:
+            self._interviews.setdefault(user_id, {})[record["interview_id"]] = record
+        return dict(record)
+
+    def update_interview(
+        self, user_id: str, application_id: str, interview_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._interviews.get(user_id, {}).get(str(interview_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return None
+            if "round_name" in patch:
+                name = str(patch.get("round_name") or "").strip()[:200]
+                if not name:
+                    raise ValueError("round_name must not be empty")
+                record["round_name"] = name
+            if "scheduled_at" in patch:
+                record["scheduled_at"] = patch.get("scheduled_at")
+            if isinstance(patch.get("payload"), dict):
+                record["payload_json"].update(patch["payload"])
+            record["updated_at"] = datetime.now(timezone.utc).isoformat()
+            return dict(record)
+
+    def list_interviews(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(record)
+                for record in self._interviews.get(user_id, {}).values()
+                if record.get("application_id") == str(application_id)
+            ]
+
+    def create_offer(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        record = {
+            "offer_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "application_id": str(application_id),
+            "compensation_json": dict(fields.get("compensation") or {}),
+            "payload_json": dict(fields.get("payload") or {}),
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._offers.setdefault(user_id, {})[record["offer_id"]] = record
+        return dict(record)
+
+    def list_offers(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(record)
+                for record in self._offers.get(user_id, {}).values()
+                if record.get("application_id") == str(application_id)
+            ]
+
+    def create_outreach_draft(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        content = str(fields.get("content") or "").strip()
+        if not content:
+            raise ValueError("content is required")
+        record = {
+            "draft_id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "application_id": str(application_id),
+            "content": content[:20000],
+            "payload_json": dict(fields.get("payload") or {}),
+            "status": str(fields.get("status") or "draft")[:32],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        with self._lock:
+            self._outreach_drafts.setdefault(user_id, {})[record["draft_id"]] = record
+        return dict(record)
+
+    def update_outreach_draft(
+        self, user_id: str, application_id: str, draft_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            record = self._outreach_drafts.get(user_id, {}).get(str(draft_id))
+            if record is None or record.get("application_id") != str(application_id):
+                return None
+            if "content" in patch:
+                content = str(patch.get("content") or "").strip()
+                if not content:
+                    raise ValueError("content must not be empty")
+                record["content"] = content[:20000]
+            if "status" in patch:
+                record["status"] = str(patch.get("status") or "draft")[:32]
+            if isinstance(patch.get("payload"), dict):
+                record["payload_json"].update(patch["payload"])
+            return dict(record)
+
+    def list_outreach_drafts(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(record)
+                for record in self._outreach_drafts.get(user_id, {}).values()
+                if record.get("application_id") == str(application_id)
+            ]
+
+    def record_outreach_event(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        draft_id = str(fields.get("draft_id") or "").strip()
+        with self._lock:
+            draft = self._outreach_drafts.get(user_id, {}).get(draft_id)
+            if draft is None or draft.get("application_id") != str(application_id):
+                raise ValueError("draft_id does not belong to this application")
+            event_type = str(fields.get("event_type") or "").strip()[:64]
+            if not event_type:
+                raise ValueError("event_type is required")
+            record = {
+                "event_id": str(uuid.uuid4()),
+                "user_id": user_id,
+                "application_id": str(application_id),
+                "draft_id": draft_id,
+                "event_type": event_type,
+                "payload_json": dict(fields.get("payload") or {}),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self._outreach_events.setdefault(user_id, {})[record["event_id"]] = record
+            return dict(record)
+
+    def list_outreach_events(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            return [
+                dict(record)
+                for record in self._outreach_events.get(user_id, {}).values()
+                if record.get("application_id") == str(application_id)
             ]
 
     def put_source_entry(self, entry: dict[str, Any]) -> dict[str, Any]:
@@ -1628,6 +1913,481 @@ class PostgresTenantStore:
                     "from_stage": row[1],
                     "to_stage": row[2],
                     "actor": row[3],
+                    "created_at": row[4].isoformat() if row[4] else None,
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    # -- career personas ---------------------------------------------------
+    _PERSONA_COLUMNS = (
+        "persona_id, name, target_titles, seniority, locations, work_mode, "
+        "employment_types, salary_floor, currency, hard_exclusions, "
+        "preferred_tone, is_active, created_at, updated_at"
+    )
+
+    @staticmethod
+    def _persona_row(row: Any) -> dict[str, Any]:
+        return {
+            "persona_id": str(row[0]),
+            "name": row[1],
+            "target_titles": _json_value(row[2], []),
+            "seniority": row[3],
+            "locations": _json_value(row[4], []),
+            "work_mode": row[5],
+            "employment_types": _json_value(row[6], []),
+            "salary_floor": float(row[7]) if row[7] is not None else None,
+            "currency": row[8],
+            "hard_exclusions": _json_value(row[9], []),
+            "preferred_tone": row[10],
+            "is_active": bool(row[11]),
+            "created_at": row[12].isoformat() if row[12] else None,
+            "updated_at": row[13].isoformat() if row[13] else None,
+        }
+
+    def list_personas(self, user_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    f"SELECT {self._PERSONA_COLUMNS} FROM career_personas "
+                    "WHERE user_id = %s AND soft_deleted_at IS NULL ORDER BY created_at",
+                    (normalized,),
+                ).fetchall()
+            return [self._persona_row(row) for row in rows]
+        finally:
+            conn.close()
+
+    def get_persona(self, user_id: str, persona_id: str) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    f"SELECT {self._PERSONA_COLUMNS} FROM career_personas "
+                    "WHERE user_id = %s AND persona_id = %s AND soft_deleted_at IS NULL",
+                    (normalized, str(persona_id)),
+                ).fetchone()
+            return self._persona_row(row) if row is not None else None
+        finally:
+            conn.close()
+
+    def create_persona(self, user_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+        clean = _persona_fields(fields)
+        if not clean.get("name"):
+            raise ValueError("name is required")
+        normalized = _normalize_tenant_uuid(user_id)
+        persona_id = str(uuid.uuid4())
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                active = conn.execute(
+                    "SELECT 1 FROM career_personas WHERE user_id = %s AND is_active "
+                    "AND soft_deleted_at IS NULL LIMIT 1",
+                    (normalized,),
+                ).fetchone()
+                conn.execute(
+                    "INSERT INTO career_personas "
+                    "(persona_id, user_id, name, target_titles, seniority, locations, "
+                    "work_mode, employment_types, salary_floor, currency, hard_exclusions, "
+                    "preferred_tone, is_active) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        persona_id,
+                        normalized,
+                        clean["name"],
+                        json.dumps(clean.get("target_titles", [])),
+                        clean.get("seniority"),
+                        json.dumps(clean.get("locations", [])),
+                        clean.get("work_mode"),
+                        json.dumps(clean.get("employment_types", [])),
+                        clean.get("salary_floor"),
+                        clean.get("currency"),
+                        json.dumps(clean.get("hard_exclusions", [])),
+                        clean.get("preferred_tone"),
+                        active is None,
+                    ),
+                )
+        finally:
+            conn.close()
+        record = self.get_persona(user_id, persona_id)
+        assert record is not None
+        return record
+
+    def update_persona(
+        self, user_id: str, persona_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        clean = _persona_fields(patch, partial=True)
+        if "name" in clean and not clean["name"]:
+            raise ValueError("name must not be empty")
+        if not clean:
+            return self.get_persona(user_id, persona_id)
+        normalized = _normalize_tenant_uuid(user_id)
+        assignments = []
+        values: list[Any] = []
+        json_columns = {"target_titles", "locations", "employment_types", "hard_exclusions"}
+        for key, value in clean.items():
+            assignments.append(f"{key} = %s")
+            values.append(json.dumps(value) if key in json_columns else value)
+        assignments.append("updated_at = now()")
+        values.extend([normalized, str(persona_id)])
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                result = conn.execute(
+                    f"UPDATE career_personas SET {', '.join(assignments)} "
+                    "WHERE user_id = %s AND persona_id = %s AND soft_deleted_at IS NULL",
+                    tuple(values),
+                )
+                updated = bool(result.rowcount)
+            return self.get_persona(user_id, persona_id) if updated else None
+        finally:
+            conn.close()
+
+    def activate_persona(self, user_id: str, persona_id: str) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT 1 FROM career_personas WHERE user_id = %s AND persona_id = %s "
+                    "AND soft_deleted_at IS NULL",
+                    (normalized, str(persona_id)),
+                ).fetchone()
+                if row is None:
+                    return None
+                conn.execute(
+                    "UPDATE career_personas SET is_active = FALSE, updated_at = now() "
+                    "WHERE user_id = %s AND is_active",
+                    (normalized,),
+                )
+                conn.execute(
+                    "UPDATE career_personas SET is_active = TRUE, updated_at = now() "
+                    "WHERE user_id = %s AND persona_id = %s",
+                    (normalized, str(persona_id)),
+                )
+            return self.get_persona(user_id, persona_id)
+        finally:
+            conn.close()
+
+    # -- War Room interviews, offers and outreach --------------------------
+    def create_interview(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        interview_id = str(uuid.uuid4())
+        round_name = str(fields.get("round_name") or "").strip()[:200]
+        if not round_name:
+            raise ValueError("round_name is required")
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO interviews "
+                    "(interview_id, user_id, application_id, round_name, scheduled_at, payload_json) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    (
+                        interview_id,
+                        normalized,
+                        str(application_id),
+                        round_name,
+                        fields.get("scheduled_at"),
+                        json.dumps(fields.get("payload") or {}),
+                    ),
+                )
+        finally:
+            conn.close()
+        return {
+            "interview_id": interview_id,
+            "application_id": str(application_id),
+            "round_name": round_name,
+            "scheduled_at": fields.get("scheduled_at"),
+            "payload_json": dict(fields.get("payload") or {}),
+        }
+
+    def update_interview(
+        self, user_id: str, application_id: str, interview_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        assignments = []
+        values: list[Any] = []
+        if "round_name" in patch:
+            round_name = str(patch.get("round_name") or "").strip()[:200]
+            if not round_name:
+                raise ValueError("round_name must not be empty")
+            assignments.append("round_name = %s")
+            values.append(round_name)
+        if "scheduled_at" in patch:
+            assignments.append("scheduled_at = %s")
+            values.append(patch.get("scheduled_at"))
+        if isinstance(patch.get("payload"), dict):
+            assignments.append("payload_json = payload_json || %s::jsonb")
+            values.append(json.dumps(patch["payload"]))
+        if not assignments:
+            return None
+        values.extend([normalized, str(application_id), str(interview_id)])
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    f"UPDATE interviews SET {', '.join(assignments)} "
+                    "WHERE user_id = %s AND application_id = %s AND interview_id = %s "
+                    "RETURNING interview_id, round_name, scheduled_at, payload_json",
+                    tuple(values),
+                ).fetchone()
+            if row is None:
+                return None
+            return {
+                "interview_id": str(row[0]),
+                "application_id": str(application_id),
+                "round_name": row[1],
+                "scheduled_at": row[2].isoformat() if row[2] else None,
+                "payload_json": _json_value(row[3], {}),
+            }
+        finally:
+            conn.close()
+
+    def list_interviews(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT interview_id, round_name, scheduled_at, payload_json "
+                    "FROM interviews WHERE user_id = %s AND application_id = %s "
+                    "ORDER BY created_at",
+                    (normalized, str(application_id)),
+                ).fetchall()
+            return [
+                {
+                    "interview_id": str(row[0]),
+                    "application_id": str(application_id),
+                    "round_name": row[1],
+                    "scheduled_at": row[2].isoformat() if row[2] else None,
+                    "payload_json": _json_value(row[3], {}),
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def create_offer(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        offer_id = str(uuid.uuid4())
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO offers "
+                    "(offer_id, user_id, application_id, compensation_json, payload_json) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        offer_id,
+                        normalized,
+                        str(application_id),
+                        json.dumps(fields.get("compensation") or {}),
+                        json.dumps(fields.get("payload") or {}),
+                    ),
+                )
+        finally:
+            conn.close()
+        return {
+            "offer_id": offer_id,
+            "application_id": str(application_id),
+            "compensation_json": dict(fields.get("compensation") or {}),
+            "payload_json": dict(fields.get("payload") or {}),
+        }
+
+    def list_offers(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT offer_id, compensation_json, payload_json "
+                    "FROM offers WHERE user_id = %s AND application_id = %s "
+                    "ORDER BY created_at",
+                    (normalized, str(application_id)),
+                ).fetchall()
+            return [
+                {
+                    "offer_id": str(row[0]),
+                    "application_id": str(application_id),
+                    "compensation_json": _json_value(row[1], {}),
+                    "payload_json": _json_value(row[2], {}),
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def create_outreach_draft(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        content = str(fields.get("content") or "").strip()
+        if not content:
+            raise ValueError("content is required")
+        draft_id = str(uuid.uuid4())
+        payload = dict(fields.get("payload") or {})
+        payload.setdefault("status", str(fields.get("status") or "draft")[:32])
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO outreach_drafts "
+                    "(draft_id, user_id, application_id, content, payload_json) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        draft_id,
+                        normalized,
+                        str(application_id),
+                        content[:20000],
+                        json.dumps(payload),
+                    ),
+                )
+        finally:
+            conn.close()
+        return {
+            "draft_id": draft_id,
+            "application_id": str(application_id),
+            "content": content[:20000],
+            "payload_json": payload,
+            "status": payload["status"],
+        }
+
+    def update_outreach_draft(
+        self, user_id: str, application_id: str, draft_id: str, patch: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        normalized = _normalize_tenant_uuid(user_id)
+        assignments = []
+        values: list[Any] = []
+        payload: dict[str, Any] = {}
+        if "content" in patch:
+            content = str(patch.get("content") or "").strip()
+            if not content:
+                raise ValueError("content must not be empty")
+            assignments.append("content = %s")
+            values.append(content[:20000])
+        if "status" in patch:
+            payload["status"] = str(patch.get("status") or "draft")[:32]
+        if isinstance(patch.get("payload"), dict):
+            payload.update(patch["payload"])
+        if payload:
+            assignments.append("payload_json = payload_json || %s::jsonb")
+            values.append(json.dumps(payload))
+        if not assignments:
+            return None
+        values.extend([normalized, str(application_id), str(draft_id)])
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    f"UPDATE outreach_drafts SET {', '.join(assignments)} "
+                    "WHERE user_id = %s AND application_id = %s AND draft_id = %s "
+                    "RETURNING draft_id, content, payload_json",
+                    tuple(values),
+                ).fetchone()
+            if row is None:
+                return None
+            stored = _json_value(row[2], {})
+            return {
+                "draft_id": str(row[0]),
+                "application_id": str(application_id),
+                "content": row[1],
+                "payload_json": stored,
+                "status": stored.get("status", "draft"),
+            }
+        finally:
+            conn.close()
+
+    def list_outreach_drafts(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT draft_id, content, payload_json FROM outreach_drafts "
+                    "WHERE user_id = %s AND application_id = %s ORDER BY created_at",
+                    (normalized, str(application_id)),
+                ).fetchall()
+            return [
+                {
+                    "draft_id": str(row[0]),
+                    "application_id": str(application_id),
+                    "content": row[1],
+                    "payload_json": _json_value(row[2], {}),
+                    "status": _json_value(row[2], {}).get("status", "draft"),
+                }
+                for row in rows
+            ]
+        finally:
+            conn.close()
+
+    def record_outreach_event(
+        self, user_id: str, application_id: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        normalized = _normalize_tenant_uuid(user_id)
+        draft_id = str(fields.get("draft_id") or "").strip()
+        event_type = str(fields.get("event_type") or "").strip()[:64]
+        if not event_type:
+            raise ValueError("event_type is required")
+        event_id = str(uuid.uuid4())
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    "SELECT 1 FROM outreach_drafts WHERE user_id = %s "
+                    "AND application_id = %s AND draft_id = %s",
+                    (normalized, str(application_id), draft_id),
+                ).fetchone()
+                if row is None:
+                    raise ValueError("draft_id does not belong to this application")
+                conn.execute(
+                    "INSERT INTO outreach_events "
+                    "(event_id, user_id, draft_id, event_type, payload_json) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    (
+                        event_id,
+                        normalized,
+                        draft_id,
+                        event_type,
+                        json.dumps(fields.get("payload") or {}),
+                    ),
+                )
+        finally:
+            conn.close()
+        return {
+            "event_id": event_id,
+            "application_id": str(application_id),
+            "draft_id": draft_id,
+            "event_type": event_type,
+            "payload_json": dict(fields.get("payload") or {}),
+        }
+
+    def list_outreach_events(self, user_id: str, application_id: str) -> list[dict[str, Any]]:
+        normalized = _normalize_tenant_uuid(user_id)
+        conn = self._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                rows = conn.execute(
+                    "SELECT event_id, draft_id, event_type, payload_json, created_at "
+                    "FROM outreach_events WHERE user_id = %s "
+                    "AND draft_id IN (SELECT draft_id FROM outreach_drafts "
+                    "WHERE user_id = %s AND application_id = %s) ORDER BY created_at",
+                    (normalized, normalized, str(application_id)),
+                ).fetchall()
+            return [
+                {
+                    "event_id": str(row[0]),
+                    "application_id": str(application_id),
+                    "draft_id": str(row[1]),
+                    "event_type": row[2],
+                    "payload_json": _json_value(row[3], {}),
                     "created_at": row[4].isoformat() if row[4] else None,
                 }
                 for row in rows

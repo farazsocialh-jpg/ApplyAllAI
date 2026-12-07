@@ -1,15 +1,29 @@
 package com.jobradar.app
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
-/** Shared UI state across split domain ViewModels (manual DI; no extra deps). */
-class RadarSharedState {
-    private val _state = MutableStateFlow(RadarUiState())
-    val state: StateFlow<RadarUiState> = _state.asStateFlow()
-    val value: RadarUiState get() = _state.value
-    fun update(block: (RadarUiState) -> RadarUiState) = _state.update(block)
-    fun set(v: RadarUiState) { _state.value = v }
+/**
+ * Shared, Compose-observable UI state for the screen-scoped ViewModels.
+ *
+ * One instance is owned by [RadarViewModel]; each feature ViewModel mutates the
+ * same snapshot instead of keeping a second copy, so the split never creates
+ * competing sources of truth.
+ */
+class RadarSharedState(initial: RadarUiState = RadarUiState()) {
+
+    var value: RadarUiState by mutableStateOf(initial)
+        private set
+
+    /** Read-only snapshot for screens and derived state. */
+    val state: RadarUiState get() = value
+
+    fun update(block: (RadarUiState) -> RadarUiState) {
+        value = block(value)
+    }
+
+    fun set(next: RadarUiState) {
+        value = next
+    }
 }

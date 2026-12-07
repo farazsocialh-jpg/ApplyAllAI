@@ -422,7 +422,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private val savedOnboarding = OnboardingStore.load(preferences)
     private val notificationOptIn = preferences.getBoolean("notifications", false)
 
-    var state by mutableStateOf(
+    private val shared = RadarSharedState(
         RadarUiState(
             theme = if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK
             else ThemeChoice.SWISS_LIGHT,
@@ -437,7 +437,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             ),
         ),
     )
-        private set
+
+    /**
+     * One observable snapshot shared by every screen-scoped ViewModel. Screens
+     * keep reading `vm.state`; the split VMs mutate this same store, so there is
+     * no second copy of UI state.
+     */
+    val state: RadarUiState get() = shared.state
+
+    private val screens by lazy {
+        com.jobradar.app.viewmodels.RadarViewModelGraph(shared, ::refreshFeed)
+    }
 
     init {
         viewModelScope.launch {
@@ -547,7 +557,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun update(transform: (RadarUiState) -> RadarUiState) {
         val before = state
         val next = transform(before)
-        state = next
+        shared.set(next)
         // Draft answers survive process death; the account password never does.
         if (next.stage == Stage.ONBOARDING && next.onboarding !== before.onboarding) {
             OnboardingStore.save(preferences, next.onboarding)
@@ -1089,34 +1099,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
 
 
-    fun selectPersona(id: String) = update { refreshFeed(it.copy(activePersonaId = id)) }
+    // Screen-scoped intents are owned by the split ViewModels; these remain as
+    // thin delegates so existing screens keep their stable `vm.*` surface.
+    fun selectPersona(id: String) = screens.feed.selectPersona(id)
 
-    fun setFilter(filter: FeedFilter) = update { refreshFeed(it.copy(filter = filter)) }
+    fun setFilter(filter: FeedFilter) = screens.feed.setFilter(filter)
 
-    fun setSearch(query: String) = update { refreshFeed(it.copy(search = query)) }
+    fun setSearch(query: String) = screens.feed.setSearch(query)
 
-    fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
+    fun setMode(mode: FeedMode) = screens.feed.setMode(mode)
 
-    fun setPlausibleOptIn(show: Boolean) = update { refreshFeed(it.copy(plausibleOptIn = show)) }
+    fun setPlausibleOptIn(show: Boolean) = screens.feed.setPlausibleOptIn(show)
 
-    fun focusNext() = update {
-        if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex + 1) % it.feed.size)
-    }
+    fun focusNext() = screens.feed.focusNext()
 
-    fun focusPrevious() = update {
-        if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex - 1 + it.feed.size) % it.feed.size)
-    }
+    fun focusPrevious() = screens.feed.focusPrevious()
 
-    fun openJob(id: String) = update {
-        it.copy(openJobId = id, deepLinkJobId = null, urlCheck = null, sniper = null)
-    }
+    fun openJob(id: String) = screens.feed.openJob(id)
 
     /** Notification/deep-link entry: synthesizes the parent Radar -> Job stack. */
-    fun openDeepLink(id: String) = update { it.deepLinkTo(id) }
+    fun openDeepLink(id: String) = screens.feed.openDeepLink(id)
 
-    fun closeJob() = update {
-        it.copy(openJobId = null, deepLinkJobId = null, urlCheck = null, applyInFlight = false, sniper = null)
-    }
+    fun closeJob() = screens.feed.closeJob()
 
     fun toggleSave(id: String) {
         val saved = id in state.saved
@@ -1602,7 +1606,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     // ------------------------------------------------------------ templates/PDF
 
-    fun selectTemplate(templateId: String) = update { it.copy(selectedTemplate = templateId) }
+    fun selectTemplate(templateId: String) = screens.cvLab.selectTemplate(templateId)
 
     fun exportCv(templateId: String = state.selectedTemplate) {
         val profile = state.profile ?: return
@@ -2416,12 +2420,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectApplication(applicationId: String, tab: WarRoomDetailTab = WarRoomDetailTab.STAGE) =
-        update { it.copy(selectedAppId = applicationId, warRoomDetailTab = tab) }
+        screens.warRoom.selectApplication(applicationId, tab)
 
-    fun clearSelectedApplication() =
-        update { it.copy(selectedAppId = null, warRoomDetailTab = WarRoomDetailTab.STAGE) }
+    fun clearSelectedApplication() = screens.warRoom.clearSelectedApplication()
 
-    fun setWarRoomDetailTab(tab: WarRoomDetailTab) = update { it.copy(warRoomDetailTab = tab) }
+    fun setWarRoomDetailTab(tab: WarRoomDetailTab) = screens.warRoom.setDetailTab(tab)
 
     /** Refresh due nudges without touching persisted rows. */
     fun refreshFollowUpNudges() = update {
@@ -2547,7 +2550,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         update { it.copy(emailIntelEnabled = enabled) }
     }
 
-    fun setContactRoleFilter(filter: String) = update { it.copy(contactRoleFilter = filter.ifBlank { "All" }) }
+    fun setContactRoleFilter(filter: String) = screens.warRoom.setContactRoleFilter(filter)
 
     /**
      * Stores an opt-in inbox signal as a suggestion only. It never touches the
@@ -3348,9 +3351,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openSettings() = update { it.copy(showSettings = true) }
+    fun openSettings() = screens.authSettings.openSettings()
 
-    fun closeSettings() = update { it.copy(showSettings = false, openJobId = it.openJobId) }
+    fun closeSettings() = screens.authSettings.closeSettings()
 
     fun exportData() {
         val current = state

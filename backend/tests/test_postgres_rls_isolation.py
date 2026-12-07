@@ -81,6 +81,22 @@ def test_v24_annex_tables_have_forced_rls_policies():
         pytest.skip(f"Postgres unavailable: {exc}")
 
     annex_tables = (
+        "master_profiles",
+        "profile_versions",
+        "career_personas",
+        "applications",
+        "application_events",
+        "outbox_events",
+        "jobs",
+        "tenant_feeds",
+        "user_preferences",
+        "entitlements",
+        "budget_ledger",
+        "consent_records",
+        "fractional_engagements",
+        "capacity_allocations",
+        "person_identity_clusters",
+        "tenant_documents",
         "job_versions",
         "job_trust_assessments",
         "job_duplicate_clusters",
@@ -104,8 +120,43 @@ def test_v24_annex_tables_have_forced_rls_policies():
         conn.close()
 
     found = {row[0]: row for row in rows}
+    assert len(annex_tables) == 26
     for table in annex_tables:
         assert table in found, f"missing RLS policy for {table}"
         _name, _policy, qual, with_check = found[table]
         assert "current_user_id" in str(qual)
         assert "current_user_id" in str(with_check)
+
+    # Every tenant table must also be FORCEd, so even the table owner cannot
+    # bypass the policy.
+    conn = psycopg.connect(dsn)
+    try:
+        with conn.transaction():
+            forced = conn.execute(
+                "SELECT relname, relforcerowsecurity FROM pg_class "
+                "WHERE relname = ANY(%s) AND relkind = 'r'",
+                (list(annex_tables),),
+            ).fetchall()
+    finally:
+        conn.close()
+    forced_map = {row[0]: bool(row[1]) for row in forced}
+    for table in annex_tables:
+        assert forced_map.get(table) is True, f"{table} does not FORCE row-level security"
+
+    # Cross-tenant visibility: a connection scoped to tenant B sees zero rows
+    # owned by tenant A on every table.
+    tenant_a = f"user:{uuid.uuid4()}"
+    tenant_b = f"user:{uuid.uuid4()}"
+    a_uuid = _normalize_tenant_uuid(tenant_a)
+    scoped = store._scoped_conn(tenant_b)
+    try:
+        for table in annex_tables:
+            with scoped.transaction():
+                row = scoped.execute(
+                    f"SELECT count(*) FROM {table} WHERE user_id = %s", (a_uuid,)
+                ).fetchone()
+            assert row is not None and int(row[0]) == 0, (
+                f"cross-tenant rows visible on {table}"
+            )
+    finally:
+        scoped.close()
