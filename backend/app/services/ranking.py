@@ -1,17 +1,21 @@
-"""Deterministic ranking primitives: BM25, a dense-vector placeholder,
+"""Deterministic ranking primitives: BM25, ONNX/CPU dense embeddings,
 Reciprocal Rank Fusion (k=60) and reason-scoped Rocchio feedback.
 
-Everything is pure stdlib and deterministic, so it is testable without a vector
-database, an embedding service or network access.  The dense "vector" is a
-feature-hashed placeholder: swap ``dense_vector`` for a real embedding function
-when the self-hosted embedding service is available, leaving the fusion and
-feedback code unchanged.
+Dense embeddings run on CPU through :mod:`fastembed` (Apache-2.0) with
+``BAAI/bge-small-en-v1.5`` (384-dim, free, <$10/mo MVP) by default and the
+optional ``BAAI/bge-m3`` (1024-dim) when explicitly selected.  When
+``fastembed`` or its model weights are not available — CI, offline dev, or a
+zero-download deployment — the same interface falls back to a deterministic
+feature-hashed vector so fusion and feedback code keep working.  The fallback is
+always labelled in :attr:`EmbeddingProvider.backend`; it is never presented as a
+neural embedding.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -25,6 +29,14 @@ _STOPWORDS = frozenset(
         "is", "it", "of", "on", "or", "that", "the", "to", "was", "were", "with",
     }
 )
+
+#: Supported CPU embedding models and their vector widths.
+EMBEDDING_MODELS: dict[str, int] = {
+    "BAAI/bge-small-en-v1.5": 384,
+    "BAAI/bge-m3": 1024,
+}
+DEFAULT_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+DENSE_DIM = EMBEDDING_MODELS[DEFAULT_EMBEDDING_MODEL]
 
 
 def tokenize(text: str) -> list[str]:
@@ -83,26 +95,120 @@ class BM25:
 
 
 # ---------------------------------------------------------------------------
-# Dense-vector placeholder (deterministic feature hashing)
+# Dense-vector interface (ONNX/CPU fastembed, hashed fallback)
 # ---------------------------------------------------------------------------
 
 
-DENSE_DIM = 64
+class EmbeddingProvider:
+    """CPU embedding interface with an offline, dependency-free fallback.
+
+    The neural backend is optional.  Set ``EMBEDDING_BACKEND=fastembed`` (the
+    default when ``fastembed`` imports) or inject a custom ``encoder`` callable.
+    ``BAAI/bge-small-en-v1.5`` is the cost-optimised 384-dim default;
+    ``BAAI/bge-m3`` is the optional 1024-dim multilingual model.
+    """
+
+    def __init__(
+        self,
+        model_name: str = DEFAULT_EMBEDDING_MODEL,
+        *,
+        encoder: Any | None = None,
+        allow_download: bool | None = None,
+    ) -> None:
+        if model_name not in EMBEDDING_MODELS:
+            raise ValueError(f"embedding model must be one of {sorted(EMBEDDING_MODELS)}")
+        self.model_name = model_name
+        self.dimensions = EMBEDDING_MODELS[model_name]
+        self._encoder = encoder
+        self._backend = "hashed-fallback"
+        self._load_error: str | None = None
+        if self._encoder is None and os.environ.get("EMBEDDING_BACKEND", "").lower() not in {"hashed", "fallback"}:
+            download = (
+                os.environ.get("EMBEDDING_ALLOW_DOWNLOAD", "").lower() in {"1", "true", "yes"}
+                if allow_download is None
+                else allow_download
+            )
+            try:  # pragma: no cover - exercised only with fastembed installed
+                from fastembed import TextEmbedding  # type: ignore[import-not-found]  # Apache-2.0
+
+                self._encoder = TextEmbedding(
+                    model_name=model_name,
+                    # CPU-only by default; no GPU requirement for the free tier.
+                    providers=["CPUExecutionProvider"],
+                    local_files_only=not download,
+                )
+                self._backend = "fastembed"
+            except Exception as exc:  # noqa: BLE001 - optional dependency/weights
+                self._load_error = type(exc).__name__
+
+    @property
+    def backend(self) -> str:
+        return self._backend
+
+    def embed(self, text: str) -> list[float]:
+        """Return a unit-length embedding; deterministic in every backend."""
+        if self._encoder is not None:
+            try:  # pragma: no cover - neural backend
+                vector = next(iter(self._encoder.embed([text or ""])))
+                values = [float(v) for v in vector]
+                if len(values) == self.dimensions:
+                    norm = math.sqrt(sum(v * v for v in values))
+                    return [v / norm for v in values] if norm else values
+            except Exception as exc:  # noqa: BLE001 - fall back rather than fail
+                self._load_error = type(exc).__name__
+                self._encoder = None
+                self._backend = "hashed-fallback"
+        return _hashed_embedding(text, self.dimensions)
+
+    def dense(self, text: str) -> dict[str, float]:
+        """Embedding as a sparse ``d{i}`` mapping for cosine/Rocchio helpers."""
+        vector = self.embed(text)
+        return {f"d{index}": value for index, value in enumerate(vector) if value}
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "model": self.model_name,
+            "dimensions": self.dimensions,
+            "backend": self.backend,
+            "load_error": self._load_error,
+        }
 
 
-def dense_vector(text: str, dim: int = DENSE_DIM) -> dict[str, float]:
-    """Sparse deterministic hashed vector, suitable for cosine similarity."""
-    vector: dict[str, float] = {}
+def _hashed_embedding(text: str, dim: int) -> list[float]:
+    vector = [0.0] * dim
     for token in tokenize(text):
         digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
         index = int.from_bytes(digest[:4], "big") % dim
         sign = 1.0 if digest[4] % 2 == 0 else -1.0
-        key = f"d{index}"
-        vector[key] = vector.get(key, 0.0) + sign
-    norm = math.sqrt(sum(value * value for value in vector.values()))
-    if norm:
-        vector = {key: value / norm for key, value in vector.items()}
-    return vector
+        vector[index] += sign
+    norm = math.sqrt(sum(value * value for value in vector))
+    return [value / norm for value in vector] if norm else vector
+
+
+_DEFAULT_EMBEDDER: EmbeddingProvider | None = None
+
+
+def default_embedder() -> EmbeddingProvider:
+    """Process-wide embedder (loads the model once)."""
+    global _DEFAULT_EMBEDDER
+    if _DEFAULT_EMBEDDER is None:
+        model = os.environ.get("EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL).strip()
+        _DEFAULT_EMBEDDER = EmbeddingProvider(model or DEFAULT_EMBEDDING_MODEL)
+    return _DEFAULT_EMBEDDER
+
+
+def embed_text(text: str, *, model_name: str = DEFAULT_EMBEDDING_MODEL) -> list[float]:
+    """Convenience wrapper used by ingestion/backfill jobs."""
+    if model_name == DEFAULT_EMBEDDING_MODEL:
+        return default_embedder().embed(text)
+    return EmbeddingProvider(model_name).embed(text)
+
+
+def dense_vector(text: str, dim: int = DENSE_DIM) -> dict[str, float]:
+    """Embedding as a sparse map, using the configured CPU model by default."""
+    if dim == DENSE_DIM:
+        return default_embedder().dense(text)
+    return {f"d{i}": v for i, v in enumerate(_hashed_embedding(text, dim)) if v}
 
 
 def cosine(a: Mapping[str, float], b: Mapping[str, float]) -> float:
@@ -265,7 +371,7 @@ def rank_jobs(
     feedback: Iterable[Mapping[str, Any]] | None = None,
     text_field: str = "text",
 ) -> list[tuple[Any, float]]:
-    """Fuse BM25 and dense-placeholdter ranks into a single deterministic order.
+    """Fuse BM25 and dense ranks into a single deterministic order.
 
     ``jobs`` items need an ``id`` and a text field.  Feedback events use the
     same shape as ``apply_feedback`` with an additional ``job_id``.

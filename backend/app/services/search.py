@@ -81,21 +81,38 @@ def dense_query_sql(
     if tenant_scoped:
         where.append("user_id = current_setting('app.current_user_id')::uuid")
     return (
-        f"SELECT {id_column}, 1 - ({embedding_column} <=> %(embedding)s) AS similarity "
+        f"SELECT {id_column}, 1 - ({embedding_column} <=> %(embedding)s::vector) AS similarity "
         f"FROM {table} WHERE {' AND '.join(where)} "
-        f"ORDER BY {embedding_column} <=> %(embedding)s LIMIT {int(limit)}"
+        f"ORDER BY {embedding_column} <=> %(embedding)s::vector LIMIT {int(limit)}"
     )
 
 
-def index_ddl(table: str = "profile_versions") -> list[str]:
+def bm25_index_ddl(
+    *,
+    table: str = "jobs",
+    text_columns: Sequence[str] = ("title", "company", "description"),
+    key_field: str = "job_id",
+) -> str:
+    """ParadeDB BM25 index DDL (requires the optional ``pg_search`` extension)."""
+    if not text_columns:
+        raise ValueError("at least one text column is required")
+    columns = ", ".join(text_columns)
+    return (
+        f"CREATE INDEX IF NOT EXISTS {table}_bm25_idx ON {table} "
+        f"USING bm25 ({columns}) WITH (key_field = '{key_field}')"
+    )
+
+
+def index_ddl(table: str = "profile_versions", *, soft_delete: bool = True) -> list[str]:
     """HNSW index DDL for both supported embedding widths."""
+    predicate = " AND soft_deleted_at IS NULL" if soft_delete else ""
     return [
         f"CREATE INDEX IF NOT EXISTS {table}_embedding_384_idx ON {table} "
         "USING hnsw (embedding_384 vector_cosine_ops) "
-        "WHERE embedding_384 IS NOT NULL AND soft_deleted_at IS NULL",
+        f"WHERE embedding_384 IS NOT NULL{predicate}",
         f"CREATE INDEX IF NOT EXISTS {table}_embedding_1024_idx ON {table} "
         "USING hnsw (embedding_1024 vector_cosine_ops) "
-        "WHERE embedding_1024 IS NOT NULL AND soft_deleted_at IS NULL",
+        f"WHERE embedding_1024 IS NOT NULL{predicate}",
     ]
 
 
@@ -413,3 +430,209 @@ def exchange_rate_api_fetcher(base: str) -> Mapping[str, Any]:
     response = httpx.get(f"{url}/{base.upper()}", timeout=5.0)
     response.raise_for_status()
     return response.json()
+
+
+# ---------------------------------------------------------------------------
+# Hybrid retrieval execution (ParadeDB + pgvector, with offline fallback)
+# ---------------------------------------------------------------------------
+
+
+class RetrievalUnavailable(RuntimeError):
+    """Neither a database nor an in-memory candidate set was supplied."""
+
+
+@dataclass
+class HybridRetriever:
+    """Execute BM25 + HNSW retrieval and fuse the two ranked lists.
+
+    With a :class:`~backend.app.db.PostgresTenantStore` the query runs *in*
+    Postgres: ParadeDB ``pg_search`` for lexical matching and pgvector's HNSW
+    cosine index for semantics, both under the tenant's RLS GUC.  Without a
+    database (``DATABASE_URL`` unset, CI, offline dev) the same interface ranks
+    the supplied candidate ``jobs`` in process, so callers and tests keep one
+    code path.  The fallback is explicit in :attr:`backend`.
+    """
+
+    store: Any | None = None
+    embedder: Any | None = None
+    table: str = "jobs"
+    id_column: str = "job_id"
+    text_field: str = "text"
+    dims: int = 384
+    _indexes_ready: bool = field(default=False, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.dims not in EMBEDDING_DIMS:
+            raise ValueError(f"embedding must be one of {EMBEDDING_DIMS}")
+
+    @property
+    def backend(self) -> str:
+        if self.store is not None and getattr(self.store, "dsn", ""):
+            return "postgres+paradedb+pgvector"
+        return "in-memory"
+
+    def _embedding_column(self) -> str:
+        return f"embedding_{self.dims}"
+
+    def ensure_indexes(self) -> None:
+        """Best-effort index creation; a plain Postgres may lack pg_search."""
+        if self.store is None or self._indexes_ready or not hasattr(self.store, "_admin_conn"):
+            return
+        conn = self.store._admin_conn()
+        try:
+            with conn.transaction():
+                try:
+                    conn.execute("CREATE EXTENSION IF NOT EXISTS pg_search")
+                    conn.execute(bm25_index_ddl(table=self.table))
+                except Exception:  # noqa: BLE001 - extension is optional
+                    pass
+                for ddl in index_ddl(self.table, soft_delete=False):
+                    try:
+                        conn.execute(ddl)
+                    except Exception:  # noqa: BLE001 - pgvector optional
+                        pass
+        finally:
+            conn.close()
+        self._indexes_ready = True
+
+    def _embed(self, text: str) -> list[float]:
+        from . import ranking as ranking_service
+
+        if self.embedder is not None:
+            return list(self.embedder.embed(text))
+        return ranking_service.default_embedder().embed(text)
+
+    def search(
+        self,
+        user_id: str,
+        query: str,
+        *,
+        jobs: Sequence[Mapping[str, Any]] | None = None,
+        limit: int = 50,
+        weights: Sequence[float] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return fused ``{id, score, lexical_rank, semantic_rank}`` rows."""
+        if self.store is not None and getattr(self.store, "dsn", ""):
+            return self._search_postgres(user_id, query, limit=limit, weights=weights)
+        if jobs is None:
+            raise RetrievalUnavailable(
+                "no Postgres store and no candidate jobs supplied for in-memory retrieval"
+            )
+        return self._search_memory(query, jobs, limit=limit, weights=weights)
+
+    def _search_postgres(
+        self,
+        user_id: str,
+        query: str,
+        *,
+        limit: int,
+        weights: Sequence[float] | None,
+    ) -> list[dict[str, Any]]:
+        self.ensure_indexes()
+        conn = self.store._scoped_conn(user_id)
+        try:
+            with conn.transaction():
+                lexical_rows: list[tuple[str, float]] = []
+                try:
+                    rows = conn.execute(
+                        bm25_query_sql(
+                            table=self.table,
+                            limit=limit,
+                            tenant_scoped=True,
+                        ),
+                        {"q": query},
+                    ).fetchall()
+                    lexical_rows = [(str(row[0]), float(row[1])) for row in rows]
+                except Exception:  # noqa: BLE001 - extension/index absent
+                    lexical_rows = []
+
+                semantic_rows: list[tuple[str, float]] = []
+                vector = self._embed(query)
+                try:
+                    rows = conn.execute(
+                        dense_query_sql(
+                            table=self.table,
+                            id_column=self.id_column,
+                            embedding_column=self._embedding_column(),
+                            dims=self.dims,
+                            limit=limit,
+                            tenant_scoped=True,
+                            soft_delete=False,
+                        ),
+                        {"embedding": _vector_literal(vector)},
+                    ).fetchall()
+                    semantic_rows = [(str(row[0]), float(row[1])) for row in rows]
+                except Exception:  # noqa: BLE001 - pgvector absent
+                    semantic_rows = []
+        finally:
+            conn.close()
+
+        lexical_ids = [row[0] for row in lexical_rows]
+        semantic_ids = [row[0] for row in semantic_rows]
+        fused = rrf_fuse([lexical_ids, semantic_ids], weights=weights)
+        lexical_rank = {identifier: rank for rank, identifier in enumerate(lexical_ids, 1)}
+        semantic_rank = {identifier: rank for rank, identifier in enumerate(semantic_ids, 1)}
+        return [
+            {
+                "id": identifier,
+                "score": score,
+                "lexical_rank": lexical_rank.get(identifier),
+                "semantic_rank": semantic_rank.get(identifier),
+                "backend": self.backend,
+            }
+            for identifier, score in fused[:limit]
+        ]
+
+    def _search_memory(
+        self,
+        query: str,
+        jobs: Sequence[Mapping[str, Any]],
+        *,
+        limit: int,
+        weights: Sequence[float] | None,
+    ) -> list[dict[str, Any]]:
+        from . import ranking as ranking_service
+
+        ids = [str(job.get("id") or job.get(self.id_column) or job.get("job_id")) for job in jobs]
+        texts = [str(job.get(self.text_field) or _job_text(job)) for job in jobs]
+        bm25 = ranking_service.BM25().fit(texts)
+        lexical_ids = [ids[index] for index in bm25.rank(query)]
+        query_vector = ranking_service.dense_vector(query)
+        scores = [ranking_service.cosine(query_vector, ranking_service.dense_vector(text)) for text in texts]
+        semantic_ids = [
+            ids[index] for index in sorted(range(len(ids)), key=lambda i: (-scores[i], i))
+        ]
+        fused = rrf_fuse([lexical_ids, semantic_ids], weights=weights)
+        lexical_rank = {identifier: rank for rank, identifier in enumerate(lexical_ids, 1)}
+        semantic_rank = {identifier: rank for rank, identifier in enumerate(semantic_ids, 1)}
+        return [
+            {
+                "id": identifier,
+                "score": score,
+                "lexical_rank": lexical_rank.get(identifier),
+                "semantic_rank": semantic_rank.get(identifier),
+                "backend": self.backend,
+            }
+            for identifier, score in fused[:limit]
+        ]
+
+
+def _vector_literal(vector: Sequence[float]) -> str:
+    """pgvector text input, e.g. ``[0.1,-0.2,...]``."""
+    return "[" + ",".join(f"{float(value):.8g}" for value in vector) + "]"
+
+
+def _job_text(job: Mapping[str, Any]) -> str:
+    return " ".join(str(job.get(key) or "") for key in ("title", "company", "description"))
+
+
+def build_retriever(store: Any | None = None) -> HybridRetriever:
+    """Retriever bound to ``DATABASE_URL`` when configured, else offline."""
+    if store is None:
+        from ..db import create_tenant_store
+
+        try:
+            store = create_tenant_store()
+        except Exception:  # noqa: BLE001 - fall back to in-memory ranking
+            store = None
+    return HybridRetriever(store=store)

@@ -77,7 +77,8 @@ def test_android_source_endpoint_strings_are_covered_by_contract():
 def test_v1_paths_have_v1_aliases_for_documented_spec_routes():
     routes = _route_methods_paths()
     # Existing app expects /v1 aliases for /api/v1 routes.
-    api_v1 = [p for p in routes if p.startswith("/api/v1/")]
+    # Exclude openapi and docs from the alias check since they are fastapi standard documentation routes.
+    api_v1 = [p for p in routes if p.startswith("/api/v1/") and p not in {"/api/v1/openapi.json", "/api/v1/docs"}]
     missing_alias = []
     for p in api_v1:
         alias = "/v1/" + p[len("/api/v1/") :]

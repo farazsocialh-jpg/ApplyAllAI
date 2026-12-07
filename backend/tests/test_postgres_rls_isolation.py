@@ -66,3 +66,46 @@ def test_cross_tenant_rows_are_isolated_under_rls():
             admin.execute("DELETE FROM outbox_events WHERE user_id IN (%s,%s)", (_normalize_tenant_uuid(tenant_a), _normalize_tenant_uuid(tenant_b)))
     finally:
         admin.close()
+
+
+@pytest.mark.integration
+def test_v24_annex_tables_have_forced_rls_policies():
+    dsn = os.environ.get("DATABASE_URL", "").strip()
+    if not dsn.startswith(("postgres://", "postgresql://")):
+        pytest.skip("DATABASE_URL Postgres DSN required for RLS policy integration test")
+
+    try:
+        store = PostgresTenantStore(dsn)
+        store.init_schema()
+    except Exception as exc:
+        pytest.skip(f"Postgres unavailable: {exc}")
+
+    annex_tables = (
+        "job_versions",
+        "job_trust_assessments",
+        "job_duplicate_clusters",
+        "outreach_drafts",
+        "outreach_events",
+        "interviews",
+        "offers",
+        "conflict_assessments",
+        "audit_events",
+        "deletion_requests",
+    )
+    conn = psycopg.connect(dsn)
+    try:
+        with conn.transaction():
+            rows = conn.execute(
+                "SELECT tablename, policyname, qual, with_check FROM pg_policies "
+                "WHERE schemaname = 'public' AND tablename = ANY(%s)",
+                (list(annex_tables),),
+            ).fetchall()
+    finally:
+        conn.close()
+
+    found = {row[0]: row for row in rows}
+    for table in annex_tables:
+        assert table in found, f"missing RLS policy for {table}"
+        _name, _policy, qual, with_check = found[table]
+        assert "current_user_id" in str(qual)
+        assert "current_user_id" in str(with_check)

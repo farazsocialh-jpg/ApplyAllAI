@@ -744,7 +744,7 @@ def create_app() -> Any:
 
     @app.post("/api/v1/jobs/rank")
     async def jobs_rank(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
-        """Hybrid BM25 + dense-placeholder ranking fused with RRF (k=60)."""
+        """Hybrid BM25 + dense embeddings fused with RRF (k=60)."""
         _enforce_rate_limit(caller)
         payload = await json_object(request)
         query = str(payload.get("query") or "").strip()

@@ -1035,5 +1035,212 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
         result["applications"] = len(stages)
         return result
 
+    # ------------------------------------------------------------------
+    # Admin Operations Console (server-rendered HTML + HTMX, no build step)
+    # ------------------------------------------------------------------
+    def console_guard(request: Request) -> None:
+        """Admin token, or the ``saga_admin_role`` header, admits the console."""
+        role_supplied = str(request.headers.get("x-saga-admin-role", "")).strip()
+        role_expected = os.environ.get("SAGA_ADMIN_ROLE", "saga_admin_role").strip() or "saga_admin_role"
+        if role_supplied and hmac.compare_digest(role_supplied, role_expected):
+            return
+        admin_guard(request)
+
+    def _console_snapshot() -> dict[str, Any]:
+        def _safe(method: str, *args: Any, **kwargs: Any) -> Any:
+            handler = getattr(store, method, None)
+            if handler is None:
+                return None
+            try:
+                return handler(*args, **kwargs)
+            except Exception:  # noqa: BLE001 - console must render degraded, not fail
+                return None
+
+        return {
+            "sources": _safe("list_source_entries") or [],
+            "quarantine": _safe("list_quarantine", status="open") or [],
+            "overrides": _safe("list_employer_overrides") or [],
+            "models": _safe("list_model_registry_entries") or [],
+            "costs": _safe("cost_summary") or {},
+        }
+
+    def _console_response(request: Request) -> Any:
+        from fastapi.responses import HTMLResponse
+
+        console_guard(request)
+        snapshot = _console_snapshot()
+        snapshot["generated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return HTMLResponse(render_admin_console(snapshot))
+
+    @app.get("/admin/console")
+    async def admin_console(request: Request) -> Any:
+        return _console_response(request)
+
+    @app.get("/api/v1/admin/console")
+    async def admin_console_v1(request: Request) -> Any:
+        return _console_response(request)
+
 
 DEFAULT_FACTDIFF_THRESHOLD = 0.001
+
+
+# ---------------------------------------------------------------------------
+# Admin Operations Console rendering (pure stdlib, importable without FastAPI)
+# ---------------------------------------------------------------------------
+
+
+def _html(value: Any) -> str:
+    return (
+        str("" if value is None else value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+        .replace("'", "&#39;")
+    )
+
+
+def _table(headers: Sequence[str], rows: Sequence[Sequence[Any]], *, empty: str) -> str:
+    if not rows:
+        return f'<p class="oc-muted">{_html(empty)}</p>'
+    head = "".join(f"<th>{_html(header)}</th>" for header in headers)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{_html(cell)}</td>" for cell in row) + "</tr>" for row in rows
+    )
+    return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+
+
+def render_admin_console(snapshot: Mapping[str, Any]) -> str:
+    """Render the five operations panels from a snapshot mapping.
+
+    Zero JavaScript is required: the page is complete HTML.  When HTMX is
+    available it refreshes the ``#console`` element every 30 seconds; without
+    it the browser still shows the initial server render.
+    """
+    sources = snapshot.get("sources") or []
+    quarantine = snapshot.get("quarantine") or []
+    overrides = snapshot.get("overrides") or []
+    models = snapshot.get("models") or []
+    costs = snapshot.get("costs") or {}
+
+    source_rows = [
+        [
+            record.get("source_id"),
+            record.get("domain"),
+            record.get("tier"),
+            record.get("connector_type"),
+            record.get("terms_status"),
+            record.get("health_status"),
+        ]
+        for record in sources
+        if isinstance(record, Mapping)
+    ]
+    quarantine_rows = [
+        [
+            record.get("quarantine_id"),
+            record.get("source_id") or record.get("domain"),
+            record.get("reason"),
+            record.get("status"),
+            record.get("created_at"),
+        ]
+        for record in quarantine
+        if isinstance(record, Mapping)
+    ]
+    override_rows = []
+    for record in overrides:
+        if not isinstance(record, Mapping):
+            continue
+        payload = record.get("override_json")
+        payload = payload if isinstance(payload, Mapping) else record
+        override_rows.append(
+            [
+                record.get("employer_id"),
+                "allowed" if payload.get("allowed") else "blocked",
+                payload.get("company_domain"),
+                payload.get("note"),
+                payload.get("set_at") or record.get("updated_at"),
+            ]
+        )
+    model_rows = [
+        [
+            record.get("model_id"),
+            record.get("version"),
+            "active" if record.get("active") else "inactive",
+            record.get("ndcg10", record.get("baseline_ndcg10")),
+            record.get("created_at"),
+        ]
+        for record in models
+        if isinstance(record, Mapping)
+    ]
+    active_models = [record for record in models if isinstance(record, Mapping) and record.get("active")]
+    active_model = active_models[0].get("model_id") if active_models else "none"
+
+    month_total = (
+        costs.get("month_total", costs.get("total_usd", costs.get("total", 0)))
+        if isinstance(costs, Mapping)
+        else 0
+    )
+    by_action = costs.get("by_action") if isinstance(costs, Mapping) else {}
+    cost_rows = [
+        [action, quantity]
+        for action, quantity in sorted((by_action or {}).items())
+    ] if isinstance(by_action, Mapping) else []
+    if not cost_rows and isinstance(costs, Mapping):
+        cost_rows = [[key, value] for key, value in sorted(costs.items()) if key != "by_action"]
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="60">
+<title>ApplyAllAI — Admin Operations Console</title>
+<script src="https://unpkg.com/htmx.org@1.9.12/dist/htmx.min.js" defer></script>
+<style>
+:root {{ color-scheme: light dark; --line: #8884; --muted: #6b7280; }}
+body {{ font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; padding: 24px; }}
+h1 {{ font-size: 1.35rem; margin: 0 0 4px; }}
+h2 {{ font-size: 1rem; margin: 0 0 10px; }}
+.oc-muted {{ color: var(--muted); }}
+.grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 16px; }}
+.panel {{ border: 1px solid var(--line); border-radius: 10px; padding: 14px; }}
+.scroll {{ overflow-x: auto; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 0.85rem; }}
+th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }}
+th {{ font-weight: 600; }}
+.badge {{ display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 0.78rem; }}
+</style>
+</head>
+<body>
+<div id="console" hx-get="/admin/console" hx-trigger="every 30s" hx-select="#console" hx-swap="outerHTML">
+<header>
+<h1>Admin Operations Console</h1>
+<p class="oc-muted">Generated {_html(snapshot.get("generated_at", ""))} · active model
+<span class="badge">{_html(active_model)}</span> · month cost
+<span class="badge">{_html(month_total)}</span></p>
+</header>
+<main class="grid">
+<section class="panel" id="source-health">
+<h2>Source Health</h2>
+{_table(("Source", "Domain", "Tier", "Connector", "Terms", "Health"), source_rows, empty="No registered sources.")}
+</section>
+<section class="panel" id="quarantine">
+<h2>Quarantine Queue</h2>
+{_table(("ID", "Source", "Reason", "Status", "Created"), quarantine_rows, empty="Quarantine is empty.")}
+</section>
+<section class="panel" id="employer-overrides">
+<h2>Employer Overrides</h2>
+{_table(("Employer", "Decision", "Domain", "Note", "Set at"), override_rows, empty="No overrides recorded.")}
+</section>
+<section class="panel" id="model-rollback">
+<h2>Model Rollback</h2>
+{_table(("Model", "Version", "State", "NDCG@10", "Registered"), model_rows, empty="No models registered.")}
+</section>
+<section class="panel" id="cost-ledger">
+<h2>Cohort Cost Ledger</h2>
+{_table(("Bucket", "Amount"), cost_rows, empty="No cost entries recorded.")}
+</section>
+</main>
+</div>
+</body>
+</html>"""

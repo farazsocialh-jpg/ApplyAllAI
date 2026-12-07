@@ -20,6 +20,16 @@ RLS_SCHEMA_SQL = f"""
 -- Extensions -------------------------------------------------------------
 CREATE EXTENSION IF NOT EXISTS vector;
 
+-- ParadeDB pg_search is optional: plain Postgres (and CI) has no bm25 access
+-- method, so a missing extension must not abort the rest of the schema.
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_search;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_search unavailable: %', SQLERRM;
+END
+$$;
+
 -- Roles ------------------------------------------------------------------
 -- app_user reads the shared catalog only; the workers and saga admin own it.
 DO $$
@@ -183,8 +193,27 @@ CREATE TABLE IF NOT EXISTS jobs (
     job_id TEXT PRIMARY KEY,
     user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
     payload_json JSONB NOT NULL,
+    title TEXT GENERATED ALWAYS AS (payload_json->>'title') STORED,
+    company TEXT GENERATED ALWAYS AS (payload_json->>'company') STORED,
+    description TEXT GENERATED ALWAYS AS (payload_json->>'description') STORED,
+    embedding_384 vector(384),
+    embedding_1024 vector(1024),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS title TEXT
+    GENERATED ALWAYS AS (payload_json->>'title') STORED;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS company TEXT
+    GENERATED ALWAYS AS (payload_json->>'company') STORED;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS description TEXT
+    GENERATED ALWAYS AS (payload_json->>'description') STORED;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS embedding_384 vector(384);
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS embedding_1024 vector(1024);
+CREATE INDEX IF NOT EXISTS jobs_embedding_384_idx
+    ON jobs USING hnsw (embedding_384 vector_cosine_ops)
+    WHERE embedding_384 IS NOT NULL;
+CREATE INDEX IF NOT EXISTS jobs_embedding_1024_idx
+    ON jobs USING hnsw (embedding_1024 vector_cosine_ops)
+    WHERE embedding_1024 IS NOT NULL;
 ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE jobs FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS jobs_tenant_isolation ON jobs;
@@ -369,11 +398,164 @@ CREATE POLICY tenant_documents_isolation ON tenant_documents
     USING ({_RLS_PREDICATE})
     WITH CHECK ({_RLS_PREDICATE});
 
+-- Annex A2 / B1 Normalized Tables -----------------------------------------
+CREATE TABLE IF NOT EXISTS job_versions (
+    job_version_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE job_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_versions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS job_versions_tenant_isolation ON job_versions;
+CREATE POLICY job_versions_tenant_isolation ON job_versions
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS job_trust_assessments (
+    assessment_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL,
+    trust_score NUMERIC(5,4) NOT NULL DEFAULT 0,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE job_trust_assessments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_trust_assessments FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS job_trust_assessments_tenant_isolation ON job_trust_assessments;
+CREATE POLICY job_trust_assessments_tenant_isolation ON job_trust_assessments
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS job_duplicate_clusters (
+    cluster_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    canonical_job_id TEXT NOT NULL,
+    members_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE job_duplicate_clusters ENABLE ROW LEVEL SECURITY;
+ALTER TABLE job_duplicate_clusters FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS job_duplicate_clusters_tenant_isolation ON job_duplicate_clusters;
+CREATE POLICY job_duplicate_clusters_tenant_isolation ON job_duplicate_clusters
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS outreach_drafts (
+    draft_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    application_id UUID REFERENCES applications(application_id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE outreach_drafts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE outreach_drafts FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS outreach_drafts_tenant_isolation ON outreach_drafts;
+CREATE POLICY outreach_drafts_tenant_isolation ON outreach_drafts
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS outreach_events (
+    event_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    draft_id UUID REFERENCES outreach_drafts(draft_id) ON DELETE CASCADE,
+    event_type TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE outreach_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE outreach_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS outreach_events_tenant_isolation ON outreach_events;
+CREATE POLICY outreach_events_tenant_isolation ON outreach_events
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS interviews (
+    interview_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    application_id UUID REFERENCES applications(application_id) ON DELETE CASCADE,
+    round_name TEXT NOT NULL,
+    scheduled_at TIMESTAMPTZ,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE interviews ENABLE ROW LEVEL SECURITY;
+ALTER TABLE interviews FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS interviews_tenant_isolation ON interviews;
+CREATE POLICY interviews_tenant_isolation ON interviews
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS offers (
+    offer_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    application_id UUID REFERENCES applications(application_id) ON DELETE CASCADE,
+    compensation_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE offers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE offers FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS offers_tenant_isolation ON offers;
+CREATE POLICY offers_tenant_isolation ON offers
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS conflict_assessments (
+    assessment_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    engagement_id UUID REFERENCES fractional_engagements(engagement_id) ON DELETE CASCADE,
+    verdict TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE conflict_assessments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conflict_assessments FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS conflict_assessments_tenant_isolation ON conflict_assessments;
+CREATE POLICY conflict_assessments_tenant_isolation ON conflict_assessments
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS audit_events (
+    audit_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE audit_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS audit_events_tenant_isolation ON audit_events;
+CREATE POLICY audit_events_tenant_isolation ON audit_events
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
+CREATE TABLE IF NOT EXISTS deletion_requests (
+    request_id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'requested',
+    payload_json JSONB NOT NULL DEFAULT '{{}}'::jsonb,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    completed_at TIMESTAMPTZ
+);
+ALTER TABLE deletion_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE deletion_requests FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS deletion_requests_tenant_isolation ON deletion_requests;
+CREATE POLICY deletion_requests_tenant_isolation ON deletion_requests
+    USING ({_RLS_PREDICATE})
+    WITH CHECK ({_RLS_PREDICATE});
+
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     master_profiles, profile_versions, career_personas, applications,
     application_events, outbox_events, jobs, tenant_feeds, user_preferences,
     entitlements, budget_ledger, consent_records, fractional_engagements,
-    capacity_allocations, person_identity_clusters, tenant_documents
+    capacity_allocations, person_identity_clusters, tenant_documents,
+    job_versions, job_trust_assessments, job_duplicate_clusters,
+    outreach_drafts, outreach_events, interviews, offers,
+    conflict_assessments, audit_events, deletion_requests
 TO app_user;
 
 -- Platform operator tables: no RLS, least-privilege grants instead ------
@@ -1020,6 +1202,16 @@ class PostgresTenantStore:
                     "capacity_allocations",
                     "person_identity_clusters",
                     "tenant_documents",
+                    "job_versions",
+                    "job_trust_assessments",
+                    "job_duplicate_clusters",
+                    "outreach_events",
+                    "outreach_drafts",
+                    "interviews",
+                    "offers",
+                    "conflict_assessments",
+                    "audit_events",
+                    "deletion_requests",
                     "entitlements",
                     "profile_versions",
                     "outbox_events",

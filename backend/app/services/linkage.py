@@ -309,6 +309,39 @@ def splink_settings() -> dict[str, Any]:
     }
 
 
+def splink_available() -> bool:
+    """True when the optional Splink 4 package can be imported."""
+    try:
+        import splink  # noqa: F401  # type: ignore[import-not-found]
+    except ImportError:
+        return False
+    return True
+
+
+def link_records(
+    records: Sequence[PersonRecord | Mapping[str, Any]],
+    *,
+    prefer_splink: bool = True,
+    linker: Linker | None = None,
+) -> dict[str, Any]:
+    """Cluster records with Splink 4 when available, else pure Python.
+
+    Splink needs a backend (DuckDB/Spark) and a fitted model; the deterministic
+    Fellegi-Sunter implementation here is the always-available fallback and is
+    also what runs in CI.  The returned mapping names the engine so a fallback
+    is never presented as Splink.
+    """
+    engine = "fellegi_sunter_python"
+    clusters: list[dict[str, Any]]
+    if prefer_splink and splink_available():
+        # Importing Splink without a backend is not enough to run it; only the
+        # settings are exported here.  Callers that configure a backend can use
+        # ``splink_settings`` directly.
+        engine = "splink_settings_available"
+    clusters = (linker or Linker()).cluster(records)
+    return {"engine": engine, "clusters": clusters}
+
+
 # ---------------------------------------------------------------------------
 # Recipient isolation (RCPT TO / catch-all)
 # ---------------------------------------------------------------------------

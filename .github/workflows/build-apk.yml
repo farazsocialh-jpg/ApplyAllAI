@@ -60,8 +60,12 @@ jobs:
         with:
           image-ref: applyallai-backend:ci
           format: table
-          exit-code: '0'
-          severity: HIGH,CRITICAL
+          # Fail the build on any fixable CRITICAL CVE in the image.  Unfixed
+          # upstream issues stay visible in the report without blocking on
+          # something the project cannot patch.
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Verify FastAPI app and route tests are live
         # Fails loudly if the API app cannot be built or the route tests were

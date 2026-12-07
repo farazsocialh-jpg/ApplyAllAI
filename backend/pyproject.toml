@@ -37,6 +37,18 @@ docling = [
 gliner = [
     "gliner>=0.2,<1",                    # MIT / Apache-2.0
 ]
+embeddings = [
+    "fastembed>=0.3,<1",                 # Apache-2.0, CPU ONNX embeddings
+]
+ranking = [
+    "lightgbm>=4.3,<5",                  # MIT, LambdaRank
+]
+linkage = [
+    "splink>=4.0,<5",                    # MIT, Fellegi-Sunter at scale
+]
+temporal = [
+    "temporalio>=1.6,<2",                # MIT, durable workflows
+]
 
 [tool.pytest.ini_options]
 minversion = "8.0"
