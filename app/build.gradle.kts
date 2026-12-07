@@ -19,6 +19,7 @@ extensions.configure<ApplicationExtension> {
         targetSdk = 35
         versionCode = 2
         versionName = "0.3.0-phase3"
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"${project.findProperty("APPLYALLAI_API_BASE_URL") ?: System.getenv("APPLYALLAI_API_BASE_URL") ?: "https://applyallai-83421.containers.snapdeploy.app"}\"")
     }
 
     signingConfigs {
