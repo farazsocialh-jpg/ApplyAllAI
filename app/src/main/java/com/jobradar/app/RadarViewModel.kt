@@ -22,6 +22,7 @@ import com.jobradar.app.data.ApplicationEventEntity
 import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
+import com.jobradar.app.data.CvFileParser
 import com.jobradar.app.data.CvImportClient
 import com.jobradar.app.data.DbKeyStore
 import com.jobradar.app.data.CvImportResult
@@ -695,7 +696,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     /**
      * Local, deterministic pasted-text parsing. There are no fake progress
      * timers: the result is applied in one step and the stage label says which
-     * parser produced it. Layout-aware PDF/DOCX parsing belongs to the backend.
+     * parser produced it. File parsing is also performed on-device.
      */
     fun startParse() {
         val text = state.onboarding.cvText
@@ -711,7 +712,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         )
     }
 
-    /** Uploads the real file bytes and shows only the stage/status the client reports. */
+    /** Parses the uploaded file entirely on-device and feeds the text to CvTextParser. */
     fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
         if (state.onboarding.parseStatus == "parsing") return
         updateOnboarding {
@@ -720,34 +721,40 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 importSource = "uploaded",
                 uploadedFileName = fileName,
                 parseStatus = "parsing",
-                parseStageLabel = "Uploading to the configured import service",
+                parseStageLabel = "Extracting text on device",
                 parseError = "",
-                backendStatus = "",
-                backendStage = "",
+                backendStatus = "local",
+                backendStage = "on-device",
                 diagnostics = emptyList(),
             )
         }
         viewModelScope.launch {
-            val allowHttp = CvImportClient.isDebuggable(getApplication())
-            when (val result = CvImportClient.import(preferences, fileName, bytes, mimeType, allowHttp)) {
-                is CvImportResult.Success -> applyParsed(
-                    cv = result.cv,
+            try {
+                val context = getApplication<android.app.Application>()
+                val text = CvFileParser.extractText(context, bytes, fileName, mimeType)
+                if (text.isBlank()) {
+                    throw IllegalStateException("No text could be extracted from $fileName.")
+                }
+                val cv = CvTextParser.parse(text)
+                applyParsed(
+                    cv = cv,
                     source = "uploaded",
                     status = "done",
-                    stage = "Backend import",
-                    backendStatus = result.status,
-                    backendStage = result.stage,
-                    diagnostics = result.diagnostics,
+                    stage = "On-device parser",
+                    backendStatus = "local",
+                    backendStage = "on-device",
+                    diagnostics = cv.diagnostics,
                     fileName = fileName,
                 )
-                is CvImportResult.Failure -> updateOnboarding {
+            } catch (e: Exception) {
+                updateOnboarding {
                     it.copy(
                         step = 3,
                         parseStatus = "error",
-                        parseStageLabel = "Import unavailable",
-                        parseError = result.error,
+                        parseStageLabel = "On-device import failed",
+                        parseError = e.message ?: "Unknown error",
                         backendStatus = "failed",
-                        diagnostics = listOf(result.error),
+                        diagnostics = listOf(e.message ?: "Unknown error"),
                     )
                 }
             }
