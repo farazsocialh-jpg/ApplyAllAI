@@ -397,6 +397,18 @@ def create_app() -> Any:
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
 
+    @app.get("/health", include_in_schema=False)
+    async def health_root() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.get("/api/health", include_in_schema=False)
+    async def api_health() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
     @app.post("/api/v1/billing/verify-play")
     async def billing_verify_play(request: Request) -> dict[str, Any]:
         """Accept a Play purchase token for backend-side verification hook.
@@ -524,33 +536,39 @@ def create_app() -> Any:
                     json_text = candidate
 
         def producer() -> tuple[dict[str, Any], int]:
-            if file is not None:
-                data = _read_upload_sync(file)
-                try:
-                    validated = validate_upload(
-                        filename=file.filename,
-                        content_type=file.content_type,
-                        data=data,
-                        max_bytes=_MAX_UPLOAD_BYTES,
-                    )
-                except FileValidationError as exc:
-                    raise HTTPException(status_code=415, detail=str(exc)) from exc
-                try:
-                    data, _sanitize_report = sanitize_document(validated.kind, data)
-                except UnsafeDocument as exc:
-                    raise HTTPException(status_code=415, detail=str(exc)) from exc
-                if validated.kind == "pdf":
-                    result = parser.parse(pdf_bytes=data)
+            try:
+                if file is not None:
+                    data = _read_upload_sync(file)
+                    try:
+                        validated = validate_upload(
+                            filename=file.filename,
+                            content_type=file.content_type,
+                            data=data,
+                            max_bytes=_MAX_UPLOAD_BYTES,
+                        )
+                    except FileValidationError as exc:
+                        raise HTTPException(status_code=415, detail=str(exc)) from exc
+                    try:
+                        data, _sanitize_report = sanitize_document(validated.kind, data)
+                    except UnsafeDocument as exc:
+                        raise HTTPException(status_code=415, detail=str(exc)) from exc
+                    if validated.kind == "pdf":
+                        result = parser.parse(pdf_bytes=data)
+                    else:
+                        result = parser.parse(docx_bytes=data)
                 else:
-                    result = parser.parse(docx_bytes=data)
-            else:
-                text = raw_text if raw_text is not None else json_text
-                if not isinstance(text, str) or not text.strip():
-                    raise HTTPException(status_code=400, detail="raw_text or file is required")
-                if len(text.encode("utf-8")) > _MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="text too large")
-                text = text[: _MAX_UPLOAD_BYTES]
-                result = parser.parse(raw_text=text)
+                    text = raw_text if raw_text is not None else json_text
+                    if not isinstance(text, str) or not text.strip():
+                        raise HTTPException(status_code=400, detail="raw_text or file is required")
+                    if len(text.encode("utf-8")) > _MAX_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="text too large")
+                    text = text[: _MAX_UPLOAD_BYTES]
+                    result = parser.parse(raw_text=text)
+            except HTTPException:
+                raise
+            except Exception as exc:  # noqa: BLE001 - optional services must not 503
+                logger.warning("cv_import_failed", extra=safe_log_fields(error_code=type(exc).__name__))
+                raise HTTPException(status_code=500, detail=f"CV import failed: {type(exc).__name__}") from exc
             return result.as_dict(), 200
 
         status, body, etag, replayed = idempotent(f"profiles:import:{caller_scope}", key, producer)

@@ -19,9 +19,9 @@ import com.jobradar.core.trust.TrustDraft
  */
 object DemoData {
 
-    const val DEMO_NOTICE = "Demo listings · not real postings · discovery workers land in the backend increment"
+    val DEMO_NOTICE: String = if (BuildConfig.DEBUG) "Demo listings · not real postings · discovery workers land in the backend increment" else ""
 
-    val personas: List<Persona> = listOf(
+    val personas: List<Persona> = if (BuildConfig.DEBUG) listOf(
         Persona(
             id = "p-staff-backend",
             name = "Staff Backend Engineer",
@@ -50,7 +50,7 @@ object DemoData {
                 "mentoring", "api design", "postgresql",
             ),
         ),
-    )
+    ) else emptyList()
 
     val listings: List<Listing> = if (BuildConfig.DEBUG) listOf(
         Listing(
@@ -271,11 +271,11 @@ object DemoData {
         ),
     ) else emptyList()
 
-    const val SAMPLE_CV = """Led a team of 6 engineers to rebuild the billing platform, cutting checkout latency 40%
+    val SAMPLE_CV: String = if (BuildConfig.DEBUG) """Led a team of 6 engineers to rebuild the billing platform, cutting checkout latency 40%
 Shipped the multi-tenant PostgreSQL migration for 3M monthly sessions
 Reduced cloud spend 28% by consolidating Kubernetes clusters with Terraform
 Introduced async design reviews, raising deploy frequency from weekly to daily
 Responsible for mentoring 4 engineers across two squads
 Designed the event-driven ledger API used by three product teams
-"""
+""" else ""
 }

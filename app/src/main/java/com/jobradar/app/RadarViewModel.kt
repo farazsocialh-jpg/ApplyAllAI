@@ -299,13 +299,14 @@ data class RadarUiState(
     val fontScale: Float = 1f,
     val apiBaseUrl: String = CvImportClient.DEFAULT_BASE_URL,
     val apiAuthToken: String = "",
+    val authLoading: Boolean = false,
     /** IANA zone id used for Quiet Hours and War Room follow-up scheduling. */
     val timezone: String = TimeZone.getDefault().id,
     val liveListings: List<Listing> = emptyList(),
     val discoveryInFlight: Boolean = false,
     val onboarding: OnboardingDraft = OnboardingDraft(),
     val personas: List<Persona> = DemoData.personas,
-    val activePersonaId: String = DemoData.personas.first().id,
+    val activePersonaId: String = DemoData.personas.firstOrNull()?.id ?: "",
     val profile: Profile? = null,
     val audit: CvAuditResult? = null,
     val review: ReviewDraft = ReviewDraft(),
@@ -364,7 +365,19 @@ data class RadarUiState(
     val contactRoleFilter: String = "All",
 ) {
     val activePersona: Persona
-        get() = personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
+        get() = personas.firstOrNull { it.id == activePersonaId }
+            ?: personas.firstOrNull()
+            ?: Persona(
+                id = "p-default",
+                name = "Default",
+                targetTitles = emptyList(),
+                seniority = "",
+                location = "",
+                workMode = "Remote",
+                employmentTypes = setOf("Full-Time"),
+                salaryFloor = null,
+                demandSkills = emptyList(),
+            )
 
     fun ranked(jobId: String): RankedListing? = feed.firstOrNull { it.listing.id == jobId }
 
@@ -827,8 +840,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val titles = draft.targetTitles.split(",").map { it.trim() }.filter { it.isNotBlank() }
         val confirmedSkills = (draft.review.skills + "," + draft.review.extraSkills)
             .split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
-        val demand = (confirmedSkills + DemoData.personas.first().demandSkills).distinct().take(25)
-        return DemoData.personas.first().copy(
+        val demand = confirmedSkills.distinct().take(25)
+        return Persona(
             id = "p-draft",
             name = titles.firstOrNull() ?: "My persona",
             targetTitles = titles,
@@ -1839,6 +1852,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun setApiAuthToken(token: String) = screens.authSettings.setApiAuthToken(token)
 
+    fun registerAccount(email: String, password: String, fullName: String) = screens.authSettings.registerAccount(email, password, fullName)
+    fun signInAccount(email: String, password: String) = screens.authSettings.signInAccount(email, password)
+    fun signOutAccount() = screens.authSettings.signOutAccount()
+
     /** Google Play Billing hook: verifies purchase token with backend endpoint. */
     fun verifyPlayBilling(purchaseToken: String) = screens.authSettings.verifyPlayBilling(purchaseToken)
 
@@ -2049,7 +2066,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 runCatching { app.deleteDatabase("radar.db") }
             }
             androidx.work.WorkManager.getInstance(app).cancelUniqueWork("outbox_sync")
+            val preservedBaseUrl = preferences.getString(com.jobradar.app.data.CvImportClient.PREFS_KEY, null)
+                ?.trim()?.takeIf { it.isNotBlank() }
             preferences.edit().clear().apply()
+            val restoredBaseUrl = preservedBaseUrl?.let { current ->
+                if (current == "http://10.0.2.2:8000") com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL else current
+            } ?: com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL
+            preferences.edit()
+                .putString(com.jobradar.app.data.CvImportClient.PREFS_KEY, restoredBaseUrl)
+                .apply()
             update {
                 RadarUiState(
                     stage = Stage.ONBOARDING,
