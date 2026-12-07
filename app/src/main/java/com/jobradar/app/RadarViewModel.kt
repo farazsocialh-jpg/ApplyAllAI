@@ -402,7 +402,7 @@ fun RadarUiState.deepLinkTo(jobId: String): RadarUiState = copy(
 
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val preferences = application.getSharedPreferences("radar", Context.MODE_PRIVATE)
+    val preferences = application.getSharedPreferences("radar", Context.MODE_PRIVATE)
 
     // Built on Dispatchers.IO in init so SQLCipher's legacy plaintext export can
     // never block the first frame. The accessors stay non-null for every consumer
@@ -410,13 +410,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private var outboxRef: OutboxRepository? = null
     private var storeRef: ProfileStore? = null
     private var databaseRef: RadarDatabase? = null
-    private val outbox: OutboxRepository
+    val outbox: OutboxRepository
         get() = checkNotNull(outboxRef) { "Database is not ready yet" }
-    private val store: ProfileStore
+    val store: ProfileStore
         get() = checkNotNull(storeRef) { "Database is not ready yet" }
+    val database: RadarDatabase?
+        get() = databaseRef
 
     /** The tailored materials frozen at apply time, kept so "Save draft" can persist them. */
-    private var pendingApplyDraft: CvDraftEntity? = null
+    var pendingApplyDraft: CvDraftEntity? = null
     private val postedFirstMover = mutableSetOf<String>()
 
     private val savedOnboarding = OnboardingStore.load(preferences)
@@ -446,7 +448,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     val state: RadarUiState get() = shared.state
 
     private val screens by lazy {
-        com.jobradar.app.viewmodels.RadarViewModelGraph(shared, ::refreshFeed)
+        com.jobradar.app.viewmodels.RadarViewModelGraph(shared, ::refreshFeed, this)
     }
 
     init {
@@ -920,7 +922,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         return ((now.year - index.year) * 12 + (now.monthValue - index.month)).coerceAtLeast(0)
     }
 
-    private fun buildAudit(review: ReviewDraft, persona: Persona): CvAuditResult {
+    fun buildAudit(review: ReviewDraft, persona: Persona): CvAuditResult {
         val bullets = analyseBullets(review.bullets)
         val skills = derivedSkills(review, persona)
         val intervals = experienceIntervals(review.experiences)
@@ -952,7 +954,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun queueInputs(profile: Profile, review: ReviewDraft) = FixQueueInputs(
+    fun queueInputs(profile: Profile, review: ReviewDraft) = FixQueueInputs(
         bullets = profile.bullets,
         demandSkills = demandSkills(profile.persona),
         profileSkills = profile.skills,
@@ -1078,6 +1080,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------------------- feed
 
+    fun refreshFeedPublic(current: RadarUiState): RadarUiState = refreshFeed(current)
     private fun refreshFeed(current: RadarUiState): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
@@ -1143,194 +1146,43 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestDismiss(id: String) = update { it.copy(pendingDismissId = id) }
+    fun requestDismiss(id: String) = screens.feed.requestDismiss(id)
 
-    fun cancelDismiss() = update { it.copy(pendingDismissId = null) }
+    fun cancelDismiss() = screens.feed.cancelDismiss()
 
-    fun dismissPending(reason: String) {
-        val id = state.pendingDismissId ?: return
-        update {
-            refreshFeed(
-                it.copy(
-                    pendingDismissId = null,
-                    dismissed = it.dismissed + (id to reason),
-                    undoDismiss = DismissUndo(id, reason),
-                    openJobId = if (it.openJobId == id) null else it.openJobId,
-                ),
-            )
-        }
-        viewModelScope.launch {
-            outbox.append(OutboxTypes.DISMISS, id, reason)
-            scheduleOutboxSync()
-            val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
-        }
-    }
+        fun dismissPending(reason: String) = screens.feed.dismissPending(reason)
 
-    fun undoDismiss() {
-        val undo = state.undoDismiss ?: return
-        update {
-            refreshFeed(
-                it.copy(
-                    dismissed = it.dismissed - undo.jobId,
-                    undoDismiss = null,
-                ),
-            )
-        }
-        viewModelScope.launch {
-            outbox.append(OutboxTypes.UNDO_DISMISS, undo.jobId, undo.reason)
-            scheduleOutboxSync()
-            val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
-        }
-    }
+    fun undoDismiss() = screens.feed.undoDismiss()
 
-    fun requestReport(id: String) = update { it.copy(reportingJobId = id) }
+    fun requestReport(id: String) = screens.feed.requestReport(id)
 
-    fun cancelReport() = update { it.copy(reportingJobId = null) }
+    fun cancelReport() = screens.feed.cancelReport()
 
-    fun report(reason: String) {
-        val id = state.reportingJobId ?: return
-        update { it.copy(reportingJobId = null, reported = it.reported + id, message = "Reported · $reason") }
-        viewModelScope.launch {
-            outbox.append(OutboxTypes.REPORT, id, reason)
-            scheduleOutboxSync()
-            val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
-        }
-    }
+    fun report(reason: String) = screens.feed.report(reason)
 
     // ---------------------------------------------------------------- apply direct
 
     /** Spec 1.5/1.6: revalidate the apply URL before opening Chrome Custom Tabs. */
-    fun checkApplyLink() {
-        val id = state.openJobId ?: return
-        val listing = state.ranked(id)?.listing ?: return
-        if (state.applyInFlight) return
-        update { it.copy(applyInFlight = true, urlCheck = null) }
-        viewModelScope.launch {
-            val check = revalidate(listing.applyUrl)
-            update { it.copy(applyInFlight = false, urlCheck = check) }
-        }
-    }
+    fun checkApplyLink() = screens.feed.checkApplyLink()
 
-    private var applyLaunchAtMs: Long = 0L
-    private var applyReadyMarked: Boolean = false
+    var applyLaunchAtMs: Long = 0L
+    var applyReadyMarked: Boolean = false
 
-    fun markApplyLaunched(url: String? = null) {
-        applyLaunchAtMs = System.currentTimeMillis()
-        applyReadyMarked = state.urlCheck?.ok == true
-        update { it.copy(awaitingApplyReturn = true, urlCheck = null) }
-    }
+    fun markApplyLaunched(url: String? = null) = screens.feed.markApplyLaunched(url)
 
     /** Record Custom Tab lifecycle/navigation event (launch/pause). */
-    fun recordCustomTabEvent(event: String, url: String? = null) {
-        if ((event == "launch" || event == "pause") && applyLaunchAtMs == 0L) {
-            applyLaunchAtMs = System.currentTimeMillis()
-        }
-    }
+    fun recordCustomTabEvent(event: String, url: String? = null) = screens.feed.recordCustomTabEvent(event, url)
 
     /** Called when the app resumes after the Custom Tab; ask only if dwell >=20s or Ready to Apply. */
-    fun onReturnFromApply() {
-        val jobId = state.openJobId ?: return
-        if (!state.awaitingApplyReturn) return
-        val dwellMs = if (applyLaunchAtMs > 0L) System.currentTimeMillis() - applyLaunchAtMs else 0L
-        val shouldPrompt = dwellMs >= 20_000L || applyReadyMarked
-        applyLaunchAtMs = 0L
-        applyReadyMarked = false
-        if (!shouldPrompt) {
-            update { it.copy(awaitingApplyReturn = false) }
-            return
-        }
-        update { it.copy(awaitingApplyReturn = false, applyReturnPrompt = jobId) }
-        viewModelScope.launch {
-            outbox.append(OutboxTypes.APPLICATION_RETURNED, jobId)
-            scheduleOutboxSync()
-        }
-    }
+    fun onReturnFromApply() = screens.feed.onReturnFromApply()
 
-    fun completeApplication(completed: Boolean) {
-        val jobId = state.applyReturnPrompt ?: return
-        pendingApplyDraft = null
-        update {
-            it.copy(
-                applyReturnPrompt = null,
-                applied = if (completed) it.applied + jobId else it.applied,
-                message = if (completed) "Marked as applied" else "Logged as not completed",
-            )
-        }
-        viewModelScope.launch {
-            outbox.append(
-                if (completed) OutboxTypes.APPLICATION_COMPLETED else OutboxTypes.APPLICATION_SKIPPED,
-                jobId,
-            )
-            scheduleOutboxSync()
-            if (completed) {
-                val listing = state.ranked(jobId)?.listing
-                withContext(Dispatchers.IO) {
-                    val application = ensureApplication(
-                        jobId = jobId,
-                        initialStage = ApplicationStage.SHORTLISTED,
-                        note = "Application completed",
-                    )
-                    val applied = ensureApplied(
-                        application = application,
-                        note = "Marked applied after returning from the Custom Tab",
-                    )
-                    if (applied != null) persistOutreachSequence(applied, listing)
-                }
-                refreshWarRoom()
-                triggerFollowUpNudgeNotification()
-            }
-            val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
-        }
-    }
+    fun completeApplication(completed: Boolean) = screens.feed.completeApplication(completed)
 
-    fun saveDraftForJob(jobId: String) {
-        val draft = pendingApplyDraft?.takeIf { it.jobId == jobId }
-        if (draft == null) {
-            update { it.copy(applyReturnPrompt = null, message = "Nothing to save for this application") }
-            return
-        }
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { store.saveDraft(draft) }
-            pendingApplyDraft = null
-            update {
-                it.copy(
-                    applyReturnPrompt = null,
-                    drafts = it.drafts + (
-                        jobId to CvDraftInfo(
-                            jobId = draft.jobId,
-                            jobTitle = draft.jobTitle,
-                            fitAfter = draft.fitAfter,
-                            createdAt = draft.createdAt,
-                            json = draft.sniperJson,
-                        )
-                        ),
-                    message = "Draft saved · Tap the banner to keep editing",
-                )
-            }
-        }
-    }
+    fun saveDraftForJob(jobId: String) = screens.feed.saveDraftForJob(jobId)
 
-    fun reportBrokenLink(jobId: String) {
-        pendingApplyDraft = null
-        update {
-            it.copy(
-                applyReturnPrompt = null,
-                brokenLinks = it.brokenLinks + jobId,
-                message = "Broken link reported",
-            )
-        }
-        viewModelScope.launch {
-            outbox.append(OutboxTypes.BROKEN_LINK, jobId, "Broken link")
-            scheduleOutboxSync()
-            val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
-        }
-    }
+    fun reportBrokenLink(jobId: String) = screens.feed.reportBrokenLink(jobId)
 
+    suspend fun revalidatePublic(url: String): UrlCheck = revalidate(url)
     private suspend fun revalidate(url: String): UrlCheck = withContext(Dispatchers.IO) {
         var current = url
         for (redirect in 0..3) {
@@ -1427,182 +1279,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startFix(issueId: String) = update {
-        val card = it.fixStates[issueId] ?: FixCardState()
-        it.copy(fixStates = it.fixStates + (issueId to card.copy(questionOpen = true)))
-    }
-
-    fun setFixAnswer(issueId: String, answer: String) = update { current ->
-        val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return@update current
-        val card = current.fixStates[issueId] ?: FixCardState()
-        val preview = FixQueue.propose(issue, answer)
-        current.copy(
-            fixStates = current.fixStates + (issueId to card.copy(answer = answer, proposal = preview.text)),
-        )
-    }
-
-    fun proposeFix(issueId: String) = update { current ->
-        val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return@update current
-        val card = current.fixStates[issueId] ?: FixCardState()
-        val proposal = FixQueue.propose(issue, card.answer)
-        if (proposal.needsAnswer && proposal.text == null) {
-            current.copy(
-                fixStates = current.fixStates + (issueId to card.copy(questionOpen = true)),
-                message = proposal.changeSummary,
-            )
-        } else {
-            current.copy(
-                fixStates = current.fixStates + (issueId to card.copy(proposal = proposal.text)),
-            )
-        }
-    }
-
-    fun editFix(issueId: String, text: String) = update {
-        val card = it.fixStates[issueId] ?: FixCardState()
-        it.copy(fixStates = it.fixStates + (issueId to card.copy(edited = text, proposal = text)))
-    }
-
-    fun skipFix(issueId: String) = update {
-        val card = it.fixStates[issueId] ?: FixCardState()
-        it.copy(fixStates = it.fixStates + (issueId to card.copy(status = IssueStatus.SKIPPED)))
-    }
-
-    fun openSkillConfirm(issueId: String) = update {
-        it.copy(skillConfirmIssueId = issueId, skillEvidence = "")
-    }
-
-    fun cancelSkillConfirm() = update { it.copy(skillConfirmIssueId = null, skillEvidence = "") }
-
-    fun setSkillProficiency(proficiency: SkillProficiency) =
-        update { it.copy(skillProficiency = proficiency) }
-
-    fun setSkillEvidence(evidence: String) = update { it.copy(skillEvidence = evidence) }
-
-    fun confirmSkill(issueId: String) {
-        val current = state
-        val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return
-        val confirmation = SkillConfirmation(
-            skill = issue.bullet.orEmpty(),
-            proficiency = current.skillProficiency,
-            roleEvidence = current.skillEvidence,
-        )
-        val proposal = FixQueue.propose(issue, null, confirmation)
-        if (proposal.skillToAdd == null) {
-            update {
-                it.copy(
-                    message = proposal.changeSummary,
-                    skillConfirmIssueId = null,
-                    skillEvidence = "",
-                )
-            }
-        } else {
-            val card = current.fixStates[issueId] ?: FixCardState()
-            update { it.copy(skillConfirmIssueId = null, skillEvidence = "") }
-            applyAcceptedFix(issue, card, proposal)
-        }
-    }
-
-    fun acceptFix(issueId: String) {
-        val current = state
-        val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return
-        val card = current.fixStates[issueId] ?: FixCardState()
-        if (card.edited != null) {
-            factDiffBlock(card.edited, answers = listOfNotNull(issue.bullet, card.answer))
-                ?.let { reason ->
-                    update {
-                        it.copy(
-                            message = "Fix blocked · $reason",
-                            fixStates = it.fixStates + (issueId to card.copy(questionOpen = true)),
-                        )
-                    }
-                    return
-                }
-        }
-        val proposal = when {
-            card.edited != null -> FixProposal(card.edited, "Edited rewrite", false)
-            else -> FixQueue.propose(issue, card.answer)
-        }
-
-        when {
-            issue.kind == FixKind.CHRONOLOGY_GAP || issue.kind == FixKind.LAYOUT_RISK -> update {
-                it.copy(
-                    fixStates = it.fixStates + (issueId to card.copy(status = IssueStatus.ACCEPTED)),
-                    message = proposal.changeSummary,
-                )
-            }
-
-            proposal.requiresSkillConfirmation -> update {
-                it.copy(skillConfirmIssueId = issueId, skillEvidence = "")
-            }
-
-            else -> applyAcceptedFix(issue, card, proposal)
-        }
-    }
-
-    /** Applies an already-validated proposal and persists the child version. */
-    private fun applyAcceptedFix(issue: FixIssue, card: FixCardState, proposal: FixProposal) {
-        if (proposal.text == null) {
-            update {
-                it.copy(
-                    fixStates = it.fixStates + (issue.id to card.copy(questionOpen = proposal.needsAnswer)),
-                    message = proposal.changeSummary,
-                )
-            }
-            return
-        }
-
-        val current = state
-        val profile = current.profile ?: return
-        val result = FixQueue.apply(profile.bullets, issue, proposal)
-        val nextReview = current.review.copy(bullets = result.bullets)
-        val nextSkills = (profile.skills + listOfNotNull(result.addedSkill)).distinct()
-        val nextProfile = profile.copy(bullets = result.bullets, skills = nextSkills)
-        val nextAudit = buildAudit(nextReview, profile.persona)
-        val versionId = UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        update {
-            it.copy(
-                profile = nextProfile,
-                audit = nextAudit,
-                review = nextReview,
-                currentVersionId = versionId,
-                versions = listOf(
-                    VersionSummary(
-                        versionId = versionId,
-                        label = "Fix · ${issue.title}",
-                        origin = ORIGIN_FIX_QUEUE,
-                        score = nextAudit.displayedTotal,
-                        band = nextAudit.band.label,
-                        createdAt = now,
-                    ),
-                ) + it.versions,
-                fixStates = it.fixStates + (issue.id to card.copy(status = IssueStatus.ACCEPTED)),
-                message = "Accepted · ${proposal.changeSummary}",
-            )
-        }
-        val parentVersionId = current.masterVersionId ?: current.currentVersionId
-        val bulletIndex = issue.bulletIndex
-        val proposedText = proposal.text
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                store.saveChild(
-                    versionId = versionId,
-                    profile = nextProfile,
-                    audit = nextAudit,
-                    review = nextReview,
-                    origin = ORIGIN_FIX_QUEUE,
-                    parentVersionId = parentVersionId,
-                    label = "Fix · ${issue.title}",
-                    summary = proposal.changeSummary,
-                    lineage = if (bulletIndex != null && proposedText != null) {
-                        mapOf(bulletIndex to proposedText)
-                    } else {
-                        emptyMap()
-                    },
-                )
-            }
-        }
-    }
+    fun startFix(issueId: String) = screens.cvLab.startFix(issueId)
+    fun setFixAnswer(issueId: String, answer: String) = screens.cvLab.setFixAnswer(issueId, answer)
+    fun proposeFix(issueId: String) = screens.cvLab.proposeFix(issueId)
+    fun editFix(issueId: String, text: String) = screens.cvLab.editFix(issueId, text)
+    fun skipFix(issueId: String) = screens.cvLab.skipFix(issueId)
+    fun openSkillConfirm(issueId: String) = screens.cvLab.openSkillConfirm(issueId)
+    fun cancelSkillConfirm() = screens.cvLab.cancelSkillConfirm()
+    fun setSkillProficiency(proficiency: SkillProficiency) = screens.cvLab.setSkillProficiency(proficiency)
+    fun setSkillEvidence(evidence: String) = screens.cvLab.setSkillEvidence(evidence)
+    fun confirmSkill(issueId: String) = screens.cvLab.confirmSkill(issueId)
+    fun acceptFix(issueId: String) = screens.cvLab.acceptFix(issueId)
 
     // ------------------------------------------------------------ templates/PDF
 
@@ -1805,6 +1492,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * claim that the profile, the job's own title/employer, or a Fix answer does
      * not support.
      */
+    fun factDiffBlockPublic(proposal: String, answers: List<String> = emptyList()): String? = factDiffBlock(proposal, answers)
     private fun factDiffBlock(proposal: String, answers: List<String> = emptyList()): String? {
         val current = state
         val profile = current.profile ?: return null
@@ -2410,14 +2098,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     // ------------------------------------------------------------------ war room
 
-    fun openWarRoom() {
-        update { it.copy(tab = RadarTab.WAR_ROOM) }
-        viewModelScope.launch {
-            refreshWarRoom()
-            checkFirstMoverAlerts()
-            triggerFollowUpNudgeNotification()
-        }
-    }
+    fun openWarRoom() = screens.warRoom.openWarRoom()
 
     fun selectApplication(applicationId: String, tab: WarRoomDetailTab = WarRoomDetailTab.STAGE) =
         screens.warRoom.selectApplication(applicationId, tab)
@@ -2427,23 +2108,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun setWarRoomDetailTab(tab: WarRoomDetailTab) = screens.warRoom.setDetailTab(tab)
 
     /** Refresh due nudges without touching persisted rows. */
-    fun refreshFollowUpNudges() = update {
-        it.copy(dueFollowUps = dueFollowUps(it.applications, System.currentTimeMillis()))
-    }
+    fun refreshFollowUpNudges() = screens.warRoom.refreshFollowUpNudges()
 
-    fun transitionApplication(applicationId: String, nextStage: ApplicationStage, note: String?) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                moveApplicationStage(
-                    applicationId = applicationId,
-                    nextStage = nextStage,
-                    note = note?.ifBlank { "Manual stage change" } ?: "Manual stage change",
-                )
-            }
-            refreshWarRoom()
-            triggerFollowUpNudgeNotification()
-        }
-    }
+    fun transitionApplication(applicationId: String, nextStage: ApplicationStage, note: String?) =
+        screens.warRoom.transitionApplication(applicationId, nextStage, note)
 
     // -------------------------------------------------------------- inside track
 
@@ -2545,10 +2213,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Inbox intelligence is opt-in; the preference and the toggle move together. */
-    fun setEmailIntelEnabled(enabled: Boolean) {
-        preferences.edit().putBoolean("email_intel", enabled).apply()
-        update { it.copy(emailIntelEnabled = enabled) }
-    }
+    fun setEmailIntelEnabled(enabled: Boolean) = screens.warRoom.setEmailIntelEnabled(enabled)
 
     fun setContactRoleFilter(filter: String) = screens.warRoom.setContactRoleFilter(filter)
 
@@ -2768,6 +2433,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * threshold, quiet hours and notification opt-in are all checked before the
      * channel is touched; a missing permission silently skips posting.
      */
+    fun checkFirstMoverAlertsPublic() = checkFirstMoverAlerts()
     fun checkFirstMoverAlerts() {
         val enabled = state.onboarding.notifications ||
             preferences.getBoolean("notifications", false)
@@ -2819,6 +2485,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             ?.notify(NOTIFICATION_FIRST_MOVER_ID, notification)
     }
 
+    fun triggerFollowUpNudgeNotificationPublic() = triggerFollowUpNudgeNotification()
     fun triggerFollowUpNudgeNotification() {        val enabled = state.onboarding.notifications ||
             preferences.getBoolean("notifications", false)
         if (!enabled || state.dueFollowUps.isEmpty()) return
@@ -2864,6 +2531,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         else -> null
     }
 
+    suspend fun ensureApplicationPublic(
+        jobId: String,
+        initialStage: ApplicationStage,
+        note: String,
+    ) = ensureApplication(jobId, initialStage, note)
     private suspend fun ensureApplication(
         jobId: String,
         initialStage: ApplicationStage,
@@ -2907,6 +2579,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         return application
     }
 
+    suspend fun moveApplicationStagePublic(
+        applicationId: String,
+        nextStage: ApplicationStage,
+        note: String,
+        snapshotId: String? = null,
+    ) = moveApplicationStage(applicationId, nextStage, note, snapshotId)
     private suspend fun moveApplicationStage(
         applicationId: String,
         nextStage: ApplicationStage,
@@ -2955,6 +2633,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * pre-apply pipeline before applying. The user's explicit "Applied" answer is
      * the authority; no employer response is ever inferred.
      */
+    suspend fun ensureAppliedPublic(
+        application: ApplicationEntity,
+        note: String,
+    ) = ensureApplied(application, note)
     private suspend fun ensureApplied(
         application: ApplicationEntity,
         note: String,
@@ -3018,6 +2700,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         ) ?: current
     }
 
+    suspend fun persistOutreachSequencePublic(
+        application: ApplicationEntity,
+        listing: Listing?,
+    ) = persistOutreachSequence(application, listing)
     private suspend fun persistOutreachSequence(
         application: ApplicationEntity,
         listing: Listing?,
@@ -3061,6 +2747,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun refreshWarRoomPublic() = viewModelScope.launch { refreshWarRoom() }
+    suspend fun refreshWarRoomSuspend() = refreshWarRoom()
     private suspend fun refreshWarRoom() {
         val applications = withContext(Dispatchers.IO) { store.allApplications() }
         val snapshots = withContext(Dispatchers.IO) { store.snapshots() }
@@ -3100,152 +2788,36 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     // ------------------------------------------------------------------- settings
 
-    fun setTheme(theme: ThemeChoice) {
-        preferences.edit().putBoolean("oled", theme == ThemeChoice.OLED_DARK).apply()
-        update { it.copy(theme = theme) }
-    }
+    fun setTheme(theme: ThemeChoice) = screens.authSettings.setTheme(theme)
 
-    fun setFontScale(scale: Float) {
-        val clamped = scale.coerceIn(0.85f, 1.3f)
-        preferences.edit().putFloat("font_scale", clamped).apply()
-        update { it.copy(fontScale = clamped) }
-    }
+    fun setFontScale(scale: Float) = screens.authSettings.setFontScale(scale)
 
     /**
      * IANA timezone for Quiet Hours and follow-up scheduling. It is persisted
      * locally first and mirrored to the backend when the caller is signed in;
      * the local value always wins, so an unsupported server key is harmless.
      */
-    fun setTimezone(zoneId: String) {
-        val resolved = RadarNotifications.zoneOf(zoneId).id
-        if (resolved == state.timezone) return
-        preferences.edit().putString("timezone", resolved).apply()
-        update { it.copy(timezone = resolved, message = "Quiet hours use $resolved") }
-        if (state.apiAuthToken.isBlank()) return
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                RemoteRadarClient.patchPreferences(
-                    preferences = preferences,
-                    patch = buildJsonObject { put("timezone", resolved) },
-                    allowHttp = CvImportClient.isDebuggable(getApplication()),
-                )
-            }
-        }
-    }
+    fun setTimezone(zoneId: String) = screens.authSettings.setTimezone(zoneId)
 
     /**
      * AndroidX Credential Manager Google Sign-In. The returned Google ID token is
      * exchanged by [AuthClient.google] for the same backend tokens the
      * email/password flow issues.
      */
-    fun continueWithGoogle(activity: Activity?) {
-        if (activity == null) {
-            update { it.copy(message = "Google Sign-In needs a foreground activity.") }
-            return
-        }
-        val clientId = getApplication<Application>()
-            .getString(R.string.google_server_client_id).trim()
-        if (clientId.isBlank()) {
-            update { it.copy(message = "Google Sign-In is not configured for this build.") }
-            return
-        }
-        viewModelScope.launch {
-            val idToken = runCatching { GoogleSignIn.idToken(activity, clientId) }.getOrNull()
-            if (idToken.isNullOrBlank()) {
-                update { it.copy(message = "Google Sign-In was cancelled.") }
-                return@launch
-            }
-            val allowHttp = CvImportClient.isDebuggable(getApplication())
-            when (val result = com.jobradar.app.data.AuthClient.google(preferences, idToken, allowHttp)) {
-                is com.jobradar.app.data.AuthResult.Success -> {
-                    scheduleOutboxSync()
-                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google") }
-                    refreshLiveFeed()
-                }
-                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = result.error) }
-            }
-        }
-    }
+    fun continueWithGoogle(activity: Activity?) = screens.authSettings.continueWithGoogle(activity)
 
     /** Backend base URL for CV import; only http(s) origins are accepted. */
-    fun setApiBaseUrl(value: String) {
-        val candidate = value.trim().trimEnd('/')
-        val allowHttp = CvImportClient.isDebuggable(getApplication())
-        val valid = runCatching { java.net.URL(candidate) }.getOrNull()
-            ?.let { CvImportClient.isAllowedUrl(it, allowHttp) } == true
-        if (!valid) {
-            update {
-                it.copy(
-                    message = if (allowHttp) {
-                        "Enter an http(s) API base URL, e.g. ${CvImportClient.DEFAULT_BASE_URL}"
-                    } else {
-                        "Release builds require an https:// API base URL"
-                    },
-                )
-            }
-            return
-        }
-        preferences.edit().putString(CvImportClient.PREFS_KEY, candidate).apply()
-        update { it.copy(apiBaseUrl = candidate, message = "Import service set to $candidate") }
-    }
+    fun setApiBaseUrl(value: String) = screens.authSettings.setApiBaseUrl(value)
 
-    fun setApiAuthToken(token: String) {
-        val clean = token.trim()
-        preferences.edit().putString(CvImportClient.TOKEN_PREFS_KEY, clean).apply()
-        update {
-            it.copy(
-                apiAuthToken = clean,
-                message = if (clean.isBlank()) "Backend token cleared" else "Backend token saved",
-            )
-        }
-        refreshLiveFeed()
-    }
+    fun setApiAuthToken(token: String) = screens.authSettings.setApiAuthToken(token)
 
     /** Google Play Billing hook: verifies purchase token with backend endpoint. */
-    fun verifyPlayBilling(purchaseToken: String) {
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                AuthClient.verifyPlayPurchase(preferences, purchaseToken, CvImportClient.isDebuggable(getApplication()))
-            }
-            update { it.copy(message = result) }
-        }
-    }
+    fun verifyPlayBilling(purchaseToken: String) = screens.authSettings.verifyPlayBilling(purchaseToken)
 
     /** Cold-start recovery: paste a Tier 3 job URL and add to feed. */
-    fun addPastedJobUrl(url: String) {
-        val trimmed = url.trim()
-        if (!trimmed.startsWith("http")) {
-            update { it.copy(message = "Paste a valid job URL (https://...)") }
-            return
-        }
-        val listing = com.jobradar.app.data.Listing(
-            id = "pasted-${trimmed.hashCode()}",
-            title = "Pasted role",
-            employer = "Pasted URL",
-            location = "Unknown",
-            remote = false,
-            employmentType = "Full-Time",
-            salaryMin = null,
-            salaryMax = null,
-            description = "User-provided Tier 3 job URL. Open to review and apply.",
-            skills = emptyList(),
-            postedHoursAgo = 0.0,
-            sourceTier = 3,
-            sourceLabel = "Pasted URL",
-            applyUrl = trimmed,
-            trust = com.jobradar.core.trust.TrustDraft(
-                employer = com.jobradar.core.trust.EmployerLegitimacy.UNKNOWN,
-                listing = com.jobradar.core.trust.ListingAuthenticity.UNVERIFIED,
-                activity = com.jobradar.core.trust.RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
-                evidence = listOf("User pasted URL (Tier 3)"),
-            ),
-        )
-        update {
-            val merged = (listOf(listing) + it.liveListings).distinctBy { l -> l.id }
-            refreshFeed(it.copy(liveListings = merged, message = "Added pasted job URL to Radar"))
-        }
-    }
+    fun addPastedJobUrl(url: String) = screens.feed.addPastedJobUrl(url)
 
+    fun scheduleOutboxSyncPublic() = scheduleOutboxSync()
     private fun scheduleOutboxSync() {
         val constraints = androidx.work.Constraints.Builder()
             .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
@@ -3310,6 +2882,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * Pull the tenant feed from the backend (and Room cache for cold start) into Radar.
      * No DemoData dependency.
      */
+    fun refreshLiveFeedPublic() = refreshLiveFeed()
     private fun refreshLiveFeed() {
         if (state.discoveryInFlight) return
         viewModelScope.launch {
