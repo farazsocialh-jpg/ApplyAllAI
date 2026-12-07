@@ -36,6 +36,7 @@ object AuthClient {
     private const val REGISTER_ENDPOINT = "/api/v1/auth/register"
     private const val LOGIN_ENDPOINT = "/api/v1/auth/login"
     private const val REFRESH_ENDPOINT = "/api/v1/auth/refresh"
+    private const val GOOGLE_ENDPOINT = "/api/v1/auth/google"
 
     suspend fun authenticate(
         preferences: SharedPreferences,
@@ -198,6 +199,67 @@ object AuthClient {
             return AuthResult.Failure("Backend did not return an access token.")
         }
         return AuthResult.Success(accessToken, refreshToken, userId)
+    }
+
+    /** Exchange a Google ID token for backend access/refresh tokens. */
+    suspend fun google(
+        preferences: SharedPreferences,
+        idToken: String,
+        allowHttp: Boolean = false,
+    ): AuthResult = authenticateWithToken(preferences, GOOGLE_ENDPOINT, idToken, allowHttp)
+
+    suspend fun googleSignIn(
+        preferences: SharedPreferences,
+        idToken: String,
+        allowHttp: Boolean = false,
+    ): AuthResult = google(preferences, idToken, allowHttp)
+
+    private suspend fun authenticateWithToken(
+        preferences: SharedPreferences,
+        endpoint: String,
+        token: String,
+        allowHttp: Boolean,
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL(base + endpoint) }.getOrNull()
+        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
+            return@withContext AuthResult.Failure(
+                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
+            )
+        }
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                doInput = true
+                doOutput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 auth")
+            }
+            connection.outputStream.use {
+                it.write("""{"id_token":${jsonStr(token)}}""".toByteArray(Charsets.UTF_8))
+            }
+            val code = connection.responseCode
+            val responseBody = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            val result = parseAuthResponse(code, responseBody)
+            if (result is AuthResult.Success) {
+                preferences.edit()
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
+                    .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .apply()
+            }
+            result
+        } catch (_: Exception) {
+            AuthResult.Failure("Could not reach the authentication service.")
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private fun jsonStr(value: String): String =

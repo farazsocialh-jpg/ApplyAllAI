@@ -1,7 +1,6 @@
 package com.jobradar.app.viewmodels
 
 import com.jobradar.app.RadarSharedState
-import com.jobradar.app.RadarUiState
 
 /**
  * Domain-focused ViewModel facades. Logic remains in RadarViewModel for now to avoid

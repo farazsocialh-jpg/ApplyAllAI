@@ -78,9 +78,10 @@ class OutboxSyncWorker(
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             if (code == 401) {
-                // Pause without dropping queued events.
+                // Pause without dropping queued events, then try a silent refresh.
                 prefs.edit().putBoolean("outbox_paused_auth", true).apply()
-                return@withContext Result.success()
+                val refreshed = com.jobradar.app.data.AuthClient.refresh(prefs, allowHttp)
+                return@withContext if (refreshed is com.jobradar.app.data.AuthResult.Success) Result.retry() else Result.success()
             }
             if (code == 409) {
                 // ETag conflict: keep events queued and flag for side-by-side resolver.
