@@ -2,6 +2,9 @@ package com.jobradar.app.ui.warroom
 
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -93,7 +96,7 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Tracker", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
             IconButton(onClick = { toolsOpen = true }) {
-                Icon(Icons.Filled.Build, contentDescription = "Tools")
+                Icon(Icons.Filled.Settings, contentDescription = "Tools")
             }
         }
 

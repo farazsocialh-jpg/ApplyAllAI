@@ -66,7 +66,7 @@ private val reportReasons = listOf(
     "Scam signal", "Expired / removed", "Incorrect employer", "Incorrect details", "Other",
 )
 
-private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, SETTINGS, CV_LAB, WAR_ROOM, INTEL, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK, DRAFT_BANNER }
+private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, SETTINGS, CV_LAB, WAR_ROOM, INTEL, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK }
 
 @Composable
 fun RadarApp(vm: RadarViewModel) {
