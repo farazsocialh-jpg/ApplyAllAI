@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +53,8 @@ import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.MatteInk
 import kotlin.math.roundToInt
 
 @Composable
@@ -73,89 +76,57 @@ fun RadarFeedScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Radar", style = MaterialTheme.typography.displayMedium)
-                Text(
-                    "${state.feed.size} ranked · ${persona.name}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text("Jobs", style = MaterialTheme.typography.displayMedium)
             }
             IconButton(onClick = { vm.openSettings() }) {
                 Icon(Icons.Filled.Settings, contentDescription = "Profile & settings")
             }
         }
 
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(state.personas, key = { it.id }) { item ->
-                FilterChip(
-                    selected = item.id == state.activePersonaId,
-                    onClick = { vm.selectPersona(item.id) },
-                    label = { Text(item.name) },
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = state.search,
-            onValueChange = vm::setSearch,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-            label = { Text("Search title or employer") },
-            singleLine = true,
-        )
-
-        // Cold-start recovery (Tier 3): paste a job URL when feed is empty.
-        if (state.feed.isEmpty()) {
-            var pastedUrl by remember { mutableStateOf("") }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = pastedUrl,
-                    onValueChange = { pastedUrl = it },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Paste a job URL (Tier 3)") },
-                    singleLine = true,
-                )
-                TextButton(onClick = { if (pastedUrl.isNotBlank()) { vm.addPastedJobUrl(pastedUrl); pastedUrl = "" } }) { Text("Add") }
-            }
-            Text(
-                "Cold-start: broaden radius/adjacent roles, or paste a job URL to start tracking.",
-                style = MaterialTheme.typography.labelSmall,
-                color = extras.muted,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-            )
-        }
-
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(FeedFilter.entries.toList(), key = { it.name }) { filter ->
-                FilterChip(
-                    selected = filter == state.filter,
-                    onClick = { vm.setFilter(filter) },
-                    label = { Text(filter.label) },
-                )
-            }
-        }
-
+        var query by remember { mutableStateOf(state.search) }
+        androidx.compose.runtime.LaunchedEffect(state.search) { query = state.search }
+        val isUrl = query.trim().startsWith("http://") || query.trim().startsWith("https://")
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                SegmentedButton(
-                    selected = state.mode == FeedMode.COMPACT_LIST,
-                    onClick = { vm.setMode(FeedMode.COMPACT_LIST) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                ) { Text("List") }
-                SegmentedButton(
-                    selected = state.mode == FeedMode.FOCUS_DECK,
-                    onClick = { vm.setMode(FeedMode.FOCUS_DECK) },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                ) { Text("Focus deck") }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it; if (!(it.trim().startsWith("http://") || it.trim().startsWith("https://"))) vm.setSearch(it) },
+                modifier = Modifier.weight(1f),
+                label = { Text("Search jobs or paste a job link") },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+            )
+            if (isUrl) {
+                Button(
+                    onClick = { if (query.isNotBlank()) { vm.addPastedJobUrl(query); query = ""; vm.setSearch("") } },
+                    modifier = Modifier.padding(start = 8.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+                ) { Text("Add") }
             }
+        }
+
+        var chip by remember { mutableStateOf("All") }
+        val chips = listOf("All", "Remote", "Full-Time", "85%+ Match")
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(chips) { c ->
+                FilterChip(
+                    selected = chip == c,
+                    onClick = { chip = c },
+                    label = { Text(c) },
+                )
+            }
+        }
+
+        val visibleFeed = when (chip) {
+            "Remote" -> state.feed.filter { it.listing.remote }
+            "Full-Time" -> state.feed.filter { it.listing.employmentType.equals("Full-Time", ignoreCase = true) }
+            "85%+ Match" -> state.feed.filter { it.percent >= 85 }
+            else -> state.feed
         }
 
         if (!state.plausibleOptIn) {
@@ -182,7 +153,7 @@ fun RadarFeedScreen(
 
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             when {
-                state.feed.isEmpty() -> EmptyFeed(
+                visibleFeed.isEmpty() -> EmptyFeed(
                     message = if (state.profile == null) "Confirm your Master Profile first."
                     else "No listings match this persona and filter.",
                 )
@@ -192,7 +163,7 @@ fun RadarFeedScreen(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(state.feed, key = { it.listing.id }) { ranked ->
+                    items(visibleFeed, key = { it.listing.id }) { ranked ->
                         JobCard(
                             ranked = ranked,
                             saved = ranked.listing.id in state.saved,

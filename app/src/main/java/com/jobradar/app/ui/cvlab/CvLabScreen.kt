@@ -2,6 +2,8 @@ package com.jobradar.app.ui.cvlab
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +22,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -47,12 +52,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.DeepMoss
+import com.jobradar.app.ui.theme.MatteInk
 import com.jobradar.core.cvlab.FixIssue
 import com.jobradar.core.cvlab.FixKind
 import com.jobradar.core.cvlab.SkillProficiency
 import com.jobradar.core.templates.AtsTemplateStudio
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     val audit = state.audit
     val profile = state.profile
@@ -84,12 +92,17 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("CV Lab", style = MaterialTheme.typography.displayMedium)
-                Text(
-                    "${state.versions.size} immutable version(s) · Master ${state.masterVersionId?.take(8) ?: "—"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = extras.muted,
-                )
+                Text("Tailor CV", style = MaterialTheme.typography.displayMedium)
+                val openJob = state.feed.firstOrNull { it.listing.id == state.openJobId }?.listing
+                    ?: state.liveListings.firstOrNull { it.id == state.openJobId }
+                if (openJob != null) {
+                    Box(
+                        Modifier
+                            .padding(top = 4.dp)
+                            .background(SignalLime.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    ) { Text("${openJob.employer} · ${openJob.title}", style = MaterialTheme.typography.labelSmall, color = MatteInk) }
+                }
             }
             androidx.compose.material3.IconButton(onClick = { vm.openSettings() }) {
                 androidx.compose.material3.Icon(
@@ -98,6 +111,50 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                 )
             }
         }
+
+        var tailorTab by remember { mutableStateOf(0) }
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            SegmentedButton(selected = tailorTab == 0, onClick = { tailorTab = 0 }, shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)) { Text("Tailored CV") }
+            SegmentedButton(selected = tailorTab == 1, onClick = { tailorTab = 1 }, shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)) { Text("Cover Letter") }
+        }
+
+        // Preview card
+        Surface(
+            color = Color.White,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Professional Summary", style = MaterialTheme.typography.titleMedium)
+                Text(state.review.summary.ifBlank { profile.summary }, style = MaterialTheme.typography.bodySmall)
+                Text("Matching skills", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    profile.skills.forEach { skill ->
+                        Box(
+                            Modifier
+                                .background(SignalLime.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = DeepMoss) }
+                    }
+                }
+                Text("Tailored bullets", style = MaterialTheme.typography.titleMedium)
+                (state.review.bullets.ifEmpty { profile.bullets }).forEach { b ->
+                    Text("• $b", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { vm.exportCv(state.selectedTemplate) },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+            ) { Text("Export PDF") }
+        }
+        OutlinedButton(
+            onClick = vm::shareCvLab,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Copy Text") }
 
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
             Column {
@@ -127,6 +184,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             color = extras.muted,
         )
 
+        var detailsExpanded by remember { mutableStateOf(false) }
+        TextButton(onClick = { detailsExpanded = !detailsExpanded }) { Text(if (detailsExpanded) "Hide details" else "Details") }
+        if (detailsExpanded) {
         SectionHeader("Guided fix queue", "${state.fixQueue.count { state.fixStates[it.id]?.status == IssueStatus.PENDING }} open")
         Text(
             "One actionable issue per card. A rewrite is proposed only after you answer the micro-question, " +
@@ -236,6 +296,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             style = MaterialTheme.typography.labelSmall,
             color = extras.muted,
         )
+        }
         Column(Modifier.height(8.dp)) {}
     }
 }

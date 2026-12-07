@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.MatteInk
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.trust.TrustAssessment
 import com.jobradar.core.trust.TrustStatus
@@ -172,6 +173,9 @@ fun JobCard(
     onReviewDraft: () -> Unit = {},
 ) {
     val listing = ranked.listing
+    val salary = if (listing.salaryMin != null || listing.salaryMax != null) {
+        "${listing.salaryMin ?: ""}–${listing.salaryMax ?: ""}".trim('–')
+    } else listing.employmentType
     Card(
         onClick = onOpen,
         modifier = modifier.fillMaxWidth(),
@@ -179,95 +183,39 @@ fun JobCard(
     ) {
         Column(
             Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(listing.title, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "${listing.employer} · ${listing.location} · ${listing.employmentType}",
+                        "${listing.employer} · ${listing.location} · $salary",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                MatchScoreBadge(
-                    percent = ranked.percent,
-                    blocked = !ranked.score.eligible,
-                )
-            }
-
-            MatchDnaStrip(ranked.dna)
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TrustPill(ranked.trust)
-                Text(
-                    "${postedLabel(listing.postedHoursAgo)} · Tier ${listing.sourceTier}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Text(
-                text = ranked.whyMatch,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            if (ranked.nearDuplicates > 0) {
-                Text(
-                    "+${ranked.nearDuplicates} near-duplicate (MinHash dedupe) hidden",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            if (draft != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                Box(
+                    Modifier
+                        .background(SignalLime, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Draft CV & Cover Letter Ready",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                "${draft.fitAfter} Fit Estimate · tap to review before applying",
-                                style = MaterialTheme.typography.labelSmall.merge(MonoTextStyle),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                        TextButton(onClick = onReviewDraft) { Text("Tap to Review") }
-                    }
+                    Text(
+                        "${ranked.percent}% Match",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MatteInk,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
-
-            ranked.score.blockedBadge?.let { BlockedPill(badge = it) }
-            if (applied) {
-                Text("Applied", style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.success)
-            }
-            if (reported) {
-                Text("Reported", style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.warning)
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onSave) { Text(if (saved) "Saved" else "Save") }
-                TextButton(onClick = onDismiss) { Text("Dismiss") }
-                TextButton(onClick = onOpen) { Text("Deep dive") }
-            }
+            Button(
+                onClick = onOpen,
+                modifier = Modifier.fillMaxWidth(),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+            ) { Text("Tailor CV") }
         }
     }
 }
