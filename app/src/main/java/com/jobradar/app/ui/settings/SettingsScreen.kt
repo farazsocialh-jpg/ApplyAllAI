@@ -226,9 +226,10 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                             enabled = !state.apiAuthToken.isBlank(),
                         ) { Text("Sign Out") }
                     }
-                    if (state.message.isNotBlank()) {
+                    val settingsMessage = state.message
+                    if (!settingsMessage.isNullOrBlank()) {
                         Text(
-                            state.message + if (state.message.contains("Could not reach", true))
+                            settingsMessage + if (settingsMessage.contains("Could not reach", true))
                                 " (server may be waking up from sleep)" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.muted,
@@ -291,7 +292,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         OutlinedButton(onClick = {
                             cvLauncher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown"))
                         }) { Text("Upload / Replace CV") }
-                        OutlinedButton(onClick = { vm.openTab(com.jobradar.app.RadarTab.CV_LAB) }) { Text("Open CV Lab") }
+                        OutlinedButton(onClick = { vm.openTab(com.jobradar.app.data.RadarTab.CV_LAB) }) { Text("Open CV Lab") }
                     }
                     Text(
                         "Edit Master Profile via CV Lab after confirming a profile.",
