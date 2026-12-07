@@ -40,6 +40,24 @@ class OutboxSyncWorkerTest {
     )
 
     @Test
+    fun `401 retries only after a successful silent refresh`() {
+        assertEquals(OutboxSyncDecision.STOP, outboxSyncDecision(401, refreshed = false))
+        assertEquals(OutboxSyncDecision.RETRY, outboxSyncDecision(401, refreshed = true))
+    }
+
+    @Test
+    fun `409 keeps events queued without retrying the same payload`() {
+        assertEquals(OutboxSyncDecision.STOP, outboxSyncDecision(409))
+    }
+
+    @Test
+    fun `server errors retry and client errors stop`() {
+        assertEquals(OutboxSyncDecision.RETRY, outboxSyncDecision(503))
+        assertEquals(OutboxSyncDecision.STOP, outboxSyncDecision(422))
+        assertEquals(OutboxSyncDecision.CONTINUE, outboxSyncDecision(200))
+    }
+
+    @Test
     fun `replay payload carries every pending event`() {
         val payload = replayPayload(listOf(event("e1", OutboxTypes.DISMISS, "spam"), event("e2")))
         val expected = "{\"events\":[" +

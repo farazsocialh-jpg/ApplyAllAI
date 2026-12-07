@@ -473,8 +473,7 @@ def create_app() -> Any:
         auth_store.logout(str(payload.get("refresh_token") or ""))
         return Response(status_code=204)
 
-    @app.post("/api/v1/outbox/replay")
-    async def outbox_replay(request: Request) -> dict[str, Any]:
+    async def _replay_outbox(request: Request) -> dict[str, Any]:
         caller = _require_auth(request)
         payload = await json_object(request)
         events = payload.get("events", [])
@@ -482,6 +481,15 @@ def create_app() -> Any:
             raise HTTPException(status_code=400, detail="events must be a list")
         acked = tenant_store.replay_outbox(caller, events)
         return {"acked_ids": acked}
+
+    @app.post("/api/v1/outbox/replay")
+    async def outbox_replay(request: Request) -> dict[str, Any]:
+        return await _replay_outbox(request)
+
+    @app.post("/api/v1/sync/outbox")
+    async def sync_outbox(request: Request) -> dict[str, Any]:
+        """v2.4 canonical outbox sync endpoint (replay alias for older clients)."""
+        return await _replay_outbox(request)
 
     @app.get("/api/v1/radar/feed")
     async def radar_feed(request: Request) -> dict[str, Any]:

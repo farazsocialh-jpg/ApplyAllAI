@@ -21,6 +21,7 @@ ANDROID_ENDPOINTS = {
     ("post", "/api/v1/auth/google"),
     ("post", "/api/v1/auth/refresh"),
     ("post", "/api/v1/outbox/replay"),
+    ("post", "/api/v1/sync/outbox"),
     ("get", "/api/v1/radar/feed"),
     ("post", "/api/v1/discovery/scan"),
     ("post", "/api/v1/profiles/import"),

@@ -312,6 +312,8 @@ data class RadarUiState(
     val applied: Set<String> = emptySet(),
     val brokenLinks: Set<String> = emptySet(),
     val openJobId: String? = null,
+    /** Set when the current Job Deep Dive was opened by a notification/deep link. */
+    val deepLinkJobId: String? = null,
     val showSettings: Boolean = false,
     val reportingJobId: String? = null,
     val pendingDismissId: String? = null,
@@ -377,6 +379,19 @@ data class RadarUiState(
         get() = if (audit != null && baselineScore != null) audit.displayedTotal - baselineScore else null
 }
 
+/**
+ * Synthesizes the parent back stack for a notification/deep-link entry:
+ * Radar root -> Job Deep Dive. Closing the job therefore returns to the feed.
+ */
+fun RadarUiState.deepLinkTo(jobId: String): RadarUiState = copy(
+    stage = Stage.RADAR,
+    tab = RadarTab.RADAR,
+    openJobId = jobId,
+    deepLinkJobId = jobId,
+    urlCheck = null,
+    sniper = null,
+)
+
 class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferences = application.getSharedPreferences("radar", Context.MODE_PRIVATE)
@@ -417,11 +432,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val database = try {
                 withContext(Dispatchers.IO) { RadarDatabase.build(getApplication<Application>()) }
-            } catch (e: IllegalStateException) {
+            } catch (e: Throwable) {
+                // A missing SQLCipher native library (Robolectric screenshots) or
+                // an undecryptable Keystore key must not take the process down;
+                // the UI stays on its in-memory state and reports the problem.
                 update {
                     it.copy(
                         message = e.message
-                            ?: "Database encryption key cannot be decrypted. " +
+                            ?: "Local database is unavailable. " +
                             "Export/clear app data or restore key.",
                     )
                 }
@@ -430,10 +448,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             outboxRef = OutboxRepository(database.outboxDao())
             storeRef = ProfileStore(database)
             val feedback = outbox.loadFeedback()
-            // This increment folds the outbox into local state only; there is no
-            // remote sync yet, so reconcile the replayed rows and let the badge
-            // reflect only events created during this session.
-            outbox.reconcileLocally()
+            // Queued events survive a cold start and are replayed by WorkManager
+            // against the backend; they are never marked synced locally.
+            scheduleOutboxSync()
             val pending = outbox.pendingCount()
             val restored = withContext(Dispatchers.IO) { store.restore() }
             val draftRows = withContext(Dispatchers.IO) { store.allDrafts() }
@@ -1078,9 +1095,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex - 1 + it.feed.size) % it.feed.size)
     }
 
-    fun openJob(id: String) = update { it.copy(openJobId = id, urlCheck = null, sniper = null) }
+    fun openJob(id: String) = update {
+        it.copy(openJobId = id, deepLinkJobId = null, urlCheck = null, sniper = null)
+    }
 
-    fun closeJob() = update { it.copy(openJobId = null, urlCheck = null, applyInFlight = false, sniper = null) }
+    /** Notification/deep-link entry: synthesizes the parent Radar -> Job stack. */
+    fun openDeepLink(id: String) = update { it.deepLinkTo(id) }
+
+    fun closeJob() = update {
+        it.copy(openJobId = null, deepLinkJobId = null, urlCheck = null, applyInFlight = false, sniper = null)
+    }
 
     fun toggleSave(id: String) {
         val saved = id in state.saved
@@ -2924,6 +2948,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             .build()
         val req = androidx.work.OneTimeWorkRequestBuilder<com.jobradar.app.data.OutboxSyncWorker>()
             .setConstraints(constraints)
+            // 30s -> 2m -> 10m -> 1h style exponential retry for failed replays.
+            .setBackoffCriteria(
+                androidx.work.BackoffPolicy.EXPONENTIAL,
+                30,
+                java.util.concurrent.TimeUnit.SECONDS,
+            )
             .build()
         androidx.work.WorkManager.getInstance(getApplication()).enqueueUniqueWork(
             "outbox_sync",

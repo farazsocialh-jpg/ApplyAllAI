@@ -18,10 +18,25 @@ import java.net.URL
 
 /**
  * WorkManager worker that replays pending outbox events to the backend
- * `/api/v1/outbox/replay` endpoint and marks only the events the server
+ * `/api/v1/sync/outbox` endpoint and marks only the events the server
  * acknowledged as synced. Runs only when a network connection is available
  * (see the Constraints in RadarViewModel.scheduleOutboxSync).
  */
+enum class OutboxSyncDecision { CONTINUE, RETRY, STOP }
+
+/**
+ * Maps an HTTP status to the worker's next step. 401 pauses and retries after a
+ * silent token refresh; 409 keeps events queued for conflict resolution; 5xx
+ * retries with WorkManager backoff.
+ */
+internal fun outboxSyncDecision(code: Int, refreshed: Boolean = false): OutboxSyncDecision = when {
+    code == 401 -> if (refreshed) OutboxSyncDecision.RETRY else OutboxSyncDecision.STOP
+    code == 409 -> OutboxSyncDecision.STOP
+    code in 500..599 -> OutboxSyncDecision.RETRY
+    code in 200..299 -> OutboxSyncDecision.CONTINUE
+    else -> OutboxSyncDecision.STOP
+}
+
 class OutboxSyncWorker(
     context: Context,
     params: WorkerParameters,
@@ -52,7 +67,7 @@ class OutboxSyncWorker(
 
         val allowHttp = CvImportClient.isDebuggable(applicationContext)
         val base = CvImportClient.baseUrl(prefs)
-        val parsedUrl = runCatching { URL("$base/api/v1/outbox/replay") }.getOrNull()
+        val parsedUrl = runCatching { URL("$base/api/v1/sync/outbox") }.getOrNull()
         if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
             return@withContext Result.failure()
         }
@@ -107,7 +122,7 @@ class OutboxSyncWorker(
     }
 }
 
-/** JSON body for `/api/v1/outbox/replay`. */
+/** JSON body for `/api/v1/sync/outbox`. */
 internal fun replayPayload(events: List<OutboxEventEntity>): String = buildJsonObject {
     put(
         "events",
