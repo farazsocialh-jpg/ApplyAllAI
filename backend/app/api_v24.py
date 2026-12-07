@@ -28,9 +28,10 @@ from .services.budget import DailyQuotaExceeded, PlatformBudgetExhausted
 from .services.factdiff import FactDiffV2, FactScope
 from .services.typst_compiler import (
     TEMPLATES,
+    CompileResult,
     build_export,
+    compile_pdf,
     render_cover_letter,
-    typst_binary,
 )
 from .services.upload_security import (
     MAX_UPLOAD_BYTES,
@@ -107,6 +108,11 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
     """Register the v2.4 routes on ``app``."""
     from fastapi import Depends, File, HTTPException, Request, Response, UploadFile
     from fastapi.responses import JSONResponse
+
+    # FastAPI resolves postponed annotations from module globals.  Expose the
+    # lazily imported Request so `request: Request` routes get the ASGI request
+    # instead of a required query parameter.
+    globals()["Request"] = Request
 
     store = deps.store
 
@@ -844,23 +850,33 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
                 400, "Cover letter required", "body is too short", "missing-cover-letter"
             )
         paragraphs = [p for p in re.split(r"\n{2,}", body_text) if p.strip()]
+        template = str(payload.get("template") or "classic")
         source = render_cover_letter(
             full_name=str(payload.get("full_name") or "Candidate")[:120],
             company=str(payload.get("company") or "")[:120],
             role=str(payload.get("role") or "")[:120],
             body=paragraphs,
-            template=str(payload.get("template") or "classic"),
+            template=template,
         )
+        if bool(payload.get("compile", True)):
+            result = compile_pdf(source, template=template)
+        else:
+            result = CompileResult(
+                ok=False,
+                reason="compile_skipped",
+                source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+                template=template,
+            )
         export_id = uuid.uuid4().hex
         record = {
             "export_id": export_id,
             "kind": "cover_letter",
-            "template": str(payload.get("template") or "classic"),
+            "template": template,
             "source": source,
-            "compile": {"ok": False, "reason": "typst_unavailable" if not typst_binary() else "not_compiled"},
+            "compile": result.as_dict(),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        _store_export(caller, record, None, source)
+        _store_export(caller, record, result.pdf_bytes, source)
         public = {key: value for key, value in record.items() if key != "_etag"}
         return Response(
             content=json.dumps(public, default=str),

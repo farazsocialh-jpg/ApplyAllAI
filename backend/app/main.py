@@ -21,6 +21,7 @@ import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from . import api_v24, schemas
 from .auth import AuthStore, create_auth_store, decode_jwt, verify_google_id_token
@@ -112,6 +113,7 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "theme": "system",
     "locale": "en",
     "exploration_ratio": 0.10,
+    "timezone": "UTC",
 }
 _PREFERENCE_TYPES: dict[str, type] = {
     "email_notifications": bool,
@@ -120,6 +122,7 @@ _PREFERENCE_TYPES: dict[str, type] = {
     "theme": str,
     "locale": str,
     "exploration_ratio": float,
+    "timezone": str,
 }
 
 #: Privacy deletion progress, keyed by opaque caller scope.  In-memory for the
@@ -662,6 +665,14 @@ def create_app() -> Any:
                 value = float(value)
                 if not 0.0 <= value <= 1.0:
                     raise HTTPException(status_code=400, detail=f"{key} must be between 0 and 1")
+            elif key == "timezone":
+                if not isinstance(value, str) or not value.strip():
+                    raise HTTPException(status_code=400, detail="timezone must be a non-empty string")
+                value = value.strip()
+                try:
+                    ZoneInfo(value)
+                except (KeyError, ValueError, OSError):
+                    raise HTTPException(status_code=400, detail=f"unknown timezone: {value}") from None
             elif not isinstance(value, str) or not value.strip():
                 raise HTTPException(status_code=400, detail=f"{key} must be a non-empty string")
             updates[key] = value
