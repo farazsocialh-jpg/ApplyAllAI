@@ -400,9 +400,9 @@ fun RadarUiState.deepLinkTo(jobId: String): RadarUiState = copy(
     sniper = null,
 )
 
-class RadarViewModel(application: Application) : AndroidViewModel(application) {
+class RadarViewModel(application: Application) : AndroidViewModel(application), com.jobradar.app.viewmodels.RadarHost {
 
-    val preferences = application.getSharedPreferences("radar", Context.MODE_PRIVATE)
+    override val preferences = application.getSharedPreferences("radar", Context.MODE_PRIVATE)
 
     // Built on Dispatchers.IO in init so SQLCipher's legacy plaintext export can
     // never block the first frame. The accessors stay non-null for every consumer
@@ -410,15 +410,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     private var outboxRef: OutboxRepository? = null
     private var storeRef: ProfileStore? = null
     private var databaseRef: RadarDatabase? = null
-    val outbox: OutboxRepository
+    override val outbox: OutboxRepository
         get() = checkNotNull(outboxRef) { "Database is not ready yet" }
-    val store: ProfileStore
+    override val store: ProfileStore
         get() = checkNotNull(storeRef) { "Database is not ready yet" }
     val database: RadarDatabase?
         get() = databaseRef
 
     /** The tailored materials frozen at apply time, kept so "Save draft" can persist them. */
-    var pendingApplyDraft: CvDraftEntity? = null
+    override var pendingApplyDraft: CvDraftEntity? = null
     private val postedFirstMover = mutableSetOf<String>()
 
     private val savedOnboarding = OnboardingStore.load(preferences)
@@ -922,7 +922,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         return ((now.year - index.year) * 12 + (now.monthValue - index.month)).coerceAtLeast(0)
     }
 
-    fun buildAudit(review: ReviewDraft, persona: Persona): CvAuditResult {
+    override fun buildAudit(review: ReviewDraft, persona: Persona): CvAuditResult {
         val bullets = analyseBullets(review.bullets)
         val skills = derivedSkills(review, persona)
         val intervals = experienceIntervals(review.experiences)
@@ -1080,7 +1080,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------------------------------------------------------------- feed
 
-    fun refreshFeedPublic(current: RadarUiState): RadarUiState = refreshFeed(current)
+    override fun refreshFeedPublic(current: RadarUiState): RadarUiState = refreshFeed(current)
     private fun refreshFeed(current: RadarUiState): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
@@ -1180,7 +1180,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reportBrokenLink(jobId: String) = screens.feed.reportBrokenLink(jobId)
 
-    suspend fun revalidatePublic(url: String): UrlCheck = revalidate(url)
+    override suspend fun revalidatePublic(url: String): UrlCheck = revalidate(url)
     private suspend fun revalidate(url: String): UrlCheck = withContext(Dispatchers.IO) {
         var current = url
         for (redirect in 0..3) {
@@ -1340,7 +1340,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         personaTitles = state.activePersona.targetTitles,
     )
 
-    fun tailorTargetPublic(listing: Listing): TailorTarget = tailorTarget(listing)
+    override fun tailorTargetPublic(listing: Listing): TailorTarget = tailorTarget(listing)
 
 
     fun openSniper() = screens.cvLab.openSniper()
@@ -1378,7 +1378,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     /** Refresh due nudges without touching persisted rows. */
     fun refreshFollowUpNudges() = screens.warRoom.refreshFollowUpNudges()
 
-    fun transitionApplication(applicationId: String, nextStage: ApplicationStage, note: String?) =
+    override fun transitionApplication(applicationId: String, nextStage: ApplicationStage, note: String?) =
         screens.warRoom.transitionApplication(applicationId, nextStage, note)
 
     // -------------------------------------------------------------- inside track
@@ -1455,7 +1455,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * threshold, quiet hours and notification opt-in are all checked before the
      * channel is touched; a missing permission silently skips posting.
      */
-    fun checkFirstMoverAlertsPublic() = checkFirstMoverAlerts()
+    override fun checkFirstMoverAlertsPublic() = checkFirstMoverAlerts()
     fun checkFirstMoverAlerts() {
         val enabled = state.onboarding.notifications ||
             preferences.getBoolean("notifications", false)
@@ -1507,7 +1507,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             ?.notify(NOTIFICATION_FIRST_MOVER_ID, notification)
     }
 
-    fun triggerFollowUpNudgeNotificationPublic() = triggerFollowUpNudgeNotification()
+    override fun triggerFollowUpNudgeNotificationPublic() = triggerFollowUpNudgeNotification()
     fun triggerFollowUpNudgeNotification() {        val enabled = state.onboarding.notifications ||
             preferences.getBoolean("notifications", false)
         if (!enabled || state.dueFollowUps.isEmpty()) return
@@ -1553,7 +1553,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         else -> null
     }
 
-    suspend fun ensureApplicationPublic(
+    override suspend fun ensureApplicationPublic(
         jobId: String,
         initialStage: ApplicationStage,
         note: String,
@@ -1601,11 +1601,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         return application
     }
 
-    suspend fun moveApplicationStagePublic(
+    override suspend fun moveApplicationStagePublic(
         applicationId: String,
         nextStage: ApplicationStage,
         note: String,
-        snapshotId: String? = null,
+        snapshotId: String?,
     ) = moveApplicationStage(applicationId, nextStage, note, snapshotId)
     private suspend fun moveApplicationStage(
         applicationId: String,
@@ -1655,12 +1655,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * pre-apply pipeline before applying. The user's explicit "Applied" answer is
      * the authority; no employer response is ever inferred.
      */
-    suspend fun ensureAppliedPublic(
+    override suspend fun ensureAppliedPublic(
         application: ApplicationEntity,
         note: String,
     ) = ensureApplied(application, note)
 
-    suspend fun ensureReadyToApplyPublic(
+    override suspend fun ensureReadyToApplyPublic(
         application: ApplicationEntity,
         note: String,
         snapshotId: String,
@@ -1728,7 +1728,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         ) ?: current
     }
 
-    suspend fun persistOutreachSequencePublic(
+    override suspend fun persistOutreachSequencePublic(
         application: ApplicationEntity,
         listing: Listing?,
     ) = persistOutreachSequence(application, listing)
@@ -1775,8 +1775,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshWarRoomPublic() = viewModelScope.launch { refreshWarRoom() }
-    suspend fun refreshWarRoomSuspend() = refreshWarRoom()
+    override fun refreshWarRoomPublic() { viewModelScope.launch { refreshWarRoom() } }
+    override suspend fun refreshWarRoomSuspend() = refreshWarRoom()
     private suspend fun refreshWarRoom() {
         val applications = withContext(Dispatchers.IO) { store.allApplications() }
         val snapshots = withContext(Dispatchers.IO) { store.snapshots() }
@@ -1845,7 +1845,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     /** Cold-start recovery: paste a Tier 3 job URL and add to feed. */
     fun addPastedJobUrl(url: String) = screens.feed.addPastedJobUrl(url)
 
-    fun scheduleOutboxSyncPublic() = scheduleOutboxSync()
+    override fun scheduleOutboxSyncPublic() = scheduleOutboxSync()
     private fun scheduleOutboxSync() {
         val constraints = androidx.work.Constraints.Builder()
             .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
@@ -1910,7 +1910,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
      * Pull the tenant feed from the backend (and Room cache for cold start) into Radar.
      * No DemoData dependency.
      */
-    fun refreshLiveFeedPublic() = refreshLiveFeed()
+    override fun refreshLiveFeedPublic() = refreshLiveFeed()
     private fun refreshLiveFeed() {
         if (state.discoveryInFlight) return
         viewModelScope.launch {

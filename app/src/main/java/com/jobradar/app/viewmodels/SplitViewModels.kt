@@ -35,11 +35,39 @@ import com.jobradar.app.deepLinkTo
  * Every screen VM shares one [RadarSharedState] (owned by
  * [com.jobradar.app.RadarViewModel]) and only exposes the intents its screen
  * needs. Data-heavy work (repositories, outbox, scheduling) stays in the
- * app-scoped owner; navigation, selection and filter state live here.
+ * app-scoped host; navigation, selection and filter state live here.
  */
+/**
+ * Host surface the screen-scoped ViewModels depend on instead of the concrete
+ * [com.jobradar.app.RadarViewModel]. Implemented by the app-scoped host.
+ */
+interface RadarHost {
+    val preferences: android.content.SharedPreferences
+    val store: com.jobradar.app.data.ProfileStore
+    val outbox: com.jobradar.app.data.OutboxRepository
+    var pendingApplyDraft: com.jobradar.app.data.CvDraftEntity?
+    fun <T : android.app.Application> getApplication(): T
+    fun buildAudit(review: com.jobradar.app.data.ReviewDraft, persona: com.jobradar.app.data.Persona): com.jobradar.core.audit.CvAuditResult
+    fun tailorTargetPublic(listing: com.jobradar.app.data.Listing): com.jobradar.core.tailor.TailorTarget
+    suspend fun revalidatePublic(url: String): com.jobradar.app.data.UrlCheck
+    suspend fun ensureApplicationPublic(jobId: String, initialStage: com.jobradar.core.warroom.ApplicationStage, note: String): com.jobradar.app.data.ApplicationEntity
+    suspend fun moveApplicationStagePublic(applicationId: String, nextStage: com.jobradar.core.warroom.ApplicationStage, note: String, snapshotId: String? = null): com.jobradar.app.data.ApplicationEntity?
+    suspend fun ensureAppliedPublic(application: com.jobradar.app.data.ApplicationEntity, note: String): com.jobradar.app.data.ApplicationEntity?
+    suspend fun ensureReadyToApplyPublic(application: com.jobradar.app.data.ApplicationEntity, note: String, snapshotId: String): com.jobradar.app.data.ApplicationEntity?
+    suspend fun persistOutreachSequencePublic(applied: com.jobradar.app.data.ApplicationEntity, listing: com.jobradar.app.data.Listing?)
+    suspend fun refreshWarRoomSuspend()
+    fun refreshWarRoomPublic()
+    fun triggerFollowUpNudgeNotificationPublic()
+    fun scheduleOutboxSyncPublic()
+    fun refreshFeedPublic(current: com.jobradar.app.RadarUiState): com.jobradar.app.RadarUiState
+    fun refreshLiveFeedPublic()
+    fun checkFirstMoverAlertsPublic()
+    fun transitionApplication(applicationId: String, nextStage: com.jobradar.core.warroom.ApplicationStage, note: String?)
+}
+
 abstract class RadarScreenViewModel(
     protected val shared: RadarSharedState,
-    protected val owner: RadarViewModel? = null,
+    protected val host: RadarHost? = null,
 ) : ViewModel() {
     val state: RadarUiState get() = shared.state
 
@@ -49,8 +77,8 @@ abstract class RadarScreenViewModel(
 class RadarFeedViewModel(
     shared: RadarSharedState,
     private val refresh: (RadarUiState) -> RadarUiState = { it },
-    owner: RadarViewModel? = null,
-) : RadarScreenViewModel(shared, owner) {
+    host: RadarHost? = null,
+) : RadarScreenViewModel(shared, host) {
 
     var applyLaunchAtMs: Long = 0L
     var applyReadyMarked: Boolean = false
@@ -89,7 +117,7 @@ class RadarFeedViewModel(
     fun cancelDismiss() = update { it.copy(pendingDismissId = null) }
 
     fun dismissPending(reason: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val id = state.pendingDismissId ?: return
         update {
             refresh(it.copy(
@@ -108,7 +136,7 @@ class RadarFeedViewModel(
     }
 
     fun undoDismiss() {
-        val o = owner ?: return
+        val o = host ?: return
         val undo = state.undoDismiss ?: return
         update {
             refresh(it.copy(
@@ -129,7 +157,7 @@ class RadarFeedViewModel(
     fun cancelReport() = update { it.copy(reportingJobId = null) }
 
     fun report(reason: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val id = state.reportingJobId ?: return
         update { it.copy(reportingJobId = null, reported = it.reported + id, message = "Reported · $reason") }
         viewModelScope.launch {
@@ -141,7 +169,7 @@ class RadarFeedViewModel(
     }
 
     fun checkApplyLink() {
-        val o = owner ?: return
+        val o = host ?: return
         val id = state.openJobId ?: return
         val listing = state.ranked(id)?.listing ?: return
         if (state.applyInFlight) return
@@ -165,7 +193,7 @@ class RadarFeedViewModel(
     }
 
     fun onReturnFromApply() {
-        val o = owner ?: return
+        val o = host ?: return
         val jobId = state.openJobId ?: return
         if (!state.awaitingApplyReturn) return
         val dwellMs = if (applyLaunchAtMs > 0L) System.currentTimeMillis() - applyLaunchAtMs else 0L
@@ -184,7 +212,7 @@ class RadarFeedViewModel(
     }
 
     fun completeApplication(completed: Boolean) {
-        val o = owner ?: return
+        val o = host ?: return
         val jobId = state.applyReturnPrompt ?: return
         o.pendingApplyDraft = null
         update {
@@ -223,7 +251,7 @@ class RadarFeedViewModel(
     }
 
     fun saveDraftForJob(jobId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val draft = o.pendingApplyDraft?.takeIf { it.jobId == jobId }
         if (draft == null) {
             update { it.copy(applyReturnPrompt = null, message = "Nothing to save for this application") }
@@ -251,7 +279,7 @@ class RadarFeedViewModel(
     }
 
     fun reportBrokenLink(jobId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         o.pendingApplyDraft = null
         update {
             it.copy(
@@ -269,7 +297,7 @@ class RadarFeedViewModel(
     }
 
     fun addPastedJobUrl(url: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val trimmed = url.trim()
         if (!trimmed.startsWith("http")) {
             update { it.copy(message = "Paste a valid job URL (https://...)") }
@@ -304,7 +332,7 @@ class RadarFeedViewModel(
     }
 }
 
-class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : RadarScreenViewModel(shared, owner) {
+class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarScreenViewModel(shared, host) {
     fun selectTemplate(templateId: String) = update { it.copy(selectedTemplate = templateId) }
 
     fun startFix(issueId: String) = update {
@@ -359,7 +387,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
     fun setSkillEvidence(evidence: String) = update { it.copy(skillEvidence = evidence) }
 
     fun confirmSkill(issueId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val current = state
         val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return
         val confirmation = com.jobradar.core.cvlab.SkillConfirmation(
@@ -384,7 +412,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
     }
 
     fun acceptFix(issueId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val current = state
         val issue = current.fixQueue.firstOrNull { it.id == issueId } ?: return
         val card = current.fixStates[issueId] ?: com.jobradar.app.data.FixCardState()
@@ -422,7 +450,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
     }
 
     private fun applyAcceptedFix(issue: com.jobradar.core.cvlab.FixIssue, card: com.jobradar.app.data.FixCardState, proposal: com.jobradar.core.cvlab.FixProposal) {
-        val o = owner ?: return
+        val o = host ?: return
         if (proposal.text == null) {
             update {
                 it.copy(
@@ -498,7 +526,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
             return
         }
 
-        val target = owner!!.tailorTargetPublic(listing)
+        val target = host!!.tailorTargetPublic(listing)
         val variant = TailoringEngine.tailor(
             profileName = profile.fullName,
             bullets = profile.bullets,
@@ -559,9 +587,9 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         // unauthenticated call simply keeps that local draft.
         if (current.apiAuthToken.isNotBlank()) {
             viewModelScope.launch {
-                val allowHttp = CvImportClient.isDebuggable(owner!!.getApplication<android.app.Application>())
+                val allowHttp = CvImportClient.isDebuggable(host!!.getApplication<android.app.Application>())
                 val remote = RemoteRadarClient.tailor(
-                    preferences = owner!!.preferences,
+                    preferences = host!!.preferences,
                     jobId = jobId,
                     jobDescription = listing.description,
                     masterFacts = profile.bullets,
@@ -572,18 +600,18 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val application = owner!!.ensureApplicationPublic(
+                val application = host!!.ensureApplicationPublic(
                     jobId = jobId,
                     initialStage = ApplicationStage.SHORTLISTED,
                     note = "Opened Sniper review",
                 )
-                owner!!.moveApplicationStagePublic(
+                host!!.moveApplicationStagePublic(
                     applicationId = application.applicationId,
                     nextStage = ApplicationStage.CV_DRAFT,
                     note = "Sniper CV draft opened",
                 )
             }
-            owner!!.refreshWarRoomSuspend()
+            host!!.refreshWarRoomSuspend()
         }
     }
 
@@ -759,7 +787,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
             profileName = profile.fullName,
             bullets = profile.bullets,
             skills = profile.skills,
-            target = owner!!.tailorTargetPublic(listing),
+            target = host!!.tailorTargetPublic(listing),
             tone = tone,
         )
         update {
@@ -789,7 +817,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
         val template = AtsTemplateStudio.template(sniper.templateId)
-        val context = owner!!.getApplication<android.app.Application>()
+        val context = host!!.getApplication<android.app.Application>()
         val cvFile = PdfExport.pendingCv(
             context = context,
             profile = profile,
@@ -817,9 +845,9 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         val resume = buildResume(profile, sniper)
         val employer = current.ranked(sniper.jobId)?.listing?.employer.orEmpty()
         viewModelScope.launch {
-            val allowHttp = CvImportClient.isDebuggable(owner!!.getApplication<android.app.Application>())
+            val allowHttp = CvImportClient.isDebuggable(host!!.getApplication<android.app.Application>())
             val remoteCv = withContext(Dispatchers.IO) {
-                RemoteRadarClient.cvPdf(owner!!.preferences, resume, sniper.templateId, allowHttp)
+                RemoteRadarClient.cvPdf(host!!.preferences, resume, sniper.templateId, allowHttp)
             }
             if (remoteCv is RemoteOutcome.Ok) {
                 val file = withContext(Dispatchers.IO) {
@@ -833,7 +861,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
             }
             val remoteCover = withContext(Dispatchers.IO) {
                 RemoteRadarClient.coverPdf(
-                    preferences = owner!!.preferences,
+                    preferences = host!!.preferences,
                     fullName = profile.fullName,
                     company = employer,
                     role = sniper.jobTitle,
@@ -855,7 +883,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
     }
 
     private fun writePreviewPdf(name: String, bytes: ByteArray): File {
-        val dir = File(owner!!.getApplication<android.app.Application>().filesDir, "preview").apply { mkdirs() }
+        val dir = File(host!!.getApplication<android.app.Application>().filesDir, "preview").apply { mkdirs() }
         return File(dir, name).apply { writeBytes(bytes) }
     }
 
@@ -929,7 +957,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         val current = state
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
-        val context = owner!!.getApplication<android.app.Application>()
+        val context = host!!.getApplication<android.app.Application>()
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
                 PdfExport.exportCv(
@@ -953,7 +981,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
                 fileName = file.name,
                 jobId = sniper.jobId,
             )
-            withContext(Dispatchers.IO) { owner!!.store.addExport(record) }
+            withContext(Dispatchers.IO) { host!!.store.addExport(record) }
             update {
                 it.copy(
                     exports = listOf(record.summary()) + it.exports,
@@ -967,7 +995,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         val current = state
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
-        val context = owner!!.getApplication<android.app.Application>()
+        val context = host!!.getApplication<android.app.Application>()
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
                 PdfExport.exportCv(
@@ -999,7 +1027,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
     fun shareCvLab() {
         val profile = state.profile ?: return
         val audit = state.audit
-        val context = owner!!.getApplication<android.app.Application>()
+        val context = host!!.getApplication<android.app.Application>()
         val template = AtsTemplateStudio.template(state.selectedTemplate)
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
@@ -1031,7 +1059,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         val current = state
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
-        val context = owner!!.getApplication<android.app.Application>()
+        val context = host!!.getApplication<android.app.Application>()
         viewModelScope.launch {
             val file = withContext(Dispatchers.IO) {
                 PdfExport.exportCover(
@@ -1053,7 +1081,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
                 fileName = file.name,
                 jobId = sniper.jobId,
             )
-            withContext(Dispatchers.IO) { owner!!.store.addExport(record) }
+            withContext(Dispatchers.IO) { host!!.store.addExport(record) }
             update {
                 it.copy(
                     exports = listOf(record.summary()) + it.exports,
@@ -1074,7 +1102,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
         if (current.applyInFlight) return
         update { it.copy(applyInFlight = true, urlCheck = null) }
         viewModelScope.launch {
-            val check = owner!!.revalidatePublic(listing.applyUrl)
+            val check = host!!.revalidatePublic(listing.applyUrl)
             if (!check.ok) {
                 update {
                     it.copy(
@@ -1107,7 +1135,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
                 coverText = coverText,
                 createdAt = System.currentTimeMillis(),
             )
-            owner!!.pendingApplyDraft = CvDraftEntity(
+            host!!.pendingApplyDraft = CvDraftEntity(
                 jobId = sniper.jobId,
                 jobTitle = sniper.jobTitle,
                 jobVersion = sniper.jobVersion,
@@ -1119,20 +1147,20 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
                 createdAt = System.currentTimeMillis(),
             )
             withContext(Dispatchers.IO) {
-                owner!!.store.saveSnapshot(snapshot)
-                owner!!.store.deleteDraft(sniper.jobId)
-                val application = owner!!.ensureApplicationPublic(
+                host!!.store.saveSnapshot(snapshot)
+                host!!.store.deleteDraft(sniper.jobId)
+                val application = host!!.ensureApplicationPublic(
                     jobId = sniper.jobId,
                     initialStage = ApplicationStage.CV_DRAFT,
                     note = "Approved tailored application",
                 )
-                owner!!.ensureReadyToApplyPublic(
+                host!!.ensureReadyToApplyPublic(
                     application = application,
                     note = "CV r${sniper.cvRevision} and cover r${sniper.coverRevision} frozen",
                     snapshotId = snapshot.snapshotId,
                 )
             }
-            owner!!.refreshWarRoomSuspend()
+            host!!.refreshWarRoomSuspend()
             update {
                 it.copy(
                     applyInFlight = false,
@@ -1165,7 +1193,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
             createdAt = System.currentTimeMillis(),
         )
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { owner!!.store.saveDraft(entity) }
+            withContext(Dispatchers.IO) { host!!.store.saveDraft(entity) }
             update {
                 it.copy(
                     drafts = it.drafts + (sniper.jobId to com.jobradar.app.data.CvDraftInfo(sniper.jobId, ranked.listing.title, sniper.fitAfter, entity.createdAt, "{}")),
@@ -1201,7 +1229,7 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
             createdAt = System.currentTimeMillis(),
         )
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { owner!!.store.saveDraft(draft) }
+            withContext(Dispatchers.IO) { host!!.store.saveDraft(draft) }
         }
         update {
             it.copy(
@@ -1235,13 +1263,13 @@ class CvLabViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : 
     fun discardDraft(jobId: String) {
         update { it.copy(drafts = it.drafts - jobId) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { owner!!.store.deleteDraft(jobId) }
+            withContext(Dispatchers.IO) { host!!.store.deleteDraft(jobId) }
         }
     }
 
 }
 
-class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : RadarScreenViewModel(shared, owner) {
+class WarRoomViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarScreenViewModel(shared, host) {
     fun selectApplication(
         applicationId: String,
         tab: WarRoomDetailTab = WarRoomDetailTab.STAGE,
@@ -1261,7 +1289,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun openWarRoom() {
-        val o = owner ?: return
+        val o = host ?: return
         update { it.copy(tab = com.jobradar.app.data.RadarTab.WAR_ROOM) }
         viewModelScope.launch {
             o.refreshWarRoomSuspend()
@@ -1271,7 +1299,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun transitionApplication(applicationId: String, nextStage: com.jobradar.core.warroom.ApplicationStage, note: String?) {
-        val o = owner ?: return
+        val o = host ?: return
         viewModelScope.launch {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 o.moveApplicationStagePublic(
@@ -1286,7 +1314,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun setEmailIntelEnabled(enabled: Boolean) {
-        val o = owner ?: return
+        val o = host ?: return
         o.preferences.edit().putBoolean("email_intel", enabled).apply()
         update { it.copy(emailIntelEnabled = enabled) }
     }
@@ -1300,7 +1328,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
         catchAllDomain: Boolean,
         sourceNote: String,
     ) {
-        val o = owner ?: return
+        val o = host ?: return
         if (applicationId.isBlank() || email.isBlank()) {
             update { it.copy(message = "A contact needs an application and an email address") }
             return
@@ -1333,7 +1361,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
         contactName: String,
         contactRole: String,
     ) {
-        val o = owner ?: return
+        val o = host ?: return
         val application = state.application(applicationId) ?: return
         if (state.apiAuthToken.isBlank()) {
             update { it.copy(message = "Sign in to reveal the hiring team.") }
@@ -1391,7 +1419,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
         subjectSummary: String,
         kind: String,
     ) {
-        val o = owner ?: return
+        val o = host ?: return
         if (!state.emailIntelEnabled || applicationId.isBlank()) return
         val normalizedKind = kind.trim().uppercase().ifBlank { "UNKNOWN" }
         val suggested = suggestedStageForSignal(normalizedKind)
@@ -1429,7 +1457,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun confirmInboxSignalStage(signalId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         viewModelScope.launch {
             val signal = withContext(kotlinx.coroutines.Dispatchers.IO) { o.store.inboxSignalById(signalId) } ?: return@launch
             if (signal.status != com.jobradar.app.data.InboxSignalStatus.PENDING) return@launch
@@ -1449,7 +1477,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun dismissInboxSignal(signalId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         viewModelScope.launch {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val signal = o.store.inboxSignalById(signalId) ?: return@withContext
@@ -1460,7 +1488,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun saveApplicationNotes(applicationId: String, notes: String) {
-        val o = owner ?: return
+        val o = host ?: return
         viewModelScope.launch {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val current = o.store.applicationById(applicationId) ?: return@withContext
@@ -1477,7 +1505,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun updateOutreachDraft(draftId: String, subject: String, body: String, status: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val safeStatus = status.trim().uppercase()
             .takeIf { it in setOf("DRAFT", "SENT", "SKIPPED") }
             ?: "DRAFT"
@@ -1498,7 +1526,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 
     fun generateInterviewPrep(applicationId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val application = state.application(applicationId) ?: return
         val profile = state.profile ?: return
         val listing = state.ranked(application.jobId)?.listing
@@ -1566,7 +1594,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
         notes: String,
         outcome: String,
     ) {
-        val o = owner ?: return
+        val o = host ?: return
         viewModelScope.launch {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val existing = o.store.interviewNotes(applicationId).firstOrNull()
@@ -1595,7 +1623,7 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
         notes: String,
         decision: String,
     ) {
-        val o = owner ?: return
+        val o = host ?: return
         val safeDecision = decision.trim().uppercase().takeIf {
             it in setOf(
                 com.jobradar.app.data.OfferDecision.PENDING.name,
@@ -1625,29 +1653,29 @@ class WarRoomViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) 
     }
 }
 
-class IntelViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : RadarScreenViewModel(shared, owner) {
+class IntelViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarScreenViewModel(shared, host) {
     fun openTab() = update { it.copy(tab = RadarTab.INTEL) }
 }
 
-class AuthSettingsViewModel(shared: RadarSharedState, owner: RadarViewModel? = null) : RadarScreenViewModel(shared, owner) {
+class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarScreenViewModel(shared, host) {
     fun openSettings() = update { it.copy(showSettings = true) }
 
     fun closeSettings() = update { it.copy(showSettings = false) }
 
     fun setTheme(theme: com.jobradar.app.ThemeChoice) {
-        val o = owner ?: return
+        val o = host ?: return
         o.preferences.edit().putBoolean("oled", theme == com.jobradar.app.ThemeChoice.OLED_DARK).apply()
         update { it.copy(theme = theme) }
     }
 
     fun setFontScale(scale: Float) {
         val clamped = scale.coerceIn(0.85f, 1.3f)
-        owner?.preferences?.edit()?.putFloat("font_scale", clamped)?.apply()
+        host?.preferences?.edit()?.putFloat("font_scale", clamped)?.apply()
         update { it.copy(fontScale = clamped) }
     }
 
     fun setTimezone(zoneId: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val resolved = com.jobradar.app.RadarNotifications.zoneOf(zoneId).id
         if (resolved == state.timezone) return
         o.preferences.edit().putString("timezone", resolved).apply()
@@ -1665,7 +1693,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, owner: RadarViewModel? = n
     }
 
     fun setApiBaseUrl(value: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val candidate = value.trim().trimEnd('/')
         val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
         val valid = runCatching { java.net.URL(candidate) }.getOrNull()
@@ -1687,7 +1715,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, owner: RadarViewModel? = n
     }
 
     fun setApiAuthToken(token: String) {
-        val o = owner ?: return
+        val o = host ?: return
         val clean = token.trim()
         o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, clean).apply()
         update {
@@ -1700,7 +1728,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, owner: RadarViewModel? = n
     }
 
     fun verifyPlayBilling(purchaseToken: String) {
-        val o = owner ?: return
+        val o = host ?: return
         viewModelScope.launch {
             val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
                 com.jobradar.app.data.AuthClient.verifyPlayPurchase(o.preferences, purchaseToken, com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication()))
@@ -1710,7 +1738,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, owner: RadarViewModel? = n
     }
 
     fun continueWithGoogle(activity: android.app.Activity?) {
-        val o = owner ?: return
+        val o = host ?: return
         if (activity == null) {
             update { it.copy(message = "Google Sign-In needs a foreground activity.") }
             return
@@ -1744,11 +1772,11 @@ class AuthSettingsViewModel(shared: RadarSharedState, owner: RadarViewModel? = n
 class RadarViewModelGraph(
     val shared: RadarSharedState,
     refresh: (RadarUiState) -> RadarUiState = { it },
-    owner: RadarViewModel? = null,
+    host: RadarHost? = null,
 ) {
-    val feed = RadarFeedViewModel(shared, refresh, owner)
-    val cvLab = CvLabViewModel(shared, owner)
-    val warRoom = WarRoomViewModel(shared, owner)
-    val intel = IntelViewModel(shared, owner)
-    val authSettings = AuthSettingsViewModel(shared, owner)
+    val feed = RadarFeedViewModel(shared, refresh, host)
+    val cvLab = CvLabViewModel(shared, host)
+    val warRoom = WarRoomViewModel(shared, host)
+    val intel = IntelViewModel(shared, host)
+    val authSettings = AuthSettingsViewModel(shared, host)
 }
