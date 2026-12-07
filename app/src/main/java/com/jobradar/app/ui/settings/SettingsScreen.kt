@@ -34,13 +34,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.jobradar.app.RadarNotifications
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.ui.theme.LocalRadarColors
+
+private val COMMON_TIMEZONES = listOf(
+    "UTC", "Europe/Berlin", "Europe/London", "Europe/Lisbon", "America/New_York",
+    "America/Chicago", "America/Los_Angeles", "America/Sao_Paulo", "Asia/Kolkata",
+    "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney", "Africa/Johannesburg",
+)
+
+/** Compact, searchable IANA zone list; blank query shows the current zone first. */
+private fun timezoneMatches(current: String, query: String): List<String> {
+    val available = java.time.ZoneId.getAvailableZoneIds()
+    val trimmed = query.trim()
+    if (trimmed.isBlank()) {
+        return (listOf(current) + COMMON_TIMEZONES).filter { it in available }.distinct().take(5)
+    }
+    return available.asSequence()
+        .filter { it.contains(trimmed, ignoreCase = true) }
+        .sorted()
+        .take(6)
+        .toList()
+}
 
 @Composable
 fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
@@ -50,7 +72,9 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
     var apiToken by remember(state.apiAuthToken) { mutableStateOf(state.apiAuthToken) }
     var boardSlug by remember { mutableStateOf("") }
+    var timezoneQuery by remember { mutableStateOf("") }
     val onboarding = state.onboarding
+    val activity = LocalContext.current as? android.app.Activity
 
     BackHandler { vm.closeSettings() }
 
@@ -100,6 +124,33 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     )
                 }
 
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Timezone", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Quiet hours and follow-up nudges use this IANA zone: " +
+                            RadarNotifications.quietHoursLabel(state.timezone),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                    OutlinedTextField(
+                        value = timezoneQuery,
+                        onValueChange = { timezoneQuery = it },
+                        label = { Text("Search IANA zones") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    timezoneMatches(state.timezone, timezoneQuery).forEach { zone ->
+                        FilterChip(
+                            selected = zone == state.timezone,
+                            onClick = { vm.setTimezone(zone) },
+                            label = { Text(zone) },
+                        )
+                    }
+                    TextButton(onClick = { vm.setTimezone(java.time.ZoneId.systemDefault().id) }) {
+                        Text("Use device zone (${java.time.ZoneId.systemDefault().id})")
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth()) {
                         Text("Type scale", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -139,6 +190,9 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { vm.setApiAuthToken(apiToken) }) { Text("Save token") }
+                        OutlinedButton(onClick = {
+                            vm.continueWithGoogle(activity)
+                        }) { Text("Continue with Google") }
                     }
                     Text(
                         "Release builds only accept an https:// base URL; debug builds also allow http. " +

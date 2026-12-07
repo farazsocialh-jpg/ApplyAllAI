@@ -1,6 +1,7 @@
 package com.jobradar.app
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -33,6 +34,7 @@ import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.FixCardState
+import com.jobradar.app.data.GoogleSignIn
 import com.jobradar.app.data.HiringContactEntity
 import com.jobradar.app.data.InboxSignalEntity
 import com.jobradar.app.data.InboxSignalStatus
@@ -53,6 +55,8 @@ import com.jobradar.app.data.ProfileStore
 import com.jobradar.app.data.RadarDatabase
 import com.jobradar.app.data.RadarRanker
 import com.jobradar.app.data.RadarTab
+import com.jobradar.app.data.RemoteOutcome
+import com.jobradar.app.data.RemoteRadarClient
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.data.RestoredState
 import com.jobradar.app.data.ReviewCodec
@@ -115,7 +119,9 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.YearMonth
+import java.time.Instant
 import java.util.Calendar
+import java.util.TimeZone
 import java.util.UUID
 
 enum class Stage { ONBOARDING, RADAR }
@@ -293,6 +299,8 @@ data class RadarUiState(
     val fontScale: Float = 1f,
     val apiBaseUrl: String = CvImportClient.DEFAULT_BASE_URL,
     val apiAuthToken: String = "",
+    /** IANA zone id used for Quiet Hours and War Room follow-up scheduling. */
+    val timezone: String = TimeZone.getDefault().id,
     val liveListings: List<Listing> = emptyList(),
     val discoveryInFlight: Boolean = false,
     val onboarding: OnboardingDraft = OnboardingDraft(),
@@ -401,6 +409,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     // once init has completed.
     private var outboxRef: OutboxRepository? = null
     private var storeRef: ProfileStore? = null
+    private var databaseRef: RadarDatabase? = null
     private val outbox: OutboxRepository
         get() = checkNotNull(outboxRef) { "Database is not ready yet" }
     private val store: ProfileStore
@@ -420,6 +429,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             fontScale = preferences.getFloat("font_scale", 1f),
             apiBaseUrl = CvImportClient.baseUrl(preferences),
             apiAuthToken = CvImportClient.authToken(preferences),
+            timezone = preferences.getString("timezone", null)?.takeIf { it.isNotBlank() }
+                ?: TimeZone.getDefault().id,
             emailIntelEnabled = preferences.getBoolean("email_intel", false),
             onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
                 notifications = notificationOptIn,
@@ -445,6 +456,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return@launch
             }
+            databaseRef = database
             outboxRef = OutboxRepository(database.outboxDao())
             storeRef = ProfileStore(database)
             val feedback = outbox.loadFeedback()
@@ -1708,6 +1720,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
         }
+        // Live tailoring: the backend ranks verified profile facts against the
+        // posting. The local engine above is already on screen, so an offline or
+        // unauthenticated call simply keeps that local draft.
+        if (current.apiAuthToken.isNotBlank()) {
+            viewModelScope.launch {
+                val allowHttp = CvImportClient.isDebuggable(getApplication())
+                val remote = RemoteRadarClient.tailor(
+                    preferences = preferences,
+                    jobId = jobId,
+                    jobDescription = listing.description,
+                    masterFacts = profile.bullets,
+                    allowHttp = allowHttp,
+                )
+                if (remote is RemoteOutcome.Ok) applyRemoteTailor(jobId, remote.value)
+            }
+        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 val application = ensureApplication(
@@ -1722,6 +1750,42 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             refreshWarRoom()
+        }
+    }
+
+    /**
+     * Map the backend's fact ranking onto the existing review model: bullets are
+     * ordered by job-description overlap and the unmatched keyword hits become
+     * suggested skills. Anything the service could not support becomes a
+     * Fact-Diff question instead of output.
+     */
+    private fun applyRemoteTailor(jobId: String, remote: com.jobradar.app.data.RemoteTailor) {
+        if (remote.bulletOrder.isEmpty()) return
+        update { current ->
+            val active = current.sniper ?: return@update current
+            if (active.jobId != jobId) return@update current
+            val byIndex = active.bullets.associateBy { it.sourceIndex }
+            val ordered = remote.bulletOrder.mapNotNull { byIndex[it] } +
+                active.bullets.filter { it.sourceIndex !in remote.bulletOrder }
+            val originalOrder = active.bullets.map { it.sourceIndex }.sorted()
+            val reorders = remote.bulletOrder.mapIndexedNotNull { position, sourceIndex ->
+                val from = originalOrder.indexOf(sourceIndex)
+                if (from < 0 || from == position) null else SniperReorderState(
+                    sourceIndex = sourceIndex,
+                    fromPosition = from,
+                    toPosition = position,
+                    decision = ReviewDecision.KEEP,
+                )
+            }
+            current.copy(
+                sniper = active.copy(
+                    bullets = ordered,
+                    reorders = reorders,
+                    emphasizedSkills = (active.emphasizedSkills + remote.matchedKeywords)
+                        .distinct().take(12),
+                    questions = (active.questions + remote.questions).distinct(),
+                ),
+            )
         }
     }
 
@@ -1878,7 +1942,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSniperTemplate(templateId: String) = mutateSniper { it.copy(templateId = templateId) }
 
-    /** Regenerate the exact pending CV + Cover Letter PDFs that the PDF Preview tab shows. */
+    /**
+     * Regenerate the exact pending CV + Cover Letter PDFs shown in the PDF tab.
+     *
+     * The local PdfExport render is written first; when the caller is signed in
+     * the server Typst compile replaces it, and any timeout, offline state or
+     * unavailable Typst binary leaves the local bytes in place.
+     */
     fun regenerateSniperPdf() {
         val current = state
         val sniper = current.sniper ?: return
@@ -1907,6 +1977,117 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             val active = it.sniper ?: return@update it
             it.copy(sniper = active.copy(cvPdfPath = cvFile.absolutePath, coverPdfPath = coverFile.absolutePath))
         }
+
+        if (current.apiAuthToken.isBlank()) return
+        val resume = buildResume(profile, sniper)
+        val employer = current.ranked(sniper.jobId)?.listing?.employer.orEmpty()
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val remoteCv = withContext(Dispatchers.IO) {
+                RemoteRadarClient.cvPdf(preferences, resume, sniper.templateId, allowHttp)
+            }
+            if (remoteCv is RemoteOutcome.Ok) {
+                val file = withContext(Dispatchers.IO) {
+                    writePreviewPdf("pending-cv-${sniper.jobId}-server.pdf", remoteCv.value)
+                }
+                update { cur ->
+                    val active = cur.sniper ?: return@update cur
+                    if (active.jobId != sniper.jobId) return@update cur
+                    cur.copy(sniper = active.copy(cvPdfPath = file.absolutePath))
+                }
+            }
+            val remoteCover = withContext(Dispatchers.IO) {
+                RemoteRadarClient.coverPdf(
+                    preferences = preferences,
+                    fullName = profile.fullName,
+                    company = employer,
+                    role = sniper.jobTitle,
+                    paragraphs = SniperContent.coverLetter(sniper),
+                    allowHttp = allowHttp,
+                )
+            }
+            if (remoteCover is RemoteOutcome.Ok) {
+                val file = withContext(Dispatchers.IO) {
+                    writePreviewPdf("pending-cover-${sniper.jobId}-server.pdf", remoteCover.value)
+                }
+                update { cur ->
+                    val active = cur.sniper ?: return@update cur
+                    if (active.jobId != sniper.jobId) return@update cur
+                    cur.copy(sniper = active.copy(coverPdfPath = file.absolutePath))
+                }
+            }
+        }
+    }
+
+    private fun writePreviewPdf(name: String, bytes: ByteArray): File {
+        val dir = File(getApplication<Application>().filesDir, "preview").apply { mkdirs() }
+        return File(dir, name).apply { writeBytes(bytes) }
+    }
+
+    /** The server's ResumeDocument contract, built from the reviewed profile. */
+    private fun buildResume(profile: Profile, sniper: SniperState): JsonObject = buildJsonObject {
+        put("full_name", profile.fullName)
+        put("headline", profile.persona.targetTitles.firstOrNull().orEmpty())
+        put("location", profile.location)
+        put("email", profile.contactEmail)
+        put("phone", profile.phone)
+        put("summary", SniperContent.summary(sniper))
+        val skills = SniperContent.skills(sniper).ifEmpty { profile.skills }
+        put("skills", JsonArray(skills.map { JsonPrimitive(it) }))
+        val sniperBullets = SniperContent.bullets(sniper)
+        put(
+            "experience",
+            buildJsonArray {
+                val experiences = profile.experiences
+                if (experiences.isEmpty()) {
+                    if (sniperBullets.isNotEmpty()) {
+                        add(
+                            buildJsonObject {
+                                put("title", "Experience")
+                                put("company", "")
+                                put("period", "")
+                                put("bullets", JsonArray(sniperBullets.map { JsonPrimitive(it) }))
+                            },
+                        )
+                    }
+                } else {
+                    experiences.forEachIndexed { index, entry ->
+                        val bullets = entry.bullets.ifEmpty {
+                            if (index == 0) sniperBullets else emptyList()
+                        }
+                        add(
+                            buildJsonObject {
+                                put("title", entry.title)
+                                put("company", entry.employer)
+                                put(
+                                    "period",
+                                    listOf(entry.startYm, entry.endYm.ifBlank { "Present" })
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" – "),
+                                )
+                                put("bullets", JsonArray(bullets.map { JsonPrimitive(it) }))
+                            },
+                        )
+                    }
+                }
+            },
+        )
+        put(
+            "education",
+            buildJsonArray {
+                profile.education.forEach { entry ->
+                    add(
+                        buildJsonObject {
+                            put("degree", entry.credential)
+                            put("school", entry.institution)
+                            put("year", entry.endYm)
+                        },
+                    )
+                }
+            },
+        )
+        put("certifications", JsonArray(profile.certifications.map { JsonPrimitive(it) }))
+        put("languages", JsonArray(profile.languages.map { JsonPrimitive(it) }))
     }
 
     fun downloadSniperCv() {
@@ -2298,6 +2479,68 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Live Inside Track research: the backend classifies the contact and infers
+     * a pattern email from the company domain. Nothing is upgraded beyond the
+     * verification level the service reports.
+     */
+    fun revealHiringTeam(
+        applicationId: String,
+        companyDomain: String,
+        contactName: String,
+        contactRole: String,
+    ) {
+        val application = state.application(applicationId) ?: return
+        if (state.apiAuthToken.isBlank()) {
+            update { it.copy(message = "Sign in to reveal the hiring team.") }
+            return
+        }
+        if (companyDomain.isBlank()) {
+            update { it.copy(message = "Enter the company domain, e.g. acme.com") }
+            return
+        }
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val result = RemoteRadarClient.research(
+                preferences = preferences,
+                jobId = application.jobId,
+                companyDomain = companyDomain,
+                contactName = contactName,
+                contactRole = contactRole,
+                allowHttp = allowHttp,
+            )
+            when (result) {
+                is RemoteOutcome.Ok -> {
+                    val contact = result.value
+                    val verification = when (contact.verification.lowercase()) {
+                        "public_verified" -> ContactVerification.PUBLIC_VERIFIED
+                        "pattern_inferred" -> ContactVerification.PATTERN_INFERRED
+                        "smtp_deliverable" -> ContactVerification.SMTP_DELIVERABLE
+                        else -> ContactVerification.UNKNOWN
+                    }
+                    withContext(Dispatchers.IO) {
+                        store.saveHiringContact(
+                            HiringContactEntity(
+                                contactId = contact.contactId.ifBlank { UUID.randomUUID().toString() },
+                                applicationId = applicationId,
+                                name = contact.name,
+                                roleTitle = contact.roleTitle,
+                                email = contact.email.lowercase(),
+                                verification = verification,
+                                catchAllDomain = contact.catchAllDomain,
+                                sourceNote = contact.sourceNote,
+                                createdAt = System.currentTimeMillis(),
+                            ),
+                        )
+                    }
+                    refreshWarRoom()
+                    update { it.copy(message = "Inside Track verified ${contact.email}") }
+                }
+                is RemoteOutcome.Error -> update { it.copy(message = result.message) }
+            }
+        }
+    }
+
     /** Inbox intelligence is opt-in; the preference and the toggle move together. */
     fun setEmailIntelEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("email_intel", enabled).apply()
@@ -2527,7 +2770,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
             preferences.getBoolean("notifications", false)
         if (!enabled) return
         val threshold = state.onboarding.firstMoverThreshold.coerceIn(0.70f, 0.95f)
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val hour = RadarNotifications.hourOfDay(state.timezone)
         val alert = state.feed
             .asSequence()
             .filter { it.listing.postedHoursAgo <= 24.0 && it.score.eligible }
@@ -2576,6 +2819,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
     fun triggerFollowUpNudgeNotification() {        val enabled = state.onboarding.notifications ||
             preferences.getBoolean("notifications", false)
         if (!enabled || state.dueFollowUps.isEmpty()) return
+        // War Room nudges follow the same Quiet Hours window as First-Mover alerts.
+        if (RadarNotifications.isQuietHours(state.onboarding.quietHours, state.timezone)) return
         val context = getApplication<Application>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -2863,6 +3108,62 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
         update { it.copy(fontScale = clamped) }
     }
 
+    /**
+     * IANA timezone for Quiet Hours and follow-up scheduling. It is persisted
+     * locally first and mirrored to the backend when the caller is signed in;
+     * the local value always wins, so an unsupported server key is harmless.
+     */
+    fun setTimezone(zoneId: String) {
+        val resolved = RadarNotifications.zoneOf(zoneId).id
+        if (resolved == state.timezone) return
+        preferences.edit().putString("timezone", resolved).apply()
+        update { it.copy(timezone = resolved, message = "Quiet hours use $resolved") }
+        if (state.apiAuthToken.isBlank()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                RemoteRadarClient.patchPreferences(
+                    preferences = preferences,
+                    patch = buildJsonObject { put("timezone", resolved) },
+                    allowHttp = CvImportClient.isDebuggable(getApplication()),
+                )
+            }
+        }
+    }
+
+    /**
+     * AndroidX Credential Manager Google Sign-In. The returned Google ID token is
+     * exchanged by [AuthClient.google] for the same backend tokens the
+     * email/password flow issues.
+     */
+    fun continueWithGoogle(activity: Activity?) {
+        if (activity == null) {
+            update { it.copy(message = "Google Sign-In needs a foreground activity.") }
+            return
+        }
+        val clientId = getApplication<Application>()
+            .getString(R.string.google_server_client_id).trim()
+        if (clientId.isBlank()) {
+            update { it.copy(message = "Google Sign-In is not configured for this build.") }
+            return
+        }
+        viewModelScope.launch {
+            val idToken = runCatching { GoogleSignIn.idToken(activity, clientId) }.getOrNull()
+            if (idToken.isNullOrBlank()) {
+                update { it.copy(message = "Google Sign-In was cancelled.") }
+                return@launch
+            }
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            when (val result = com.jobradar.app.data.AuthClient.google(preferences, idToken, allowHttp)) {
+                is com.jobradar.app.data.AuthResult.Success -> {
+                    scheduleOutboxSync()
+                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google") }
+                    refreshLiveFeed()
+                }
+                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = result.error) }
+            }
+        }
+    }
+
     /** Backend base URL for CV import; only http(s) origins are accepted. */
     fun setApiBaseUrl(value: String) {
         val candidate = value.trim().trimEnd('/')
@@ -3107,8 +3408,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteEverything() {
         pendingApplyDraft = null
+        val app = getApplication<Application>()
         val token = CvImportClient.authToken(preferences)
-        androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("outbox_sync")
+        androidx.work.WorkManager.getInstance(app).cancelUniqueWork("outbox_sync")
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 if (token.isNotBlank()) {
@@ -3126,15 +3428,23 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                         connection.disconnect()
                     }
                 }
-                store.clearAll()
-                outbox.clear()
+                // Each store is wiped independently. A database that is locked
+                // or unavailable must never leave the auth token, outbox or
+                // exported PDFs behind.
+                runCatching { storeRef?.clearAll() }
+                runCatching { outboxRef?.clear() }
                 listOf("exports", "preview").forEach { name ->
-                    File(getApplication<Application>().filesDir, name).deleteRecursively()
+                    runCatching { File(app.filesDir, name).deleteRecursively() }
                 }
-                File(getApplication<Application>().filesDir, "radar-export.json").delete()
-                DbKeyStore.delete(getApplication())
+                runCatching { File(app.filesDir, "radar-export.json").delete() }
+                runCatching { databaseRef?.close() }
+                databaseRef = null
+                storeRef = null
+                outboxRef = null
+                runCatching { DbKeyStore.delete(app) }
+                runCatching { app.deleteDatabase("radar.db") }
             }
-            androidx.work.WorkManager.getInstance(getApplication()).cancelUniqueWork("outbox_sync")
+            androidx.work.WorkManager.getInstance(app).cancelUniqueWork("outbox_sync")
             preferences.edit().clear().apply()
             update {
                 RadarUiState(
@@ -3144,6 +3454,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application) {
                     // keeps the old theme while the next launch reverts.
                     theme = ThemeChoice.SWISS_LIGHT,
                     fontScale = 1f,
+                    timezone = TimeZone.getDefault().id,
                     message = "All local data deleted · profile versions, drafts and exports included",
                 )
             }
