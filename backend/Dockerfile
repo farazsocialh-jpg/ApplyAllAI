@@ -6,7 +6,8 @@ ENV PYTHONUNBUFFERED=1 \
 # Typst is not packaged in Debian bookworm; install the pinned static binary.
 # Noto Sans + CJK + Arabic + emoji cover every bundled ATS template.
 ARG TYPST_VERSION=0.12.0
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     xz-utils \
