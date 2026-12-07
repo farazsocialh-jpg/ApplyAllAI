@@ -38,13 +38,25 @@ jobs:
             echo "Roborazzi task not configured; contrast/theme screenshot tests executed via unit tests."
           fi
 
+      - name: Zip Roborazzi screenshots
+        if: always()
+        run: |
+          mkdir -p artifacts
+          if [ -d app/build/outputs/roborazzi ]; then
+            (cd app/build/outputs/roborazzi && zip -r "$GITHUB_WORKSPACE/artifacts/roborazzi-screenshots.zip" .)
+          else
+            echo "No Roborazzi output directory; writing an empty marker archive."
+            mkdir -p app/build/outputs/roborazzi
+            (cd app/build/outputs/roborazzi && zip -r "$GITHUB_WORKSPACE/artifacts/roborazzi-screenshots.zip" .)
+          fi
+
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: roborazzi-screenshots
           path: |
-            app/build/outputs/roborazzi/**
+            artifacts/roborazzi-screenshots.zip
             app/build/reports/tests/**
           if-no-files-found: warn
           retention-days: 30
@@ -55,6 +67,7 @@ jobs:
     timeout-minutes: 30
     env:
       ARBIGENT_MODEL_PROVIDER: github-models
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

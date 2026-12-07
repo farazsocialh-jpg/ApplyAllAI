@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -110,13 +111,13 @@ fun RadarApp(vm: RadarViewModel) {
             insideTrackOpen -> RadarBackState.INSIDE_TRACK
             state.showSettings -> RadarBackState.SETTINGS
             state.sniper != null -> RadarBackState.SNIPER_REVIEW
+            state.deepLinkJobId != null && state.deepLinkJobId == state.openJobId -> RadarBackState.DEEP_LINK
             state.openJobId != null -> RadarBackState.JOB_DETAIL
             hasDraftBanner -> RadarBackState.DRAFT_BANNER
             state.tab == RadarTab.CV_LAB -> RadarBackState.CV_LAB
             state.tab == RadarTab.WAR_ROOM -> RadarBackState.WAR_ROOM
             state.tab == RadarTab.INTEL -> RadarBackState.INTEL
             state.mode == FeedMode.FOCUS_DECK -> RadarBackState.FOCUS_DECK
-            state.openJobId != null && false -> RadarBackState.DEEP_LINK
             else -> RadarBackState.RADAR_ROOT
         }
 
@@ -142,18 +143,33 @@ fun RadarApp(vm: RadarViewModel) {
         }
 
         // 12-state predictive back (API 33+) with dispatcher fallback (API 26-32).
+        var backProgress by remember { mutableStateOf(0f) }
         androidx.activity.compose.PredictiveBackHandler(enabled = state.stage == Stage.RADAR) { progress ->
             try {
-                progress.collect { /* consume predictive back gesture; act on completion */ }
+                progress.collect { event -> backProgress = event.progress.coerceIn(0f, 1f) }
             } catch (_: Exception) {
+                backProgress = 0f
                 return@PredictiveBackHandler
             }
+            backProgress = 0f
             handlePredictiveBack()
         }
         BackHandler(enabled = state.stage == Stage.RADAR) { handlePredictiveBack() }
 
         Surface(color = MaterialTheme.colorScheme.background) {
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // Material 3 predictive-back transform: scale down and
+                        // slide left as the gesture progresses.
+                        val p = backProgress
+                        scaleX = 1f - 0.08f * p
+                        scaleY = 1f - 0.08f * p
+                        translationX = -24.dp.toPx() * p
+                        alpha = 1f - 0.10f * p
+                    },
+            ) {
                 when (state.stage) {
                     Stage.ONBOARDING -> OnboardingScreen(state, vm)
                     Stage.RADAR -> Column(Modifier.fillMaxSize()) {

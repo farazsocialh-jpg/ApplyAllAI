@@ -529,7 +529,6 @@ class OutboxRepository(private val dao: OutboxDao) {
      * badge honest; the backend increment replaces this with WorkManager replay
      * + server ack before clearing syncedAt.
      */
-    suspend fun reconcileLocally() = dao.markSynced(System.currentTimeMillis())
 
     /**
      * Mark exactly the event ids the server acknowledged. Anything it did not
