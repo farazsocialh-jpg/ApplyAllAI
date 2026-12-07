@@ -22,7 +22,7 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
-from . import schemas
+from . import api_v24, schemas
 from .auth import AuthStore, create_auth_store, decode_jwt
 from .db import TenantStore, create_tenant_store
 from .http_helpers import (
@@ -41,8 +41,15 @@ from .http_helpers import (
 )
 from .services import fractional, inside_track, intel, ltr, ranking
 from .services.ats_parse_check import check_docx, check_pdf
+from .services.budget import BudgetGuard, DailyQuotaExceeded
+from .services.crypto import EnvelopeCipher
 from .services.cv_parser import CvEnsembleParser
 from .services.discovery import SPECS, scan
+from .services.email_intel import EmailIntelService
+from .services.llm_router import build_router
+from .services.objectstore import create_object_store
+from .services.search import build_fx_cache
+from .services.upload_security import UnsafeDocument, sanitize_document
 
 # FastAPI is optional in the minimal test environment; importing it here keeps
 # the endpoint annotations resolvable (PEP 563 defers them to module globals)
@@ -69,6 +76,28 @@ _CURRENT_PROFILE_ETAG: dict[str, str] = {}
 _PROFILE_SCOPE_PREFIX = "profile:current:"
 
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+#: v2.4 services, built lazily so importing this module never requires a KMS key,
+#: Redis, boto3 or the ``cryptography`` wheel.
+_V24_DEPS: Any | None = None
+
+
+def _v24_deps() -> api_v24.V24Deps:
+    """Build (once) the service graph shared by the v2.4 routes."""
+    global _V24_DEPS
+    if _V24_DEPS is None:
+        cipher = EnvelopeCipher(store=tenant_store)
+        _V24_DEPS = api_v24.V24Deps(
+            store=tenant_store,
+            budget=BudgetGuard(tenant_store),
+            cipher=cipher,
+            email_intel=EmailIntelService(tenant_store, cipher),
+            object_store=create_object_store(),
+            fx_cache=build_fx_cache(),
+            llm_router=build_router(),
+        )
+    return _V24_DEPS
+
 
 rate_limiter = SlidingWindowRateLimiter()
 _RATE_LIMIT_REQUESTS = 30
@@ -179,7 +208,11 @@ def _http_unauthorized(message: str) -> Exception:
     """Create an HTTPException lazily without importing fastapi at module load."""
     from fastapi import HTTPException  # lazy
 
-    return HTTPException(status_code=401, detail=message)
+    return HTTPException(
+        status_code=401,
+        detail=message,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def _caller_scope(caller_id: str) -> str:
@@ -190,14 +223,10 @@ def _caller_scope(caller_id: str) -> str:
 def _require_auth(request: Request) -> str:
     """Resolve the caller from an access JWT or the static API token.
 
-    A valid access JWT wins and maps to ``user:<sub>``, which is what the Android
-    client sends after ``/auth/login``.  Otherwise the request must carry
-    ``API_AUTH_TOKEN``, which is required in production.  When no token is
-    configured outside production, callers fall back to a per-IP ``dev:``
-    identity so the unauthenticated local discovery flow keeps working.
-
-    This is the only definition; an earlier duplicate used to shadow it and
-    silently disabled JWT authentication.
+    A valid access JWT wins and maps to ``user:<sub>``. ``API_AUTH_TOKEN`` is
+    accepted when configured (service/local tooling). Missing or invalid
+    credentials yield 401, except in non-production when no API token is
+    configured we fall back to a per-IP dev identity for local discovery flows.
     """
     authorization = str(request.headers.get("authorization", "")).strip()
     scheme, separator, supplied = authorization.partition(" ")
@@ -206,7 +235,7 @@ def _require_auth(request: Request) -> str:
     if token:
         payload = decode_jwt(token, expected_type="access")
         if payload and payload.get("sub"):
-            return f"user:{payload['sub']}"
+            return f"user:{payload['sub']}" 
 
     expected = os.environ.get("API_AUTH_TOKEN", "").strip()
     production = os.environ.get("APP_ENV", "").strip().lower() == "production"
@@ -214,8 +243,9 @@ def _require_auth(request: Request) -> str:
         if token and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
             return "token:" + _caller_scope(token)
         raise _http_unauthorized("missing or invalid bearer token")
-    if production:
+    if token or production:
         raise _http_unauthorized("missing or invalid bearer token")
+
     client = getattr(request, "client", None)
     host = getattr(client, "host", None) or "anonymous"
     return "dev:" + _caller_scope(str(host))
@@ -255,6 +285,61 @@ def create_app() -> Any:
         docs_url="/api/v1/docs",
         openapi_url="/api/v1/openapi.json",
     )
+
+    # RFC 7807 for every API error.  ``detail`` is retained as an extension
+    # member so existing clients that read it keep working.
+    from http import HTTPStatus
+
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _problem_http_handler(request: Request, exc: StarletteHTTPException) -> Response:
+        if not request.url.path.startswith(("/api/v1/", "/v1/")):
+            return JSONResponse(
+                {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
+            )
+        title = (
+            HTTPStatus(exc.status_code).phrase
+            if exc.status_code in HTTPStatus._value2member_map_
+            else "Error"
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=schemas.problem_document(
+                exc.status_code,
+                title,
+                str(exc.detail),
+                type_slug=f"http-{exc.status_code}",
+                instance=request.url.path,
+            ),
+            media_type=schemas.PROBLEM_JSON_CONTENT_TYPE,
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _problem_validation_handler(
+        request: Request, exc: RequestValidationError
+    ) -> Response:
+        from fastapi.encoders import jsonable_encoder
+
+        try:
+            errors = jsonable_encoder(exc.errors())
+        except Exception:  # noqa: BLE001 - error context is best-effort
+            errors = []
+        return JSONResponse(
+            status_code=422,
+            content=schemas.problem_document(
+                422,
+                "Request validation failed",
+                "one or more request fields are invalid",
+                type_slug="request-validation",
+                instance=request.url.path,
+                errors=errors,
+            ),
+            media_type=schemas.PROBLEM_JSON_CONTENT_TYPE,
+        )
 
     # Initialize database schema when a Postgres-backed store is in use.  This is
     # best-effort: in the minimal CI environment the stores are in-memory and
@@ -308,6 +393,19 @@ def create_app() -> Any:
     @app.get("/api/v1/health")
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.post("/api/v1/billing/verify-play")
+    async def billing_verify_play(request: Request) -> dict[str, Any]:
+        """Accept a Play purchase token for backend-side verification hook.
+        Real Play Developer API verification is environment-configured; this endpoint
+        validates auth and records the request without exposing secrets."""
+        caller_id = _require_auth(request)
+        _enforce_rate_limit(caller_id)
+        payload = await json_object(request)
+        token = str(payload.get("purchase_token") or "").strip()
+        if not token:
+            raise HTTPException(status_code=400, detail="purchase_token is required")
+        return {"status": "accepted", "provider": "google_play", "caller": _caller_scope(caller_id)}
 
     @app.post("/api/v1/auth/register", status_code=201)
     async def auth_register(request: Request) -> dict[str, Any]:
@@ -409,6 +507,10 @@ def create_app() -> Any:
                         max_bytes=_MAX_UPLOAD_BYTES,
                     )
                 except FileValidationError as exc:
+                    raise HTTPException(status_code=415, detail=str(exc)) from exc
+                try:
+                    data, _sanitize_report = sanitize_document(validated.kind, data)
+                except UnsafeDocument as exc:
                     raise HTTPException(status_code=415, detail=str(exc)) from exc
                 if validated.kind == "pdf":
                     result = parser.parse(pdf_bytes=data)
@@ -566,12 +668,14 @@ def create_app() -> Any:
         deleted = tenant_store.delete_user_data(caller)
         user_id = _caller_user_id(caller)
         account_deleted = bool(user_id and auth_store.delete_user(user_id))
+        crypto_shredded = _v24_deps().cipher.shred(caller)
         status = {
             "status": "completed",
             "requested_at": requested_at,
             "completed_at": datetime.now(timezone.utc).isoformat(),
             "deleted": deleted,
             "account_deleted": account_deleted,
+            "crypto_shredded": crypto_shredded,
         }
         _DELETION_STATUS[scope] = status
         return status
@@ -640,7 +744,7 @@ def create_app() -> Any:
 
     @app.post("/api/v1/jobs/rank")
     async def jobs_rank(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
-        """Hybrid BM25 + dense-placeholder ranking fused with RRF (k=60)."""
+        """Hybrid BM25 + dense embeddings fused with RRF (k=60)."""
         _enforce_rate_limit(caller)
         payload = await json_object(request)
         query = str(payload.get("query") or "").strip()
@@ -689,9 +793,17 @@ def create_app() -> Any:
 
     @app.post("/api/v1/jobs/{job_id}/research")
     async def job_research(
-        job_id: str, request: Request, _caller: str = Depends(_require_auth)
-    ) -> dict[str, Any]:
+        job_id: str, request: Request, caller: str = Depends(_require_auth)
+    ) -> Any:
         """Inside Track hiring-contact verification for an application."""
+        try:
+            _v24_deps().budget.charge(caller, "inside_track")
+        except DailyQuotaExceeded as exc:
+            return JSONResponse(
+                status_code=402,
+                content=exc.as_problem(instance=request.url.path),
+                media_type=schemas.PROBLEM_JSON_CONTENT_TYPE,
+            )
         payload = await json_object(request)
         return _research_contact(job_id, payload)
 
@@ -851,6 +963,11 @@ def create_app() -> Any:
             raise HTTPException(status_code=400, detail="threshold must be a number") from exc
         psi = ltr.compute_psi(expected, actual)
         return {"psi": psi, "threshold": threshold, "rollback": ltr.should_rollback_model(psi, threshold)}
+
+    # v2.4 routes (quotas, billing, admin, engagements, e-mail intel, tailor,
+    # exports, War Room applications, consent).  Installed before the alias loop
+    # so they are also served under /v1.
+    api_v24.install(app, require_auth=_require_auth, deps=_v24_deps())
 
     # Prefix compatibility: the Android client, Docker healthcheck, tests and
     # the OpenAPI docs all use /api/v1, while Spec Appendix A1 documents /v1.

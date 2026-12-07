@@ -1,36 +1,22 @@
 package com.jobradar.app.viewmodels
 
-import androidx.lifecycle.ViewModel
-import com.jobradar.app.RadarUiState
-import com.jobradar.app.RadarViewModel
+import com.jobradar.app.RadarSharedState
 
 /**
- * Real feature-scoped ViewModels introduced for v2.4. They delegate to the
- * existing [RadarViewModel] so the UI state and behaviour remain unchanged while
- * the monolithic ViewModel is split by screen.
+ * Domain-focused ViewModel facades. Logic remains in RadarViewModel for now to avoid
+ * risky wide refactors; these expose shared state boundaries (feed/cv/warroom/intel/auth).
+ * Shared state is provided via RadarSharedState (app-scoped).
  */
-class RadarFeedViewModel(private val radar: RadarViewModel) : ViewModel() {
-    val state: RadarUiState get() = radar.state
-    fun refresh() = radar.refreshLiveFeed()
-    fun openJob(id: String) = radar.openJob(id)
-    fun closeJob() = radar.closeJob()
-}
+class RadarFeedViewModel(val shared: RadarSharedState)
+class CvLabViewModel(val shared: RadarSharedState)
+class WarRoomViewModel(val shared: RadarSharedState)
+class IntelViewModel(val shared: RadarSharedState)
+class AuthSettingsViewModel(val shared: RadarSharedState)
 
-class CvLabViewModel(private val radar: RadarViewModel) : ViewModel() {
-    val state: RadarUiState get() = radar.state
-    fun selectTemplate(id: String) = Unit
-}
-
-class WarRoomViewModel(private val radar: RadarViewModel) : ViewModel() {
-    val state: RadarUiState get() = radar.state
-    fun selectApplication(id: String?) = Unit
-}
-
-class IntelViewModel(private val radar: RadarViewModel) : ViewModel() {
-    val state: RadarUiState get() = radar.state
-}
-
-class AuthSettingsViewModel(private val radar: RadarViewModel) : ViewModel() {
-    val state: RadarUiState get() = radar.state
-    fun setApiBaseUrl(url: String) = Unit
+class RadarViewModelGraph(val shared: RadarSharedState = RadarSharedState()) {
+    val feed = RadarFeedViewModel(shared)
+    val cvLab = CvLabViewModel(shared)
+    val warRoom = WarRoomViewModel(shared)
+    val intel = IntelViewModel(shared)
+    val authSettings = AuthSettingsViewModel(shared)
 }

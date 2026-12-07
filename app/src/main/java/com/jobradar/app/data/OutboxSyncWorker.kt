@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -34,6 +35,8 @@ class OutboxSyncWorker(
             // retried forever. It will be re-scheduled after the next sign-in.
             return@withContext Result.success()
         }
+        // 401 pause: do not drop queued events; resume after re-auth.
+        if (prefs.getBoolean("outbox_paused_auth", false)) return@withContext Result.success()
         val db = try {
             RadarDatabase.build(applicationContext)
         } catch (_: Exception) {
@@ -69,18 +72,21 @@ class OutboxSyncWorker(
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Authorization", "Bearer $token")
+                prefs.getString("outbox_etag", null)?.let { setRequestProperty("If-Match", it) }
                 setRequestProperty("User-Agent", "APPLYALLAI/0.3 outbox-sync")
             }
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val code = connection.responseCode
             if (code == 401) {
-                // Pause and attempt a silent token refresh before retrying.
+                // Pause without dropping queued events, then try a silent refresh.
+                prefs.edit().putBoolean("outbox_paused_auth", true).apply()
                 val refreshed = com.jobradar.app.data.AuthClient.refresh(prefs, allowHttp)
-                return@withContext if (refreshed is com.jobradar.app.data.AuthResult.Success) Result.retry() else Result.failure()
+                return@withContext if (refreshed is com.jobradar.app.data.AuthResult.Success) Result.retry() else Result.success()
             }
             if (code == 409) {
-                // ETag/If-Match conflict: leave events pending for side-by-side resolution.
-                return@withContext Result.failure()
+                // ETag conflict: keep events queued and flag for side-by-side resolver.
+                prefs.edit().putBoolean("outbox_conflict", true).apply()
+                return@withContext Result.success()
             }
             if (code !in 200..299) {
                 return@withContext if (code in 500..599) Result.retry() else Result.failure()
@@ -90,6 +96,8 @@ class OutboxSyncWorker(
             // so the next run replays it. An unreadable ack is retried rather
             // than silently dropping events.
             if (!applyAck(outbox, body)) return@withContext Result.retry()
+            connection.getHeaderField("ETag")?.let { prefs.edit().putString("outbox_etag", it).apply() }
+            prefs.edit().putBoolean("outbox_paused_auth", false).putBoolean("outbox_conflict", false).apply()
             Result.success()
         } catch (_: Exception) {
             Result.retry()

@@ -25,6 +25,29 @@ def test_rls_schema_enables_rls_and_policies():
     assert "profile_tenant_isolation" in RLS_SCHEMA_SQL
 
 
+def test_v24_annex_tables_are_forced_rls_scoped():
+    annex_tables = (
+        "job_versions",
+        "job_trust_assessments",
+        "job_duplicate_clusters",
+        "outreach_drafts",
+        "outreach_events",
+        "interviews",
+        "offers",
+        "conflict_assessments",
+        "audit_events",
+        "deletion_requests",
+    )
+    for table in annex_tables:
+        assert f"CREATE TABLE IF NOT EXISTS {table}" in RLS_SCHEMA_SQL
+        assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY" in RLS_SCHEMA_SQL
+        assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY" in RLS_SCHEMA_SQL
+        assert f"{table}_tenant_isolation" in RLS_SCHEMA_SQL
+    # Every policy must apply the tenant predicate to reads and writes.
+    assert "USING (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)" in RLS_SCHEMA_SQL
+    assert "WITH CHECK (user_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid)" in RLS_SCHEMA_SQL
+
+
 def test_factories_return_in_memory_stores_when_database_url_unset(monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     tenant_store = create_tenant_store()

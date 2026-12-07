@@ -85,7 +85,7 @@ services:
     logging: *default-logging
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     restart: unless-stopped
     command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
     environment:
@@ -99,6 +99,53 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *default-logging
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.22.1
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-applyall}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-applyall}
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: 1000
+      DEFAULT_POOL_SIZE: 25
+    ports:
+      - "${PGBOUNCER_PORT:-6432}:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  temporal:
+    image: temporalio/auto-setup:1.24.2
+    restart: unless-stopped
+    environment:
+      DB: postgresql
+      DB_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-applyall}
+      POSTGRES_PWD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_SEEDS: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-applyall}
+    ports:
+      - "${TEMPORAL_PORT:-7233}:7233"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *default-logging
+
+  temporal-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: applyallai-backend:local
+    restart: unless-stopped
+    command: ["python", "-m", "app.workers.temporal_worker"]
+    environment:
+      TEMPORAL_HOST: temporal:7233
+      TEMPORAL_TASK_QUEUE: applyallai-backend
+    depends_on:
+      temporal:
+        condition: service_started
     logging: *default-logging
 
   minio:

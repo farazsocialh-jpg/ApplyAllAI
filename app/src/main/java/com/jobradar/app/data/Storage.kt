@@ -757,7 +757,20 @@ class ProfileStore(private val db: RadarDatabase) {
         offers.clear()
         hiringContacts.clear()
         inboxSignals.clear()
+        runCatching { db.listingCacheDao().clear() }
     }
+
+    // ---- Discovery feed cache (Room) for cold-start/offline Radar
+    suspend fun cachedListings(): List<Listing> = runCatching {
+        db.listingCacheDao().all().map { it.toListing() }
+    }.getOrDefault(emptyList())
+
+    suspend fun saveCachedListings(listings: List<Listing>) = runCatching {
+        val dao = db.listingCacheDao()
+        dao.clear()
+        dao.upsertAll(listings.map { ListingCacheEntity.fromListing(it) })
+    }
+
 
     // ---- Phase 3 war room helpers
 
