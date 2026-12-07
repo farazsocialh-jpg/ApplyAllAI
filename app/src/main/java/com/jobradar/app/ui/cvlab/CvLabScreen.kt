@@ -27,6 +27,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,16 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     val audit = state.audit
     val profile = state.profile
     val extras = LocalRadarColors.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "cv"
+        val mime = resolver.getType(uri)?.lowercase().orEmpty()
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null) return@rememberLauncherForActivityResult
+        vm.importCvFile(bytes, name, mime)
+    }
 
     if (audit == null || profile == null) {
         Column(
@@ -69,6 +81,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            androidx.compose.material3.OutlinedButton(onClick = {
+                launcher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown"))
+            }) { Text("Upload / Replace CV") }
         }
         return
     }
@@ -118,6 +133,13 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                     color = if ((delta ?: 0) > 0) extras.success else extras.muted,
                 )
             }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                launcher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown"))
+            }) { Text("Upload / Replace CV") }
+            OutlinedButton(onClick = { vm.openSettings() }) { Text("Edit Master Profile") }
         }
 
         AuditRadarChart(audit.pillars)

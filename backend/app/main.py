@@ -397,6 +397,18 @@ def create_app() -> Any:
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
 
+    @app.get("/health", include_in_schema=False)
+    async def health_root() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
+    @app.get("/api/health", include_in_schema=False)
+    async def api_health() -> dict[str, Any]:
+        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+
     @app.post("/api/v1/billing/verify-play")
     async def billing_verify_play(request: Request) -> dict[str, Any]:
         """Accept a Play purchase token for backend-side verification hook.

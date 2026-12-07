@@ -173,13 +173,6 @@ fun RadarFeedScreen(
             }
         }
 
-        Text(
-            DemoData.DEMO_NOTICE,
-            style = MaterialTheme.typography.labelSmall,
-            color = extras.muted,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-        )
-
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             when {
                 state.feed.isEmpty() -> EmptyFeed(

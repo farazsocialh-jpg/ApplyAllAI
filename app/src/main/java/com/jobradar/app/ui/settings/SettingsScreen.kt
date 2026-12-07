@@ -27,6 +27,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,9 +74,22 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var apiUrl by remember(state.apiBaseUrl) { mutableStateOf(state.apiBaseUrl) }
     var apiToken by remember(state.apiAuthToken) { mutableStateOf(state.apiAuthToken) }
     var boardSlug by remember { mutableStateOf("") }
+    var accountEmail by remember { mutableStateOf("") }
+    var accountPassword by remember { mutableStateOf("") }
+    var accountName by remember { mutableStateOf("") }
     var timezoneQuery by remember { mutableStateOf("") }
     val onboarding = state.onboarding
     val activity = LocalContext.current as? android.app.Activity
+    val context = LocalContext.current
+    val cvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolver = context.contentResolver
+        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "cv"
+        val mime = resolver.getType(uri)?.lowercase().orEmpty()
+        val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        if (bytes == null) return@rememberLauncherForActivityResult
+        vm.importCvFile(bytes, name, mime)
+    }
 
     BackHandler { vm.closeSettings() }
 
@@ -165,6 +180,63 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Account & Sync", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (state.apiAuthToken.isBlank()) "Status: Local-only (not signed in)"
+                        else "Status: Signed in · server ${state.apiBaseUrl}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extras.muted,
+                    )
+                    OutlinedTextField(
+                        value = accountEmail,
+                        onValueChange = { accountEmail = it },
+                        label = { Text("Email") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = accountPassword,
+                        onValueChange = { accountPassword = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = accountName,
+                        onValueChange = { accountName = it },
+                        label = { Text("Full name (for create account)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.registerAccount(accountEmail, accountPassword, accountName) },
+                            enabled = !state.authLoading,
+                        ) { Text(if (state.authLoading) "Working…" else "Create Account") }
+                        Button(
+                            onClick = { vm.signInAccount(accountEmail, accountPassword) },
+                            enabled = !state.authLoading,
+                        ) { Text("Sign In") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { vm.continueWithGoogle(activity) }) { Text("Continue with Google") }
+                        OutlinedButton(
+                            onClick = { vm.signOutAccount() },
+                            enabled = !state.apiAuthToken.isBlank(),
+                        ) { Text("Sign Out") }
+                    }
+                    if (state.message.isNotBlank()) {
+                        Text(
+                            state.message + if (state.message.contains("Could not reach", true))
+                                " (server may be waking up from sleep)" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Backend import service", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = apiUrl,
@@ -211,6 +283,21 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         onClick = { vm.syncLiveBoard("greenhouse", boardSlug) },
                         enabled = boardSlug.isNotBlank() && !state.discoveryInFlight,
                     ) { Text(if (state.discoveryInFlight) "Scanning…" else "Scan Greenhouse") }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("CV & Profile", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            cvLauncher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown"))
+                        }) { Text("Upload / Replace CV") }
+                        OutlinedButton(onClick = { vm.openTab(com.jobradar.app.RadarTab.CV_LAB) }) { Text("Open CV Lab") }
+                    }
+                    Text(
+                        "Edit Master Profile via CV Lab after confirming a profile.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

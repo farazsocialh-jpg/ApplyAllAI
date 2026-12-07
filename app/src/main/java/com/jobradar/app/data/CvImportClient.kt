@@ -1,5 +1,6 @@
 package com.jobradar.app.data
 
+import com.jobradar.app.BuildConfig
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
@@ -36,7 +37,7 @@ sealed interface CvImportResult {
  */
 object CvImportClient {
 
-    const val DEFAULT_BASE_URL = "http://10.0.2.2:8000"
+    val DEFAULT_BASE_URL = BuildConfig.DEFAULT_API_BASE_URL
     const val ENDPOINT = "/api/v1/profiles/import"
     const val PREFS_KEY = "api_base_url"
     const val TOKEN_PREFS_KEY = "api_auth_token"

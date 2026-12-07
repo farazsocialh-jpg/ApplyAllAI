@@ -1727,6 +1727,48 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
         o.refreshLiveFeedPublic()
     }
 
+    fun registerAccount(email: String, password: String, fullName: String) {
+        val o = host ?: return
+        viewModelScope.launch {
+            update { it.copy(authLoading = true, message = "Creating account…") }
+            val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
+            when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, true, email, password, fullName, allowHttp)) {
+                is com.jobradar.app.data.AuthResult.Success -> {
+                    o.scheduleOutboxSyncPublic()
+                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Account created") }
+                    o.refreshLiveFeedPublic()
+                }
+                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
+            }
+        }
+    }
+
+    fun signInAccount(email: String, password: String) {
+        val o = host ?: return
+        viewModelScope.launch {
+            update { it.copy(authLoading = true, message = "Signing in…") }
+            val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
+            when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, false, email, password, "", allowHttp)) {
+                is com.jobradar.app.data.AuthResult.Success -> {
+                    o.scheduleOutboxSyncPublic()
+                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Signed in") }
+                    o.refreshLiveFeedPublic()
+                }
+                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
+            }
+        }
+    }
+
+    fun signOutAccount() {
+        val o = host ?: return
+        o.preferences.edit()
+            .remove(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY)
+            .remove(com.jobradar.app.data.AuthClient.REFRESH_TOKEN_PREFS_KEY)
+            .apply()
+        update { it.copy(apiAuthToken = "", authLoading = false, message = "Signed out") }
+        o.refreshLiveFeedPublic()
+    }
+
     fun verifyPlayBilling(purchaseToken: String) {
         val o = host ?: return
         viewModelScope.launch {
