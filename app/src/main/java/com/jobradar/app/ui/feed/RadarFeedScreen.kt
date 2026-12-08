@@ -111,6 +111,23 @@ fun RadarFeedScreen(
             }
         }
 
+        val allJobs = state.allJobsMode || state.jobBrowseMode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = !allJobs,
+                onClick = { vm.setAllJobsMode(false) },
+                label = { Text("For You") },
+            )
+            FilterChip(
+                selected = allJobs,
+                onClick = { vm.setAllJobsMode(true) },
+                label = { Text("All Jobs") },
+            )
+        }
+
         var chip by remember { mutableStateOf("All") }
         val chips = listOf("All", "Remote", "Full-Time", "85%+ Match")
         LazyRow(

@@ -55,6 +55,17 @@ class JobSearchRequest(BaseModel):
     tier: str = "free"
     limit: int = Field(default=40, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
+    # Browse mode: "matched"/"for_you" applies profile (roles/skills) filtering;
+    # "all"/"all_jobs" browses the whole catalog unfiltered by profile.
+    mode: str = "matched"
+    all_jobs: bool = False
+    unfiltered: bool = False
+    profile_filter: bool = True
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, value: Any) -> str:
+        return str(value or "matched").strip().lower().replace(" ", "_").replace("-", "_")
 
     @field_validator("roles", "skills", "work_modes", "employment_types", mode="before")
     @classmethod
@@ -76,6 +87,16 @@ class JobSearchRequest(BaseModel):
     def search_text(self) -> str:
         parts = [*(self.roles or []), self.query or "", *(self.skills or [])]
         return " ".join(part.strip() for part in parts if part and part.strip()).strip()
+
+    def all_jobs_mode(self) -> bool:
+        if self.all_jobs or self.unfiltered or self.profile_filter is False:
+            return True
+        return self.mode in {"all", "all_jobs", "alljobs", "unfiltered", "browse", "everything"}
+
+    def effective_search_text(self) -> str:
+        if self.all_jobs_mode():
+            return (self.query or "").strip()
+        return self.search_text()
 
 
 def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
@@ -129,7 +150,8 @@ def search_jobs(
 ) -> dict[str, Any]:
     """Run the full multi-engine search and return the API payload."""
     index = index if index is not None else get_job_index()
-    query_text = request.search_text()
+    query_text = request.effective_search_text()
+    all_jobs = request.all_jobs_mode()
 
     # Redis/in-memory cache keyed on filters + pagination cursor.
     cache = get_search_cache()
@@ -146,6 +168,10 @@ def search_jobs(
         request.offset,
         request.limit,
         getattr(index, "count", lambda: 0)(),
+        request.mode,
+        request.all_jobs,
+        request.unfiltered,
+        request.profile_filter,
     )
     cached = cache.get(cache_key)
     if isinstance(cached, dict):
@@ -184,8 +210,8 @@ def search_jobs(
 
     ranked = ranking.rank_search_results(
         query=query_text,
-        roles=request.roles,
-        skills=request.skills,
+        roles=[] if all_jobs else request.roles,
+        skills=[] if all_jobs else request.skills,
         jobs=[job.model_dump(mode="json") for job in candidates],
         work_modes=request.work_modes,
         employment_types=request.employment_types,

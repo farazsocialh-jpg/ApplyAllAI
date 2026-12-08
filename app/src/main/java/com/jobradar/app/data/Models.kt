@@ -170,6 +170,17 @@ enum class FeedFilter(val label: String) {
     HIGH_MATCH("85%+"),
 }
 
+/** Whether the Jobs feed browses profile-matched postings or the whole catalog. */
+enum class JobBrowseMode(val label: String) {
+    FOR_YOU("For You"),
+    ALL_JOBS("All Jobs"),
+}
+
+// Compatibility aliases for callers/tests that use shorter names.
+typealias JobMode = JobBrowseMode
+typealias JobsMode = JobBrowseMode
+typealias JobViewMode = JobBrowseMode
+
 /** Result of the pre-apply link revalidation (spec 1.5 / 1.6). */
 data class UrlCheck(val ok: Boolean, val detail: String)
 

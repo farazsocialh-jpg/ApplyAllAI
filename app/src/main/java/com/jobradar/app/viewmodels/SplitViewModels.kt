@@ -87,6 +87,20 @@ class RadarFeedViewModel(
     fun setFilter(filter: com.jobradar.app.data.FeedFilter) =
         update { refresh(it.copy(filter = filter)) }
 
+    fun setAllJobsMode(enabled: Boolean) {
+        update { refresh(it.copy(allJobsMode = enabled, jobBrowseMode = if (enabled) com.jobradar.app.data.JobBrowseMode.ALL_JOBS else com.jobradar.app.data.JobBrowseMode.FOR_YOU, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
+        host?.refreshLiveFeedPublic()
+    }
+    fun setAllJobs(enabled: Boolean) = setAllJobsMode(enabled)
+    fun setJobMode(mode: com.jobradar.app.data.JobBrowseMode) = setJobBrowseMode(mode)
+    fun setJobsMode(mode: com.jobradar.app.data.JobBrowseMode) = setJobBrowseMode(mode)
+    fun setBrowseMode(mode: com.jobradar.app.data.JobBrowseMode) = setJobBrowseMode(mode)
+    fun setJobBrowseMode(mode: com.jobradar.app.data.JobBrowseMode) {
+        update { refresh(it.copy(jobBrowseMode = mode, allJobsMode = mode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
+        host?.refreshLiveFeedPublic()
+    }
+    fun toggleAllJobs() = setAllJobsMode(!(state.allJobsMode || state.jobBrowseMode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS))
+
     fun setSearch(query: String) {
         update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
         host?.refreshLiveFeedPublic()
