@@ -36,3 +36,13 @@
 # Keep Kotlin metadata for reflective Compose/WorkManager wiring ------------
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlinx.android.**
+
+# Apache PDFBox-Android -----------------------------------------------------
+-keep class com.tom_roush.pdfbox.** { *; }
+-dontwarn com.tom_roush.pdfbox.**
+
+# Google ML Kit Text Recognition -------------------------------------------
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
