@@ -1,5 +1,6 @@
 package com.jobradar.app.ui.job
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -23,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,7 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -56,6 +67,9 @@ import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.TrustPill
 import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.core.insidetrack.OrgChart
+import com.jobradar.core.jobs.DescriptionBlock
+import com.jobradar.core.jobs.JobDescription
 import com.jobradar.core.match.MatchBreakdown
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
@@ -231,7 +245,7 @@ fun JobDeepDiveScreen(
 
                 SectionCard {
                     Text("The role", style = MaterialTheme.typography.titleMedium)
-                    Text(listing.description, style = MaterialTheme.typography.bodyMedium)
+                    JobDescriptionBody(listing.description)
                     Text(
                         listing.skills.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
@@ -249,36 +263,72 @@ fun JobDeepDiveScreen(
                 }
 
                 SectionCard {
+                    val chart = remember(listing.id, listing.employer, listing.title, listing.description) {
+                        OrgChart.extract(listing.employer, listing.title, listing.description)
+                    }
+                    var orgExpanded by remember(listing.id) { mutableStateOf(false) }
+                    val reported = remember(listing.id) { mutableStateMapOf<String, Boolean>() }
                     Text("Inside Track · org chart", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Expand to see suggested contacts. Use \"Wrong person\" to flag a bad match.",
+                        if (chart.named) "Hiring contacts named in this posting."
+                        else "No named hiring contact in this posting.",
                         style = MaterialTheme.typography.labelSmall,
                         color = extras.muted,
                     )
-                    var orgExpanded by remember(listing.id) { mutableStateOf(false) }
-                    var wrongReported by remember(listing.id) { mutableStateOf(false) }
-                    TextButton(onClick = { orgExpanded = !orgExpanded }) {
-                        Text(if (orgExpanded) "Hide org chart" else "Show org chart")
-                    }
-                    if (orgExpanded) {
-                        val people = listOf(
-                            "Hiring Manager" to "Owns the role",
-                            "Recruiter" to "Screens candidates",
-                            "Team Lead" to "Day-to-day peer",
+                    if (chart.people.isEmpty()) {
+                        Text(
+                            "Roles to target: hiring manager · recruiter · team lead.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
                         )
-                        people.forEach { (role, note) ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(role, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("${listing.employer} · $note", style = MaterialTheme.typography.labelSmall, color = extras.muted)
-                                }
-                                TextButton(onClick = { wrongReported = true; vm.report("Wrong person: $role for ${listing.employer}") }, enabled = !wrongReported) {
-                                    Text(if (wrongReported) "Reported" else "Wrong person")
-                                }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(
+                            onClick = { openExternal(context, chart.searchUrl) },
+                            label = { Text("Find on LinkedIn") },
+                        )
+                        if (chart.people.isNotEmpty()) {
+                            TextButton(onClick = { orgExpanded = !orgExpanded }) {
+                                Text(if (orgExpanded) "Hide org chart" else "Show org chart")
                             }
                         }
-                        if (wrongReported) {
-                            Text("Thanks — feedback recorded as a report.", style = MaterialTheme.typography.labelSmall, color = extras.success)
+                    }
+                    if (orgExpanded) {
+                        chart.people.forEach { person ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        person.name.ifBlank { person.roleTitle },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    val detail = listOfNotNull(
+                                        person.roleTitle.takeIf { person.name.isNotBlank() },
+                                        person.email,
+                                    ).joinToString(" · ")
+                                    if (detail.isNotBlank()) {
+                                        Text(detail, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                                    }
+                                    Text(person.sourceNote, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                                }
+                                when {
+                                    person.name.isNotBlank() -> {
+                                        val key = person.name
+                                        TextButton(
+                                            onClick = {
+                                                reported[key] = true
+                                                vm.report("Wrong person: $key (${person.roleTitle}) at ${listing.employer}")
+                                            },
+                                            enabled = reported[key] != true,
+                                        ) {
+                                            Text(if (reported[key] == true) "Reported" else "Wrong person")
+                                        }
+                                    }
+                                    !person.email.isNullOrBlank() -> TextButton(
+                                        onClick = { openExternal(context, "mailto:${person.email}") },
+                                    ) { Text("Email") }
+                                }
+                            }
                         }
                     }
                 }
@@ -344,6 +394,94 @@ fun JobDeepDiveScreen(
             }
         }
     }
+}
+
+private fun openExternal(context: Context, target: String) {
+    if (target.isBlank()) return
+    runCatching {
+        if (target.startsWith("mailto:")) {
+            context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse(target)))
+        } else {
+            CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, Uri.parse(target))
+        }
+    }
+}
+
+/** Structured description: headings, paragraphs, bullets, links, EEO toggle. */
+@Composable
+private fun JobDescriptionBody(raw: String) {
+    val parsed = remember(raw) { JobDescription.parse(raw) }
+    var showEeo by remember(raw) { mutableStateOf(false) }
+    val linkColor = MaterialTheme.colorScheme.primary
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        parsed.body.forEach { block -> DescriptionBlockView(block, linkColor) }
+        val eeo = parsed.eeo
+        if (eeo != null) {
+            if (showEeo) eeo.forEach { block -> DescriptionBlockView(block, linkColor) }
+            TextButton(
+                onClick = { showEeo = !showEeo },
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Text(
+                    if (showEeo) "Hide EEO notice" else "Show EEO notice",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DescriptionBlockView(block: DescriptionBlock, linkColor: Color) {
+    when (block) {
+        is DescriptionBlock.Heading -> Text(
+            block.text,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        is DescriptionBlock.Bullet -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("•", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                linkifiedText(block.text, linkColor),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        is DescriptionBlock.Paragraph -> Text(
+            linkifiedText(block.text, linkColor),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+/** Makes emails and URLs tappable without pulling in a Markdown dependency. */
+private fun linkifiedText(text: String, linkColor: Color): AnnotatedString = buildAnnotatedString {
+    val pattern = Regex("""(https?://[^\s<>()]+)|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})""")
+    var cursor = 0
+    pattern.findAll(text).forEach { match ->
+        append(text.substring(cursor, match.range.first))
+        val raw = match.value
+        var visible = raw
+        var trailing = ""
+        while (visible.isNotEmpty() && visible.last() in ".,;:)]}") {
+            trailing = visible.last() + trailing
+            visible = visible.dropLast(1)
+        }
+        if (visible.isNotEmpty()) {
+            val target = if (match.groupValues[1].isNotEmpty()) visible else "mailto:$visible"
+            withLink(
+                LinkAnnotation.Url(
+                    target,
+                    TextLinkStyles(style = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
+                ),
+            ) { append(visible) }
+            append(trailing)
+        } else {
+            append(raw)
+        }
+        cursor = match.range.last + 1
+    }
+    append(text.substring(cursor))
 }
 
 @Composable

@@ -372,16 +372,33 @@ object DiscoveryClient {
         return ((System.currentTimeMillis() - instant.toEpochMilli()) / 3_600_000.0).coerceAtLeast(0.0)
     }
 
+    /**
+     * Structure-preserving HTML-to-text for the on-device feed fallback: keeps
+     * headings, paragraph breaks and bullets so the Job Deep Dive can render
+     * sections instead of one flattened sentence.
+     */
     private fun stripHtml(value: String): String =
-        value.replace(Regex("(?is)<(script|style).*?</\\1>"), " ")
-            .replace(Regex("(?s)<[^>]+>"), " ")
+        value.replace(Regex("(?is)<(script|style|head|noscript|template|svg)\\b[^>]*>.*?</\\1\\s*>"), " ")
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("(?i)<li[^>]*>"), "\n• ")
+            .replace(Regex("(?i)</(p|div|li|ul|ol|h[1-6]|tr|section|article|blockquote)>"), "\n\n")
+            .replace(Regex("(?i)<h[1-6][^>]*>"), "\n\n## ")
+            .replace(Regex("(?s)<[^>]+>"), "")
             .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&nbsp;", " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(Regex("\\r\\n?"), "\n")
+            .lines()
+            .joinToString("\n") { line ->
+                line.replace(Regex("[\\t\\u00a0\\u200b]+"), " ")
+                    .replace(Regex(" {2,}"), " ")
+                    .trimEnd()
+            }
+            .replace(Regex("•\\s*\\n+"), "• ")
+            .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
 
     private fun JsonObject.num(key: String): Double? {

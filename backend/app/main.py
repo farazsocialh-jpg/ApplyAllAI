@@ -41,7 +41,8 @@ from .http_helpers import (
     valid_correlation_id,
     validate_upload,
 )
-from .services import fractional, inside_track, intel, job_search, ltr, ranking
+from .services import fractional, inside_track, intel, job_search, ltr, org_chart, ranking
+from .services import company_sources
 from .services.ats_parse_check import check_docx, check_pdf
 from .services.budget import BudgetGuard, DailyQuotaExceeded
 from .services.crypto import EnvelopeCipher
@@ -637,6 +638,17 @@ def create_app() -> Any:
             raise HTTPException(status_code=400, detail="source_url rejected") from exc
         return {"allowed": True}
 
+    @app.post("/api/v1/discovery/sources")
+    async def discovery_sources(
+        request: Request, caller: str = Depends(_require_auth)
+    ) -> dict[str, Any]:
+        """Anonymous opt-in upload of discovered public career-page URLs."""
+        _enforce_rate_limit(caller)
+        payload = await json_object(request, allow_empty=True)
+        items = payload.get("sources") if isinstance(payload.get("sources"), list) else [payload]
+        upserted = company_sources.upsert_company_sources(items)
+        return {"status": "accepted", "upserted": upserted}
+
     @app.get("/api/v1/auth/me")
     async def auth_me(caller: str = Depends(_require_auth)) -> dict[str, Any]:
         """Identify the authenticated caller without exposing credentials."""
@@ -900,11 +912,18 @@ def create_app() -> Any:
             pattern_inferred=bool(payload.get("pattern_inferred", inferred is not None)),
             smtp_deliverable=bool(payload.get("smtp_deliverable", False)),
         )
+        chart = org_chart.build_org_chart(
+            str(payload.get("company") or ""),
+            str(payload.get("role") or payload.get("contact_role") or ""),
+            str(payload.get("description") or ""),
+        )
         return {
             "job_id": job_id,
             "company_domain": domain,
             "inferred_email": inferred,
             "contact": _contact_dict(contact),
+            "org_chart": chart,
+            "search_url": chart["search_url"],
         }
 
     @app.post("/api/v1/jobs/{job_id}/research")

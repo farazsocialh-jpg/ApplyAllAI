@@ -17,6 +17,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
 from .common import DEFAULT_SEARCH_TTL, get_search_cache, stable_key
+from ..html_text import html_to_markdown
 from ..job_index import (
     NormalizedJob,
     normalize_employment_type,
@@ -122,7 +123,7 @@ def _jobspy_row(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
     if not title or not url:
         return None
     location = str(clean("location") or "").strip()
-    description = strip_html(clean("description"))
+    description = html_to_markdown(clean("description"))
     min_salary, max_salary, currency = parse_salary_range(
         clean("min_amount"), clean("max_amount"), clean("currency")
     )

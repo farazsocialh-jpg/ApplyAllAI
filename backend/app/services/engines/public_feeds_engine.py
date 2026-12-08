@@ -1,8 +1,13 @@
 """Zero-key global remote/tech job feeds.
 
-All four APIs are public, no-auth JSON.  Their field names differ, so every
+All APIs are public, no-auth JSON.  Their field names differ, so every
 connector maps explicitly into :class:`NormalizedJob` instead of relying on an
 LLM to guess a shape.
+
+Descriptions go through
+:func:`backend.app.services.html_text.html_to_markdown` so section headings,
+paragraph breaks and bullets survive ingestion, and every posting gets clean
+skill/remote/country tags.
 """
 
 from __future__ import annotations
@@ -12,8 +17,11 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
+from ..html_text import html_to_markdown
 from ..job_index import (
     NormalizedJob,
+    country_code,
+    extract_skills,
     normalize_employment_type,
     normalize_work_mode,
     parse_salary_range,
@@ -29,7 +37,12 @@ FEED_SOURCES = {
     "himalayas": "public_himalayas",
     "remotive": "public_remotive",
     "jobicy": "public_jobicy",
+    "remoteok": "public_remoteok",
+    "hn_whoishiring": "public_hn_whoishiring",
 }
+
+#: Public feed page caps (the providers accept these values).
+MAX_PAGE_SIZE = 100
 
 
 def _default_get_json(url: str) -> Any:
@@ -93,11 +106,14 @@ def _normalize(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
         or row.get("locationRestrictions")
         or row.get("remote_location")
     )
-    description = strip_html(row.get("description") or row.get("jobDescription") or row.get("excerpt"))
+    description = html_to_markdown(
+        row.get("description") or row.get("jobDescription") or row.get("excerpt")
+    )
     employment_raw = row.get("job_type") or row.get("jobType") or row.get("employmentType") or row.get("type")
     remote_flag = row.get("remote") if isinstance(row.get("remote"), bool) else None
     if remote_flag is None and isinstance(row.get("is_remote"), bool):
         remote_flag = row.get("is_remote")
+    tags = row.get("tags") or row.get("skills") or row.get("categories")
 
     salary_min, salary_max, currency = parse_salary_range(
         row.get("salary_min") or row.get("annualSalaryMin") or row.get("minSalary"),
@@ -115,7 +131,7 @@ def _normalize(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
         title=title,
         company=company or "Unspecified employer",
         location_text=location or None,
-        country=(str(row.get("country") or "").strip().upper()[:2] or None),
+        country=country_code(row.get("country"), location),
         work_mode=normalize_work_mode(
             "remote" if remote_flag else employment_raw,
             location=location,
@@ -126,6 +142,7 @@ def _normalize(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
         eligible_countries=[str(item) for item in row.get("eligible_countries", [])]
         if isinstance(row.get("eligible_countries"), list)
         else [],
+        skills=extract_skills(tags, title, description),
         salary_min=salary_min,
         salary_max=salary_max,
         salary_currency=currency,
@@ -143,24 +160,40 @@ def _normalize(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
     )
 
 
-def fetch_arbeitnow(*, get_json: Getter | None = None, limit: int = 100) -> list[NormalizedJob]:
+def fetch_arbeitnow(
+    *, get_json: Getter | None = None, limit: int = 100, page: int = 1
+) -> list[NormalizedJob]:
+    """Arbeitnow paginates with ``?page=N`` (an empty page ends the run)."""
     getter = get_json or _default_get_json
-    payload = getter("https://www.arbeitnow.com/api/job-board-api")
+    url = "https://www.arbeitnow.com/api/job-board-api"
+    if page and int(page) > 1:
+        url += f"?page={int(page)}"
+    payload = getter(url)
     rows = payload.get("data", []) if isinstance(payload, Mapping) else []
     return [job for row in rows[:limit] if isinstance(row, Mapping) and (job := _normalize("arbeitnow", row))]
 
 
-def fetch_himalayas(query: str, *, get_json: Getter | None = None, limit: int = 30) -> list[NormalizedJob]:
+def fetch_himalayas(
+    query: str = "",
+    *,
+    get_json: Getter | None = None,
+    limit: int = 30,
+    offset: int = 0,
+) -> list[NormalizedJob]:
     getter = get_json or _default_get_json
-    url = f"https://himalayas.app/jobs/api/search?q={quote(query or '')}&limit={max(1, min(limit, 100))}"
+    capped = max(1, min(limit, MAX_PAGE_SIZE))
+    if query:
+        url = f"https://himalayas.app/jobs/api/search?q={quote(query)}&limit={capped}"
+    else:
+        url = f"https://himalayas.app/jobs/api?limit={capped}&offset={max(0, int(offset))}"
     payload = getter(url)
     rows = payload.get("jobs", payload.get("data", [])) if isinstance(payload, Mapping) else []
     return [job for row in rows if isinstance(row, Mapping) and (job := _normalize("himalayas", row))]
 
 
-def fetch_remotive(query: str, *, get_json: Getter | None = None, limit: int = 30) -> list[NormalizedJob]:
+def fetch_remotive(query: str = "", *, get_json: Getter | None = None, limit: int = 30) -> list[NormalizedJob]:
     getter = get_json or _default_get_json
-    url = f"https://remotive.com/api/remote-jobs?search={quote(query or '')}&limit={max(1, min(limit, 100))}"
+    url = f"https://remotive.com/api/remote-jobs?search={quote(query or '')}&limit={max(1, min(limit, MAX_PAGE_SIZE))}"
     payload = getter(url)
     rows = payload.get("jobs", []) if isinstance(payload, Mapping) else []
     return [job for row in rows if isinstance(row, Mapping) and (job := _normalize("remotive", row))]
@@ -168,9 +201,106 @@ def fetch_remotive(query: str, *, get_json: Getter | None = None, limit: int = 3
 
 def fetch_jobicy(*, get_json: Getter | None = None, limit: int = 40) -> list[NormalizedJob]:
     getter = get_json or _default_get_json
-    payload = getter(f"https://jobicy.com/api/jobs?count={max(1, min(limit, 100))}")
+    payload = getter(f"https://jobicy.com/api/v2/remote-jobs?count={max(1, min(limit, 50))}")
     rows = payload.get("jobs", []) if isinstance(payload, Mapping) else []
     return [job for row in rows if isinstance(row, Mapping) and (job := _normalize("jobicy", row))]
+
+
+def fetch_remoteok(*, get_json: Getter | None = None, limit: int = 100) -> list[NormalizedJob]:
+    """RemoteOK's public API returns a JSON array whose first row is a notice."""
+    getter = get_json or _default_get_json
+    payload = getter("https://remoteok.com/api")
+    rows = payload if isinstance(payload, list) else payload.get("jobs", []) if isinstance(payload, Mapping) else []
+    jobs: list[NormalizedJob] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        # The legal/notice object has no position.
+        if not (row.get("position") or row.get("title")):
+            continue
+        job = _normalize("remoteok", row)
+        if job is not None:
+            jobs.append(job)
+        if len(jobs) >= limit:
+            break
+    return jobs
+
+
+def _hn_first_line(text: str) -> tuple[str, str, str]:
+    """Parse the conventional ``Company | Role | Location`` HN comment header."""
+    import re
+
+    plain = html_to_markdown(text)
+    first = next((line for line in plain.splitlines() if line.strip()), "")
+    first = re.sub(r"^[•\-\s]+", "", first)
+    parts = [part.strip(" .:") for part in re.split(r"\s*[|–—]\s*", first)]
+    parts = [part for part in parts if part]
+    company = parts[0] if parts else ""
+    role = parts[1] if len(parts) > 1 else ""
+    location = parts[2] if len(parts) > 2 else ""
+    return company[:200], role[:300], location[:200]
+
+
+def fetch_hn_whoishiring(
+    *,
+    get_json: Getter | None = None,
+    limit: int = 100,
+    pages: int = 2,
+) -> list[NormalizedJob]:
+    """Latest "Ask HN: Who is hiring?" thread comments (no API key)."""
+    getter = get_json or _default_get_json
+    story_payload = getter(
+        "https://hn.algolia.com/api/v1/search?query=Ask%20HN%3A%20Who%20is%20hiring%3F"
+        "&tags=story&hitsPerPage=10"
+    )
+    hits = story_payload.get("hits", []) if isinstance(story_payload, Mapping) else []
+    story = next(
+        (
+            hit
+            for hit in hits
+            if isinstance(hit, Mapping)
+            and "who is hiring" in str(hit.get("title") or "").lower()
+            and hit.get("objectID")
+        ),
+        None,
+    )
+    if story is None:
+        return []
+
+    jobs: list[NormalizedJob] = []
+    for page in range(max(1, pages)):
+        payload = getter(
+            f"https://hn.algolia.com/api/v1/search?tags=comment,story_{story['objectID']}"
+            f"&hitsPerPage=100&page={page}"
+        )
+        comments = payload.get("hits", []) if isinstance(payload, Mapping) else []
+        if not comments:
+            break
+        for comment in comments:
+            if not isinstance(comment, Mapping):
+                continue
+            text = str(comment.get("comment_text") or "")
+            company, role, location = _hn_first_line(text)
+            if not company or not role:
+                continue
+            job = _normalize(
+                "hn_whoishiring",
+                {
+                    "id": str(comment.get("objectID") or ""),
+                    "title": role,
+                    "company": company,
+                    "url": f"https://news.ycombinator.com/item?id={comment.get('objectID')}",
+                    "location": location,
+                    "description": text,
+                    "created_at": comment.get("created_at"),
+                    "tags": [],
+                },
+            )
+            if job is not None:
+                jobs.append(job)
+            if len(jobs) >= limit:
+                return jobs
+    return jobs
 
 
 def fetch_public_feeds(
@@ -187,6 +317,7 @@ def fetch_public_feeds(
         ("himalayas", lambda: fetch_himalayas(query, get_json=get_json, limit=limit_per_feed)),
         ("remotive", lambda: fetch_remotive(query, get_json=get_json, limit=limit_per_feed)),
         ("jobicy", lambda: fetch_jobicy(get_json=get_json, limit=limit_per_feed)),
+        ("remoteok", lambda: fetch_remoteok(get_json=get_json, limit=limit_per_feed)),
     )
     for name, connector in connectors:
         try:

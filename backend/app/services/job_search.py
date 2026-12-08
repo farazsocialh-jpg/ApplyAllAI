@@ -32,6 +32,7 @@ from .job_index import (
     dedupe_jobs,
     get_job_index,
 )
+from .org_chart import build_org_chart
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +79,15 @@ class JobSearchRequest(BaseModel):
 def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
     data = dict(job)
     description = data.get("description")
-    if isinstance(description, str) and len(description) > 2000:
-        data["description"] = description[:2000]
+    if isinstance(description, str) and len(description) > 12_000:
+        data["description"] = description[:12_000]
+    # Structure-preserving descriptions need room for sections and the EEO block;
+    # the org chart is always computed from the untruncated posting text.
+    data["org_chart"] = build_org_chart(
+        str(data.get("company") or ""),
+        str(data.get("title") or ""),
+        description if isinstance(description, str) else "",
+    )
     data.setdefault("job_url", data.get("job_url") or "")
     data.setdefault("match_reasons", [])
     data.setdefault("match_score", 0.0)
