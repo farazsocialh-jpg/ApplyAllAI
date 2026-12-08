@@ -51,14 +51,25 @@ data class ExperienceEntry(
     /** `YYYY-MM`; blank means "current role". */
     val endYm: String = "",
     val bullets: List<String> = emptyList(),
-)
+) {
+    /** Human-readable range recovered by the parser ("Jan 2020 - Present"). */
+    val dateRange: String
+        get() = listOf(startYm.trim(), endYm.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" - ")
+}
 
 data class EducationEntry(
     val institution: String = "",
     val credential: String = "",
     val startYm: String = "",
     val endYm: String = "",
-)
+) {
+    val dateRange: String
+        get() = listOf(startYm.trim(), endYm.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" - ")
+}
 
 data class Profile(
     val fullName: String,
@@ -101,6 +112,10 @@ data class StructuredCvProfile(
     val skills: List<String> = emptyList(),
     val bullets: List<String> = emptyList(),
     val diagnostics: List<String> = emptyList(),
+    /** Optional profile links recovered by the deterministic parser. */
+    val githubUrl: String = "",
+    /** Kept apart from certifications so the review screen never mixes them. */
+    val achievements: List<String> = emptyList(),
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */
