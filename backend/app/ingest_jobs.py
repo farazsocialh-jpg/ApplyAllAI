@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
+import time
+
+logger = logging.getLogger(__name__)
 
 from .services.ingestion import DEFAULT_PAGES, DEFAULT_PER_FEED, ingest_all, parse_ats_boards
 
@@ -64,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             print("Postgres catalog unavailable (psycopg missing or DSN rejected).", file=sys.stderr)
             return 3
 
+    started = time.monotonic()
     stats = ingest_all(
         query=args.query,
         pages=args.pages,
@@ -74,7 +79,16 @@ def main(argv: list[str] | None = None) -> int:
         ats_max_boards=args.ats_max_boards,
         index=index,
     )
+    elapsed_s = round(time.monotonic() - started, 3)
+    logger.info(
+        "ingest_complete fetched=%s deduped=%s upserted=%s elapsed_s=%s",
+        stats.fetched,
+        stats.deduped,
+        stats.added,
+        elapsed_s,
+    )
     print(json.dumps(stats.as_dict(), indent=2, sort_keys=True))
+    print(f"fetched={stats.fetched} deduped={stats.deduped} upserted={stats.added} elapsed_s={elapsed_s}")
     if args.dry_run:
         return 0
     return 0 if stats.added or stats.fetched else 1
