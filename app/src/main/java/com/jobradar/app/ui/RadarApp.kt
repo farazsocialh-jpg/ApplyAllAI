@@ -197,7 +197,7 @@ fun RadarApp(vm: RadarViewModel) {
 
                 SnackbarHost(
                     hostState = snackbarHostState,
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp).navigationBarsPadding(),
                 )
             }
         }

@@ -42,6 +42,6 @@ jobs:
           PUBLIC_ATS_BOARDS: ${{ vars.PUBLIC_ATS_BOARDS }}
         run: |
           python3 -m backend.app.ingest_jobs \
-            --pages 4 \
+            --pages 5 \
             --per-feed 100 \
             --ats-max-boards 150

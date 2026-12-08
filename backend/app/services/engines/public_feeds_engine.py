@@ -38,6 +38,7 @@ FEED_SOURCES = {
     "remotive": "public_remotive",
     "jobicy": "public_jobicy",
     "remoteok": "public_remoteok",
+    "weworkremotely": "public_weworkremotely",
     "hn_whoishiring": "public_hn_whoishiring",
 }
 
@@ -166,8 +167,7 @@ def fetch_arbeitnow(
     """Arbeitnow paginates with ``?page=N`` (an empty page ends the run)."""
     getter = get_json or _default_get_json
     url = "https://www.arbeitnow.com/api/job-board-api"
-    if page and int(page) > 1:
-        url += f"?page={int(page)}"
+    url += f"?page={int(page) if page else 1}"
     payload = getter(url)
     rows = payload.get("data", []) if isinstance(payload, Mapping) else []
     return [job for row in rows[:limit] if isinstance(row, Mapping) and (job := _normalize("arbeitnow", row))]
@@ -303,6 +303,66 @@ def fetch_hn_whoishiring(
     return jobs
 
 
+def fetch_weworkremotely(
+    *,
+    get_text: Any = None,
+    get_json: Any = None,
+    limit: int = 50,
+) -> list[NormalizedJob]:
+    """WeWorkRemotely public RSS feed (no auth)."""
+    getter = get_text
+    if getter is None:
+        def getter(url: str) -> str:
+            import httpx  # lazy
+
+            response = httpx.get(
+                url,
+                timeout=20.0,
+                follow_redirects=True,
+                headers={"Accept": "application/rss+xml, application/xml, text/xml", "User-Agent": "applyallai-feeds/1.0"},
+            )
+            response.raise_for_status()
+            return response.text
+    if get_json is not None and get_text is None:
+        # Allow tests that pass a JSON-style getter returning text.
+        def _json_getter(url: str) -> str:
+            value = get_json(url)
+            return value if isinstance(value, str) else str(value)
+
+        getter = _json_getter
+
+    import xml.etree.ElementTree as ET
+
+    payload = getter("https://weworkremotely.com/remote-jobs.rss")
+    try:
+        root = ET.fromstring(payload)
+    except ET.ParseError:
+        return []
+    jobs: list[NormalizedJob] = []
+    for item in root.iter("item"):
+        title_raw = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        description = item.findtext("description") or ""
+        pub_date = item.findtext("pubDate") or ""
+        company = ""
+        role = title_raw
+        if ":" in title_raw:
+            company, role = title_raw.split(":", 1)
+        row = {
+            "title": role.strip(),
+            "company_name": company.strip() or "Unspecified employer",
+            "url": link,
+            "description": description,
+            "pubDate": pub_date,
+        }
+        job = _normalize("weworkremotely", row)
+        if job is not None:
+            jobs.append(job)
+        if len(jobs) >= max(1, int(limit)):
+            break
+    return jobs
+
+
 def fetch_public_feeds(
     query: str = "",
     *,
@@ -318,6 +378,7 @@ def fetch_public_feeds(
         ("remotive", lambda: fetch_remotive(query, get_json=get_json, limit=limit_per_feed)),
         ("jobicy", lambda: fetch_jobicy(get_json=get_json, limit=limit_per_feed)),
         ("remoteok", lambda: fetch_remoteok(get_json=get_json, limit=limit_per_feed)),
+        ("weworkremotely", lambda: fetch_weworkremotely(limit=limit_per_feed)),
     )
     for name, connector in connectors:
         try:

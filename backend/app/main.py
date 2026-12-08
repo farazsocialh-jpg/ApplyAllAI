@@ -880,6 +880,10 @@ def create_app() -> Any:
             limit = int(request.query_params.get("limit") or 40)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="limit must be an integer") from exc
+        try:
+            offset = int(request.query_params.get("offset") or 0)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="offset must be an integer") from exc
         payload = {
             "roles": values("roles"),
             "skills": values("skills"),
@@ -890,6 +894,7 @@ def create_app() -> Any:
             "query": single("query"),
             "tier": single("tier") or "free",
             "limit": limit,
+            "offset": offset,
         }
         return await _run_job_search(_job_search_request(payload), caller)
 

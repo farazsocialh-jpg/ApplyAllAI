@@ -1153,7 +1153,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             refreshFeed(next)
         }
         update {
-            val msg = if (it.feed.isEmpty()) {
+            val msg = if (it.feed.isEmpty() && it.liveListings.isEmpty()) {
                 "Radar ready · no feed yet. Broaden radius/roles or paste a Tier 3 job URL."
             } else "Radar ready"
             it.copy(message = msg)

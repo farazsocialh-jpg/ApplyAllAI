@@ -77,6 +77,7 @@ def test_ingest_all_paginates_and_upserts(monkeypatch) -> None:
     monkeypatch.setattr(ingestion, "fetch_remotive", lambda *_a, **_k: [])
     monkeypatch.setattr(ingestion, "fetch_remoteok", lambda **_k: [])
     monkeypatch.setattr(ingestion, "fetch_jobicy", lambda **_k: [])
+    monkeypatch.setattr(ingestion, "fetch_weworkremotely", lambda **_k: [])
     monkeypatch.setattr(ingestion, "fetch_hn_whoishiring", lambda **_k: [])
 
     index = InMemoryJobIndex()

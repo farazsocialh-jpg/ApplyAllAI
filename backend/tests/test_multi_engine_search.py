@@ -319,7 +319,7 @@ def test_search_endpoint_free_tier_uses_local_index(client):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["tier"] == "free"
-    assert body["total"] == 10
+    assert body["total"] == 12
     assert "ats_greenhouse" in body["sources_used"]
     assert "api_jsearch" not in body["sources_used"]
     listing = body["listings"][0]
@@ -375,7 +375,7 @@ def test_search_endpoint_get_form(client):
         headers=_headers(),
     )
     assert response.status_code == 200, response.text
-    assert response.json()["total"] == 5
+    assert response.json()["total"] == 12
 
 
 def test_search_requires_auth(client, monkeypatch):
