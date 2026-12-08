@@ -66,7 +66,7 @@ private val reportReasons = listOf(
     "Scam signal", "Expired / removed", "Incorrect employer", "Incorrect details", "Other",
 )
 
-private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, SETTINGS, CV_LAB, WAR_ROOM, INTEL, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK, DRAFT_BANNER }
+private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, SETTINGS, CV_LAB, WAR_ROOM, INTEL, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK }
 
 @Composable
 fun RadarApp(vm: RadarViewModel) {
@@ -87,7 +87,6 @@ fun RadarApp(vm: RadarViewModel) {
         var lastBackAt by remember { mutableStateOf(0L) }
         var insideTrackOpen by remember { mutableStateOf(false) }
         var starDrawerOpen by remember { mutableStateOf(false) }
-        val hasDraftBanner = state.drafts.isNotEmpty() && state.sniper == null
 
         LaunchedEffect(state.message) {
             val message = state.message ?: return@LaunchedEffect
@@ -113,7 +112,6 @@ fun RadarApp(vm: RadarViewModel) {
             state.sniper != null -> RadarBackState.SNIPER_REVIEW
             state.deepLinkJobId != null && state.deepLinkJobId == state.openJobId -> RadarBackState.DEEP_LINK
             state.openJobId != null -> RadarBackState.JOB_DETAIL
-            hasDraftBanner -> RadarBackState.DRAFT_BANNER
             state.tab == RadarTab.CV_LAB -> RadarBackState.CV_LAB
             state.tab == RadarTab.WAR_ROOM -> RadarBackState.WAR_ROOM
             state.tab == RadarTab.INTEL -> RadarBackState.INTEL
@@ -128,7 +126,6 @@ fun RadarApp(vm: RadarViewModel) {
                 RadarBackState.STAR_DRAWER -> starDrawerOpen = false
                 RadarBackState.SETTINGS -> vm.closeSettings()
                 RadarBackState.JOB_DETAIL -> vm.closeJob()
-                RadarBackState.DRAFT_BANNER -> vm.closeSniper() // dismiss banner context; drafts remain pinned
                 RadarBackState.FOCUS_DECK -> vm.setMode(FeedMode.COMPACT_LIST)
                 RadarBackState.CV_LAB, RadarBackState.WAR_ROOM, RadarBackState.INTEL -> vm.openTab(RadarTab.RADAR)
                 RadarBackState.DEEP_LINK -> vm.closeJob()
@@ -179,13 +176,6 @@ fun RadarApp(vm: RadarViewModel) {
                                 RadarTab.CV_LAB -> CvLabScreen(state, vm)
                                 RadarTab.WAR_ROOM -> com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
                                 RadarTab.INTEL -> com.jobradar.app.ui.intel.IntelScreen(state, vm)
-                            }
-                        }
-                        if (hasDraftBanner) {
-                            Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                TextButton(onClick = { state.drafts.values.firstOrNull()?.let { vm.openJob(it.jobId) } }) {
-                                    Text("Draft CV & Cover Letter Ready · Tap to Review")
-                                }
                             }
                         }
                         RadarTabBar(state, vm)
@@ -300,7 +290,7 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
             selected = state.tab == RadarTab.RADAR,
             onClick = { vm.openTab(RadarTab.RADAR) },
             icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            label = { Text("Radar") },
+            label = { Text("Jobs") },
         )
         NavigationBarItem(
             selected = state.tab == RadarTab.CV_LAB,
@@ -308,12 +298,12 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
             icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
             label = {
                 Box {
-                    Text("CV Lab")
+                    Text("Tailor CV")
                     val open = state.fixQueue.count { state.fixStates[it.id]?.status ==
-                        com.jobradar.app.data.IssueStatus.PENDING }
+                        com.jobradar.app.data.IssueStatus.PENDING } + state.drafts.size
                     if (open > 0 && state.tab != RadarTab.CV_LAB) {
                         Text(
-                            " $open",
+                            " •",
                             style = MaterialTheme.typography.labelSmall,
                             color = extras.warning,
                         )
@@ -325,24 +315,7 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
             selected = state.tab == RadarTab.WAR_ROOM,
             onClick = { vm.openTab(RadarTab.WAR_ROOM) },
             icon = { Icon(Icons.Filled.CheckCircle, contentDescription = null) },
-            label = {
-                Box {
-                    Text("War Room")
-                    if (state.dueFollowUps.isNotEmpty() && state.tab != RadarTab.WAR_ROOM) {
-                        Text(
-                            " ${state.dueFollowUps.size}",
-                            style = MonoTextStyle,
-                            color = extras.warning,
-                        )
-                    }
-                }
-            },
-        )
-        NavigationBarItem(
-            selected = state.tab == RadarTab.INTEL,
-            onClick = { vm.openTab(RadarTab.INTEL) },
-            icon = { Icon(Icons.Filled.Info, contentDescription = null) },
-            label = { Text("Intel") },
+            label = { Text("Tracker") },
         )
     }
 }

@@ -22,9 +22,9 @@ import com.jobradar.app.data.ApplicationEventEntity
 import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
+import com.jobradar.app.data.CvFileParser
 import com.jobradar.app.data.CvImportClient
 import com.jobradar.app.data.DbKeyStore
-import com.jobradar.app.data.CvImportResult
 import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
@@ -713,7 +713,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         )
     }
 
-    /** Uploads the real file bytes and shows only the stage/status the client reports. */
+    /** Parses the uploaded file entirely on-device and feeds the text to CvTextParser. */
     fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
         if (state.onboarding.parseStatus == "parsing") return
         updateOnboarding {
@@ -724,56 +724,64 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 parseStatus = "parsing",
                 parseStageLabel = "Extracting layout on-device",
                 parseError = "",
-                backendStatus = "",
-                backendStage = "",
+                backendStatus = "local",
+                backendStage = "on-device",
                 diagnostics = emptyList(),
             )
         }
         viewModelScope.launch {
-            val allowHttp = CvImportClient.isDebuggable(getApplication())
-            // Pass 1-3 run entirely on-device first; the backend import is the
-            // fallback for files the local extractor cannot read.
+            // Pass 1-3 run entirely on-device: layout extraction, dual parse +
+            // audit, then a targeted reparse of the flagged gaps.
             val local = withContext(Dispatchers.IO) {
                 runCatching {
                     val lines = LayoutCvExtractor.extract(getApplication(), bytes, fileName, mimeType)
                     GoldStandardCvParser.parseDetailed(lines)
                 }.getOrNull()
             }
-            val localProfile = local?.profile
-            val usable = localProfile != null &&
-                (localProfile.experiences.isNotEmpty() || localProfile.summary.isNotBlank() || localProfile.skills.isNotEmpty())
-            if (local != null && usable) {
-                applyParsed(
-                    cv = local.profile.copy(diagnostics = local.diagnostics),
-                    source = "uploaded",
-                    status = "done",
-                    stage = "On-device 3-pass parser · ${local.confidence}% confidence",
-                    backendStatus = "local",
-                    backendStage = "layout → audit → targeted reparse",
-                    diagnostics = local.diagnostics,
-                    fileName = fileName,
-                )
-                return@launch
+            val layoutProfile = local?.profile
+            val layoutUsable = layoutProfile != null &&
+                (layoutProfile.experiences.isNotEmpty() || layoutProfile.summary.isNotBlank() || layoutProfile.skills.isNotEmpty())
+            var stage = "On-device 3-pass parser"
+            var backendStage = "layout → audit → targeted reparse"
+            var cv: StructuredCvProfile? = null
+            if (local != null && layoutUsable) {
+                cv = local.profile.copy(diagnostics = local.diagnostics)
+                stage = "On-device 3-pass parser · ${local.confidence}% confidence"
+            } else {
+                // Images and unreadable layouts fall back to plain/OCR text
+                // extraction, which also runs entirely on-device.
+                cv = runCatching {
+                    val context = getApplication<android.app.Application>()
+                    val text = CvFileParser.extractText(context, bytes, fileName, mimeType)
+                    if (text.isBlank()) {
+                        throw IllegalStateException("No text could be extracted from $fileName.")
+                    }
+                    CvTextParser.parse(text)
+                }.getOrNull()
+                stage = "On-device parser"
+                backendStage = "on-device"
             }
-            when (val result = CvImportClient.import(preferences, fileName, bytes, mimeType, allowHttp)) {
-                is CvImportResult.Success -> applyParsed(
-                    cv = result.cv,
+            if (cv != null) {
+                applyParsed(
+                    cv = cv,
                     source = "uploaded",
                     status = "done",
-                    stage = "Backend import",
-                    backendStatus = result.status,
-                    backendStage = result.stage,
-                    diagnostics = result.diagnostics,
+                    stage = stage,
+                    backendStatus = "local",
+                    backendStage = backendStage,
+                    diagnostics = cv.diagnostics,
                     fileName = fileName,
                 )
-                is CvImportResult.Failure -> updateOnboarding {
+            } else {
+                val message = "No readable text found in $fileName."
+                updateOnboarding {
                     it.copy(
                         step = 3,
                         parseStatus = "error",
-                        parseStageLabel = "Import unavailable",
-                        parseError = result.error,
+                        parseStageLabel = "On-device import failed",
+                        parseError = message,
                         backendStatus = "failed",
-                        diagnostics = listOf(result.error),
+                        diagnostics = listOf(message),
                     )
                 }
             }
