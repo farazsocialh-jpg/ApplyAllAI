@@ -95,7 +95,10 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    // The @Config(sdk = [33]) tests run on API 33, while Robolectric also loads
+    // the compileSdk 35 framework jar when installing the app package.
     robolectricRuntime("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
+    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
