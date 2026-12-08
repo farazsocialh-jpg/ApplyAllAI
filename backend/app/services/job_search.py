@@ -53,6 +53,7 @@ class JobSearchRequest(BaseModel):
     query: str | None = None
     tier: str = "free"
     limit: int = Field(default=40, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
 
     @field_validator("roles", "skills", "work_modes", "employment_types", mode="before")
     @classmethod
@@ -94,11 +95,11 @@ def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _query_index(index: Any, query_text: str) -> list[NormalizedJob]:
+def _query_index(index: Any, query_text: str, offset: int = 0) -> list[NormalizedJob]:
     try:
-        return index.query(limit=500, query=query_text)
+        return index.query(limit=500, query=query_text, offset=offset)
     except TypeError:  # in-memory index has no FTS parameter
-        return index.query(limit=500)
+        return index.query(limit=500, offset=offset)
 
 
 def search_jobs(
@@ -147,20 +148,25 @@ def search_jobs(
         employment_types=request.employment_types,
         country=request.country,
         location=request.location,
-        limit=request.limit,
+        limit=None,
     )
+
+    total = len(ranked)
+    page = ranked[request.offset : request.offset + request.limit]
 
     sources = sorted({str(item.get("source")) for item in ranked if item.get("source")})
     if pro_source and pro_source not in sources:
         sources.append(pro_source)
 
     return {
-        "total": len(ranked),
+        "total": total,
         "tier": request.tier,
-        "listings": [_listing(item) for item in ranked],
+        "listings": [_listing(item) for item in page],
         "sources_used": sources,
         "index_size": index.count() if hasattr(index, "count") else len(candidates),
         "needs_refresh": len(candidates) < MIN_LOCAL_MATCHES,
+        "offset": request.offset,
+        "limit": request.limit,
     }
 
 

@@ -513,11 +513,14 @@ class InMemoryJobIndex:
             if getattr(target, field) in (None, "") and getattr(other, field) not in (None, ""):
                 setattr(target, field, getattr(other, field))
 
-    def query(self, *, limit: int = 500) -> list[NormalizedJob]:
+    def query(self, *, limit: int = 500, query: str = "", offset: int = 0) -> list[NormalizedJob]:
         with self._lock:
             rows = list(self._by_url.values())
         rows.sort(key=lambda job: job.posted_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-        return rows[:limit]
+        start = max(0, int(offset or 0))
+        if limit is None:
+            return rows[start:]
+        return rows[start : start + int(limit)]
 
     def count(self) -> int:
         with self._lock:
@@ -654,19 +657,32 @@ class PostgresJobIndex:
                     conn.commit()
         return added
 
-    def query(self, *, limit: int = 500, query: str = "") -> list[NormalizedJob]:
+    def query(self, *, limit: int = 500, query: str = "", offset: int = 0) -> list[NormalizedJob]:
         self.init_schema()
-        sql = (
-            "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
-            "location_text, country, work_mode, employment_type, eligible_countries, "
-            "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
-            "job_url, raw, first_seen_at, last_seen_at "
-            "FROM job_index WHERE dead_at IS NULL "
-            "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
-            "last_seen_at DESC NULLS LAST LIMIT %s"
-        )
+        if limit is None:
+            sql = (
+                "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
+                "location_text, country, work_mode, employment_type, eligible_countries, "
+                "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
+                "job_url, raw, first_seen_at, last_seen_at "
+                "FROM job_index WHERE dead_at IS NULL "
+                "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
+                "last_seen_at DESC NULLS LAST OFFSET %s"
+            )
+            params = (query or "", max(0, int(offset or 0)))
+        else:
+            sql = (
+                "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
+                "location_text, country, work_mode, employment_type, eligible_countries, "
+                "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
+                "job_url, raw, first_seen_at, last_seen_at "
+                "FROM job_index WHERE dead_at IS NULL "
+                "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
+                "last_seen_at DESC NULLS LAST LIMIT %s OFFSET %s"
+            )
+            params = (query or "", int(limit), max(0, int(offset or 0)))
         with self._connect() as conn:
-            cursor = conn.execute(sql, (query or "", int(limit)))
+            cursor = conn.execute(sql, params)
             rows = cursor.fetchall()
             names = [description.name for description in cursor.description or []]
         return [self._row_to_job(dict(zip(names, row))) for row in rows]

@@ -142,7 +142,8 @@ object DiscoveryClient {
         employmentTypes: List<String> = emptyList(),
         query: String? = null,
         tier: String = "free",
-        limit: Int = 40,
+        limit: Int = 100,
+        offset: Int = 0,
         allowHttp: Boolean,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)
@@ -159,6 +160,7 @@ object DiscoveryClient {
             put("employment_types", buildJsonArray { employmentTypes.forEach { add(it) } })
             put("tier", tier)
             put("limit", limit)
+            put("offset", offset)
             location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
             country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
             query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("query", it) }
@@ -204,7 +206,7 @@ object DiscoveryClient {
      */
     suspend fun fetchPublicFeed(): DiscoveryResult = withContext(Dispatchers.IO) {
         val listings = mutableListOf<Listing>()
-        val remotiveUrl = runCatching { URL("https://remotive.com/api/remote-jobs?limit=30") }.getOrNull()
+        val remotiveUrl = runCatching { URL("https://remotive.com/api/remote-jobs?limit=100") }.getOrNull()
         if (remotiveUrl != null && CvImportClient.isAllowedUrl(remotiveUrl, allowHttp = true)) {
             runCatching {
                 val root = Json.parseToJsonElement(getText(remotiveUrl)).jsonObject
@@ -230,7 +232,7 @@ object DiscoveryClient {
         if (arbeitnowUrl != null && CvImportClient.isAllowedUrl(arbeitnowUrl, allowHttp = true)) {
             runCatching {
                 val root = Json.parseToJsonElement(getText(arbeitnowUrl)).jsonObject
-                (root["data"] as? JsonArray).orEmpty().take(30).forEach { el ->
+                (root["data"] as? JsonArray).orEmpty().take(100).forEach { el ->
                     val obj = el as? JsonObject ?: return@forEach
                     feedListing(
                         externalId = obj.str("slug") ?: obj.str("url"),

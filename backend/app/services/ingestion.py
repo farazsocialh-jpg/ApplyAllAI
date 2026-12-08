@@ -31,6 +31,7 @@ from .engines.public_feeds_engine import (
     fetch_jobicy,
     fetch_remoteok,
     fetch_remotive,
+    fetch_weworkremotely,
 )
 from .job_index import (
     NormalizedJob,
@@ -209,6 +210,7 @@ def ingest_all(
             )
         _add(jobs, stats, "public_remoteok", lambda: fetch_remoteok(get_json=get_json, limit=per_feed))
         _add(jobs, stats, "public_jobicy", lambda: fetch_jobicy(get_json=get_json, limit=per_feed))
+        _add(jobs, stats, "public_weworkremotely", lambda: fetch_weworkremotely(limit=per_feed))
 
     if include_hn:
         _add(

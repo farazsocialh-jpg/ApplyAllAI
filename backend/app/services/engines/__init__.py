@@ -23,6 +23,7 @@ from .public_feeds_engine import (
     fetch_public_feeds,
     fetch_remoteok,
     fetch_remotive,
+    fetch_weworkremotely,
 )
 from .web_crawler_engine import crawl_site, extract_jobpostings
 
@@ -42,6 +43,7 @@ __all__ = [
     "fetch_public_feeds",
     "fetch_remoteok",
     "fetch_remotive",
+    "fetch_weworkremotely",
     "FEED_SOURCES",
     "linkedin_guest_search",
     "parse_linkedin_cards",
