@@ -14,6 +14,7 @@ import time
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urljoin, urlparse
 
+from ..html_text import html_to_markdown
 from ..job_index import (
     NormalizedJob,
     normalize_employment_type,
@@ -156,7 +157,7 @@ def extract_jobpostings(html: str, page_url: str = "") -> list[NormalizedJob]:
         organization = item.get("hiringOrganization")
         company = _first_text(organization)[:200] or "Unspecified employer"
         location_text, country = _job_location(item.get("jobLocation"))
-        description = strip_html(item.get("description"))
+        description = html_to_markdown(item.get("description"))
         employment_types = _as_list(item.get("employmentType"))
         employment_raw = employment_types[0] if employment_types else None
         job_location_type = str(item.get("jobLocationType") or "")

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
+from ..html_text import html_to_markdown
 from ..job_index import (
     NormalizedJob,
     normalize_employment_type,
@@ -184,7 +185,7 @@ def _job(
     if not title_text or not url_text:
         return None
     location_text = _location(location)
-    description_text = strip_html(description)
+    description_text = html_to_markdown(description)
     min_salary, max_salary, currency = parse_salary_range(
         salary[0], salary[1], salary[2], text=salary[0] if isinstance(salary[0], str) else None
     )

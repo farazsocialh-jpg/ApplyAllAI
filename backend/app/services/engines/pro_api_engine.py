@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from .common import PRO_SEARCH_TTL, get_search_cache, http_get_json, stable_key
+from ..html_text import html_to_markdown
 from ..job_index import (
     NormalizedJob,
     normalize_employment_type,
@@ -80,7 +81,7 @@ def _normalize(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
             )
             if part
         )
-        description = strip_html(row.get("job_description"))
+        description = html_to_markdown(row.get("job_description"))
         url = str(row.get("job_apply_link") or row.get("job_google_link") or "").strip()
         employment_raw = row.get("job_employment_type")
         remote = row.get("job_is_remote")
@@ -95,7 +96,7 @@ def _normalize(source: str, row: Mapping[str, Any]) -> NormalizedJob | None:
         title = strip_html(row.get("title"))[:300]
         company = strip_html(row.get("company_name"))[:200] or "Unspecified employer"
         location = str(row.get("location") or "").strip()
-        description = strip_html(row.get("description"))
+        description = html_to_markdown(row.get("description"))
         options = row.get("apply_options") if isinstance(row.get("apply_options"), list) else []
         url = ""
         if options and isinstance(options[0], Mapping):

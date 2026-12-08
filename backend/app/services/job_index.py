@@ -16,6 +16,7 @@ Nothing here imports httpx, psycopg or redis at module import time.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import logging
 import os
@@ -91,6 +92,7 @@ class NormalizedJob(BaseModel):
         "full-time", "part-time", "contract", "fractional", "internship", "unknown"
     ] = "unknown"
     eligible_countries: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
     salary_min: Optional[Decimal] = None
     salary_max: Optional[Decimal] = None
     salary_currency: Optional[str] = None
@@ -262,20 +264,169 @@ def parse_salary_range(
 
 
 def strip_html(value: Any) -> str:
+    """Single-line HTML-to-text for titles, company names and short labels.
+
+    Descriptions keep their structure through
+    :func:`backend.app.services.html_text.html_to_markdown` instead.
+    """
     if value is None:
         return ""
     text = str(value)
-    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
+    text = re.sub(r"(?is)<(script|style|head|noscript|template|svg)\b[^>]*>.*?</\1\s*>", " ", text)
     text = re.sub(r"(?s)<[^>]+>", " ", text)
-    text = (
-        text.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", '"')
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-    )
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+#: Conservative skill vocabulary for clean tagging of ingested postings.  The
+#: matcher is word-bounded so ``R``/``Go``/``C`` do not match inside words.
+SKILL_KEYWORDS: tuple[str, ...] = (
+    "python",
+    "java",
+    "kotlin",
+    "swift",
+    "golang",
+    "rust",
+    "typescript",
+    "javascript",
+    "react",
+    "next.js",
+    "vue",
+    "angular",
+    "node.js",
+    "django",
+    "fastapi",
+    "flask",
+    "spring boot",
+    "postgresql",
+    "mysql",
+    "mongodb",
+    "redis",
+    "kafka",
+    "kubernetes",
+    "docker",
+    "terraform",
+    "aws",
+    "azure",
+    "gcp",
+    "graphql",
+    "rest api",
+    "machine learning",
+    "pytorch",
+    "tensorflow",
+    "llm",
+    "data engineering",
+    "sql",
+    "android",
+    "ios",
+    "devops",
+    "sre",
+    "security",
+    "figma",
+    "product design",
+    "ux",
+    "ci/cd",
+)
+
+_COUNTRY_ALIASES: dict[str, str] = {
+    "united states": "US",
+    "usa": "US",
+    "u.s.": "US",
+    "us": "US",
+    "united kingdom": "GB",
+    "uk": "GB",
+    "england": "GB",
+    "london": "GB",
+    "canada": "CA",
+    "germany": "DE",
+    "berlin": "DE",
+    "munich": "DE",
+    "france": "FR",
+    "paris": "FR",
+    "netherlands": "NL",
+    "amsterdam": "NL",
+    "spain": "ES",
+    "madrid": "ES",
+    "barcelona": "ES",
+    "portugal": "PT",
+    "lisbon": "PT",
+    "poland": "PL",
+    "warsaw": "PL",
+    "ireland": "IE",
+    "dublin": "IE",
+    "sweden": "SE",
+    "stockholm": "SE",
+    "switzerland": "CH",
+    "zurich": "CH",
+    "india": "IN",
+    "bangalore": "IN",
+    "bengaluru": "IN",
+    "pakistan": "PK",
+    "karachi": "PK",
+    "lahore": "PK",
+    "qatar": "QA",
+    "doha": "QA",
+    "united arab emirates": "AE",
+    "uae": "AE",
+    "dubai": "AE",
+    "abu dhabi": "AE",
+    "saudi arabia": "SA",
+    "riyadh": "SA",
+    "australia": "AU",
+    "sydney": "AU",
+    "melbourne": "AU",
+    "new zealand": "NZ",
+    "singapore": "SG",
+    "japan": "JP",
+    "tokyo": "JP",
+    "brazil": "BR",
+    "mexico": "MX",
+    "argentina": "AR",
+    "south africa": "ZA",
+    "nigeria": "NG",
+    "kenya": "KE",
+    "egypt": "EG",
+    "turkey": "TR",
+    "israel": "IL",
+    "remote": "",
+    "worldwide": "",
+    "anywhere": "",
+}
+
+
+def extract_skills(*values: Any, limit: int = 12) -> list[str]:
+    """Word-bounded, deduplicated skill tags from text or board tag lists."""
+    haystack_parts: list[str] = []
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, (list, tuple, set)):
+            haystack_parts.extend(str(item) for item in value if item)
+        else:
+            haystack_parts.append(str(value))
+    haystack = " ".join(haystack_parts).lower()
+    found: list[str] = []
+    for skill in SKILL_KEYWORDS:
+        pattern = r"(?<![a-z0-9])" + re.escape(skill) + r"(?![a-z0-9])"
+        if re.search(pattern, haystack) and skill not in found:
+            found.append(skill)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def country_code(*values: Any) -> Optional[str]:
+    """Best-effort ISO-3166 alpha-2 code from location/country text."""
+    for value in values:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        if len(text) == 2 and text.isalpha():
+            return text.upper()
+        lowered = text.lower()
+        for alias, code in _COUNTRY_ALIASES.items():
+            if re.search(r"(?<![a-z])" + re.escape(alias) + r"(?![a-z])", lowered):
+                return code or None
+    return None
 
 
 def dedupe_jobs(jobs: Iterable[NormalizedJob]) -> list[NormalizedJob]:

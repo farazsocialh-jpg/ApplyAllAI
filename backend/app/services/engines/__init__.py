@@ -14,7 +14,16 @@ from .boards_engine import (
     search_boards,
 )
 from .pro_api_engine import configured_provider, pro_allowed, search_pro
-from .public_feeds_engine import fetch_public_feeds
+from .public_feeds_engine import (
+    FEED_SOURCES,
+    fetch_arbeitnow,
+    fetch_himalayas,
+    fetch_hn_whoishiring,
+    fetch_jobicy,
+    fetch_public_feeds,
+    fetch_remoteok,
+    fetch_remotive,
+)
 from .web_crawler_engine import crawl_site, extract_jobpostings
 
 __all__ = [
@@ -25,8 +34,15 @@ __all__ = [
     "crawl_site",
     "discover_from_common_crawl",
     "extract_jobpostings",
+    "fetch_arbeitnow",
     "fetch_board",
+    "fetch_himalayas",
+    "fetch_hn_whoishiring",
+    "fetch_jobicy",
     "fetch_public_feeds",
+    "fetch_remoteok",
+    "fetch_remotive",
+    "FEED_SOURCES",
     "linkedin_guest_search",
     "parse_linkedin_cards",
     "pro_allowed",

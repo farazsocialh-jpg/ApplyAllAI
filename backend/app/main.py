@@ -41,7 +41,7 @@ from .http_helpers import (
     valid_correlation_id,
     validate_upload,
 )
-from .services import fractional, inside_track, intel, job_search, ltr, ranking
+from .services import fractional, inside_track, intel, job_search, ltr, org_chart, ranking
 from .services.ats_parse_check import check_docx, check_pdf
 from .services.budget import BudgetGuard, DailyQuotaExceeded
 from .services.crypto import EnvelopeCipher
@@ -900,11 +900,18 @@ def create_app() -> Any:
             pattern_inferred=bool(payload.get("pattern_inferred", inferred is not None)),
             smtp_deliverable=bool(payload.get("smtp_deliverable", False)),
         )
+        chart = org_chart.build_org_chart(
+            str(payload.get("company") or ""),
+            str(payload.get("role") or payload.get("contact_role") or ""),
+            str(payload.get("description") or ""),
+        )
         return {
             "job_id": job_id,
             "company_domain": domain,
             "inferred_email": inferred,
             "contact": _contact_dict(contact),
+            "org_chart": chart,
+            "search_url": chart["search_url"],
         }
 
     @app.post("/api/v1/jobs/{job_id}/research")
