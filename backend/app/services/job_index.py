@@ -1,0 +1,543 @@
+"""Normalized job schema, deduplication and the shared job index.
+
+The tenant-scoped ``jobs`` table in :mod:`backend.app.db` is the per-user feed
+cache.  This module owns the *global* catalog (``job_index`` + ``companies``)
+that every tenant searches, so it is deliberately not row-level-security scoped.
+
+Direct employer sources (``ats_*`` and ``schema_jsonld``) always win over
+aggregator mirrors (``jobspy_*``, ``api_*``, ``public_*``) for the same posting,
+so the app hands the user the employer's own application link.
+
+Postgres is used when ``DATABASE_URL`` is configured; otherwise a thread-safe
+in-memory index keeps the unit tests and the single-process deployment working.
+Nothing here imports httpx, psycopg or redis at module import time.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Iterable, Literal, Mapping, Optional
+from urllib.parse import urlsplit, urlunsplit
+
+from pydantic import BaseModel, Field, model_validator
+
+logger = logging.getLogger(__name__)
+
+TRACKING_PARAMS = {
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "ref",
+    "source",
+    "gh_src",
+    "lever-source",
+}
+
+#: Source preference for duplicate resolution.  Higher wins.
+SOURCE_PRIORITY: dict[str, int] = {
+    "ats_greenhouse": 30,
+    "ats_lever": 30,
+    "ats_ashby": 30,
+    "ats_workable": 30,
+    "ats_smartrecruiters": 30,
+    "ats_recruitee": 30,
+    "schema_jsonld": 20,
+    "public_arbeitnow": 10,
+    "public_himalayas": 10,
+    "public_remotive": 10,
+    "public_jobicy": 10,
+    "jobspy_linkedin": 5,
+    "jobspy_indeed": 5,
+    "jobspy_glassdoor": 5,
+    "jobspy_zip_recruiter": 5,
+    "jobspy_bayt": 5,
+    "jobspy_naukri": 5,
+    "jobspy_seek": 5,
+    "api_jsearch": 1,
+    "api_serpapi": 1,
+}
+
+WORK_MODES = ("remote", "hybrid", "onsite", "unknown")
+EMPLOYMENT_TYPES = (
+    "full-time",
+    "part-time",
+    "contract",
+    "fractional",
+    "internship",
+    "unknown",
+)
+
+_MAX_TEXT = 200_000
+
+
+class NormalizedJob(BaseModel):
+    source: str
+    source_job_id: Optional[str] = None
+    title: str
+    company: str
+    location_text: Optional[str] = None
+    country: Optional[str] = None
+    work_mode: Literal["remote", "hybrid", "onsite", "unknown"] = "unknown"
+    employment_type: Literal[
+        "full-time", "part-time", "contract", "fractional", "internship", "unknown"
+    ] = "unknown"
+    eligible_countries: list[str] = Field(default_factory=list)
+    salary_min: Optional[Decimal] = None
+    salary_max: Optional[Decimal] = None
+    salary_currency: Optional[str] = None
+    description: Optional[str] = None
+    posted_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    job_url: str
+    canonical_url: str = ""
+    fingerprint: str = ""
+    raw: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _fill_derived_fields(self) -> "NormalizedJob":
+        if not self.job_url:
+            raise ValueError("job_url is required")
+        if not self.canonical_url:
+            self.canonical_url = canonicalize_url(self.job_url)
+        if not self.fingerprint:
+            self.fingerprint = compute_fingerprint(
+                self.company, self.title, self.location_text, self.posted_at
+            )
+        if self.description and len(self.description) > _MAX_TEXT:
+            self.description = self.description[:_MAX_TEXT]
+        return self
+
+    def dedupe_key(self) -> str:
+        return self.fingerprint or self.canonical_url
+
+
+def canonicalize_url(url: str) -> str:
+    parts = urlsplit(url.strip())
+    scheme = "https" if parts.scheme.lower() in ("http", "https", "") else parts.scheme.lower()
+    query_items = [
+        (k, v)
+        for k, v in (item.split("=", 1) if "=" in item else (item, "") for item in parts.query.split("&") if item)
+        if k.lower() not in TRACKING_PARAMS
+    ]
+    query = "&".join(f"{k}={v}" if v else k for k, v in sorted(query_items))
+    return urlunsplit((scheme, parts.netloc.lower(), parts.path.rstrip("/") or "/", query, ""))
+
+
+def compute_fingerprint(
+    company: str, title: str, location: Optional[str], posted_at: Optional[datetime]
+) -> str:
+    date_part = posted_at.strftime("%Y-%m-%d") if posted_at else ""
+    raw_key = "|".join(
+        [
+            re.sub(r"\s+", " ", (company or "").lower()).strip(),
+            re.sub(r"\s+", " ", (title or "").lower()).strip(),
+            re.sub(r"\s+", " ", (location or "").lower()).strip(),
+            date_part,
+        ]
+    )
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def is_direct_source(source: str) -> bool:
+    return source.startswith("ats_") or source == "schema_jsonld"
+
+
+def source_priority(source: str) -> int:
+    if source in SOURCE_PRIORITY:
+        return SOURCE_PRIORITY[source]
+    if is_direct_source(source):
+        return 25
+    if source.startswith("public_"):
+        return 10
+    if source.startswith("jobspy_"):
+        return 5
+    if source.startswith("api_"):
+        return 1
+    return 0
+
+
+def _as_datetime(value: Any) -> Optional[datetime]:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    else:
+        text = str(value).strip().replace("Z", "+00:00")
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _as_decimal(value: Any) -> Optional[Decimal]:
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def normalize_work_mode(value: Any, *, location: str = "", title: str = "", description: str = "") -> str:
+    text = str(value or "").strip().lower().replace("_", "-")
+    if text in WORK_MODES:
+        return text
+    if text in {"telecommute", "telecommuting", "fully remote", "work from home", "wfh", "anywhere"}:
+        return "remote"
+    if text in {"partially remote", "part-remote", "hybrid-remote"}:
+        return "hybrid"
+    if text in {"in-person", "in person", "on-site", "office"}:
+        return "onsite"
+    haystack = f"{location} {title} {description[:600]}".lower()
+    if re.search(r"\b(remote|anywhere|work from home|distributed)\b", haystack):
+        return "remote"
+    if re.search(r"\bhybrid\b", haystack):
+        return "hybrid"
+    if re.search(r"\b(on-?site|in-?office|in person)\b", haystack):
+        return "onsite"
+    return "unknown"
+
+
+def normalize_employment_type(value: Any, *, description: str = "") -> str:
+    text = str(value or "").strip().lower().replace("_", "-")
+    if text in EMPLOYMENT_TYPES:
+        return text
+    if text in {"fulltime", "full time", "permanent", "regular"}:
+        return "full-time"
+    if text in {"parttime", "part time"}:
+        return "part-time"
+    if text in {"temporary", "temp", "freelance", "contractor", "fixed-term"}:
+        return "contract"
+    if text in {"intern", "co-op", "coop"}:
+        return "internship"
+    if "fractional" in text:
+        return "fractional"
+    lowered = description[:800].lower()
+    if "fractional" in lowered:
+        return "fractional"
+    return "unknown"
+
+
+def parse_salary_range(
+    minimum: Any = None,
+    maximum: Any = None,
+    currency: Any = None,
+    *,
+    text: Any = None,
+) -> tuple[Optional[Decimal], Optional[Decimal], Optional[str]]:
+    """Best-effort salary parsing shared by every connector."""
+    min_value = _as_decimal(minimum)
+    max_value = _as_decimal(maximum)
+    code = str(currency or "").strip().upper()[:3] or None
+    if (min_value is None or max_value is None) and text:
+        raw = str(text)
+        numbers = [n.replace(",", "") for n in re.findall(r"\d[\d,.]*", raw)]
+        parsed: list[Decimal] = []
+        for number in numbers[:2]:
+            value = _as_decimal(number)
+            if value is not None:
+                parsed.append(value)
+        if parsed:
+            min_value = min_value if min_value is not None else min(parsed)
+            max_value = max_value if max_value is not None else max(parsed)
+        match = re.search(r"\b(USD|EUR|GBP|CAD|AUD|CHF|INR|AED|SAR|SEK|PLN|BRL|MXN)\b", raw, re.I)
+        if code is None and match:
+            code = match.group(1).upper()
+    if min_value is not None and max_value is not None and max_value < min_value:
+        min_value, max_value = max_value, min_value
+    return min_value, max_value, code
+
+
+def strip_html(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = (
+        text.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", '"')
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+    )
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def dedupe_jobs(jobs: Iterable[NormalizedJob]) -> list[NormalizedJob]:
+    """Collapse mirrors of one posting, keeping the most direct source.
+
+    When a direct source replaces a mirror, missing descriptive fields from the
+    mirror (salary, description, dates) are carried over rather than lost.
+    """
+    chosen: dict[str, NormalizedJob] = {}
+    for job in jobs:
+        key = job.dedupe_key()
+        current = chosen.get(key)
+        if current is None:
+            chosen[key] = job
+            continue
+        if source_priority(job.source) > source_priority(current.source):
+            for field in (
+                "description",
+                "salary_min",
+                "salary_max",
+                "salary_currency",
+                "posted_at",
+                "expires_at",
+                "location_text",
+                "country",
+                "eligible_countries",
+            ):
+                if getattr(job, field) in (None, "", []) and getattr(current, field) not in (None, "", []):
+                    setattr(job, field, getattr(current, field))
+            chosen[key] = job
+        else:
+            for field in ("description", "salary_min", "salary_max", "salary_currency", "posted_at", "expires_at"):
+                if getattr(current, field) in (None, "") and getattr(job, field) not in (None, ""):
+                    setattr(current, field, getattr(job, field))
+    return list(chosen.values())
+
+
+# ---------------------------------------------------------------------------
+# In-memory index (default for tests and single-process deployments)
+# ---------------------------------------------------------------------------
+
+
+class InMemoryJobIndex:
+    """Thread-safe global catalog with fingerprint + canonical-URL dedup."""
+
+    backend = "memory"
+
+    def __init__(self) -> None:
+        self._by_url: dict[str, NormalizedJob] = {}
+        self._by_fingerprint: dict[str, str] = {}
+        self._lock = threading.Lock()
+
+    def upsert(self, jobs: Iterable[NormalizedJob]) -> int:
+        added = 0
+        for job in dedupe_jobs(jobs):
+            with self._lock:
+                existing_url = self._by_url.get(job.canonical_url)
+                fp_url = self._by_fingerprint.get(job.fingerprint)
+                if existing_url is not None:
+                    if source_priority(job.source) >= source_priority(existing_url.source):
+                        self._by_url[job.canonical_url] = job
+                        self._by_fingerprint[job.fingerprint] = job.canonical_url
+                    else:
+                        self._merge_missing(existing_url, job)
+                    continue
+                if fp_url is not None and fp_url in self._by_url:
+                    existing = self._by_url[fp_url]
+                    if source_priority(job.source) > source_priority(existing.source):
+                        del self._by_url[fp_url]
+                        self._by_url[job.canonical_url] = job
+                        self._by_fingerprint[job.fingerprint] = job.canonical_url
+                        added += 1
+                    else:
+                        self._merge_missing(existing, job)
+                    continue
+                self._by_url[job.canonical_url] = job
+                self._by_fingerprint[job.fingerprint] = job.canonical_url
+                added += 1
+        return added
+
+    @staticmethod
+    def _merge_missing(target: NormalizedJob, other: NormalizedJob) -> None:
+        for field in ("description", "salary_min", "salary_max", "salary_currency", "posted_at", "expires_at"):
+            if getattr(target, field) in (None, "") and getattr(other, field) not in (None, ""):
+                setattr(target, field, getattr(other, field))
+
+    def query(self, *, limit: int = 500) -> list[NormalizedJob]:
+        with self._lock:
+            rows = list(self._by_url.values())
+        rows.sort(key=lambda job: job.posted_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        return rows[:limit]
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._by_url)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._by_url.clear()
+            self._by_fingerprint.clear()
+
+
+# ---------------------------------------------------------------------------
+# Postgres-backed index (shared catalog, no RLS)
+# ---------------------------------------------------------------------------
+
+_COLUMNS = (
+    "source",
+    "source_job_id",
+    "title",
+    "company",
+    "location_text",
+    "country",
+    "work_mode",
+    "employment_type",
+    "eligible_countries",
+    "salary_min",
+    "salary_max",
+    "salary_currency",
+    "description",
+    "posted_at",
+    "expires_at",
+    "job_url",
+    "canonical_url",
+    "fingerprint",
+    "raw",
+)
+
+
+class PostgresJobIndex:
+    backend = "postgres"
+
+    def __init__(self, dsn: str) -> None:
+        self.dsn = dsn
+        self._schema_ready = False
+        self._schema_lock = threading.Lock()
+
+    def _connect(self):
+        import psycopg  # type: ignore[import-not-found]  # lazy, optional
+
+        return psycopg.connect(self.dsn, autocommit=True)
+
+    def init_schema(self) -> None:
+        with self._schema_lock:
+            if self._schema_ready:
+                return
+            from ..db import JOB_INDEX_SCHEMA_SQL
+
+            with self._connect() as conn:
+                conn.execute(JOB_INDEX_SCHEMA_SQL)
+            self._schema_ready = True
+
+    def upsert(self, jobs: Iterable[NormalizedJob]) -> int:
+        self.init_schema()
+        added = 0
+        for job in dedupe_jobs(jobs):
+            payload = job.model_dump()
+            payload["eligible_countries"] = list(job.eligible_countries)
+            payload["raw"] = json.dumps(job.raw or {}, default=str)
+            columns = ", ".join(_COLUMNS)
+            placeholders = ", ".join(["%s"] * len(_COLUMNS))
+            updates = ", ".join(
+                f"{column} = EXCLUDED.{column}"
+                for column in _COLUMNS
+                if column not in {"canonical_url"}
+            )
+            sql = (
+                f"INSERT INTO job_index ({columns}) VALUES ({placeholders}) "
+                f"ON CONFLICT (canonical_url) DO UPDATE SET {updates}, last_seen_at = now() "
+                "WHERE job_index.source IS NULL OR EXCLUDED.source IS NULL "
+                "OR job_index.source = EXCLUDED.source "
+                "OR (job_index.source LIKE 'jobspy%%' OR job_index.source LIKE 'api_%%' "
+                "OR job_index.source LIKE 'public_%%' "
+                "OR (job_index.source = 'schema_jsonld' AND EXCLUDED.source LIKE 'ats_%%'))"
+            )
+            values = [payload.get(column) for column in _COLUMNS]
+            with self._connect() as conn:
+                # A mirror already stored under the same fingerprint but a
+                # different URL is replaced by a direct posting.
+                if is_direct_source(job.source):
+                    conn.execute(
+                        "DELETE FROM job_index WHERE fingerprint = %s AND canonical_url <> %s "
+                        "AND (source LIKE 'jobspy_%%' OR source LIKE 'api_%%' "
+                        "OR source LIKE 'public_%%' OR source = 'schema_jsonld')",
+                        (job.fingerprint, job.canonical_url),
+                    )
+                result = conn.execute(sql, values)
+                added += 1 if result.rowcount == 1 else 0
+        return added
+
+    def query(self, *, limit: int = 500, query: str = "") -> list[NormalizedJob]:
+        self.init_schema()
+        sql = (
+            "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
+            "location_text, country, work_mode, employment_type, eligible_countries, "
+            "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
+            "job_url, raw, first_seen_at, last_seen_at "
+            "FROM job_index WHERE dead_at IS NULL "
+            "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
+            "last_seen_at DESC NULLS LAST LIMIT %s"
+        )
+        with self._connect() as conn:
+            cursor = conn.execute(sql, (query or "", int(limit)))
+            rows = cursor.fetchall()
+            names = [description.name for description in cursor.description or []]
+        return [self._row_to_job(dict(zip(names, row))) for row in rows]
+
+    @staticmethod
+    def _row_to_job(row: Mapping[str, Any]) -> NormalizedJob:
+        data = dict(row)
+        data.pop("first_seen_at", None)
+        data.pop("last_seen_at", None)
+        data["eligible_countries"] = list(data.get("eligible_countries") or [])
+        if isinstance(data.get("raw"), str):
+            try:
+                data["raw"] = json.loads(data["raw"])
+            except ValueError:
+                data["raw"] = {}
+        for field in ("salary_min", "salary_max"):
+            if data.get(field) is not None:
+                data[field] = str(data[field])
+        return NormalizedJob(**data)
+
+    def count(self) -> int:
+        self.init_schema()
+        with self._connect() as conn:
+            row = conn.execute("SELECT count(*) FROM job_index WHERE dead_at IS NULL").fetchone()
+        return int(row[0]) if row else 0
+
+    def clear(self) -> None:  # pragma: no cover - destructive, tests only
+        self.init_schema()
+        with self._connect() as conn:
+            conn.execute("DELETE FROM job_index")
+
+
+_INDEX: InMemoryJobIndex | PostgresJobIndex | None = None
+_INDEX_LOCK = threading.Lock()
+
+
+def create_job_index() -> InMemoryJobIndex | PostgresJobIndex:
+    dsn = os.environ.get("DATABASE_URL", "").strip()
+    if dsn.startswith(("postgres://", "postgresql://")):
+        try:
+            index = PostgresJobIndex(dsn)
+            index.init_schema()
+            return index
+        except Exception as exc:  # noqa: BLE001 - fall back rather than break search
+            logger.warning("job_index_postgres_unavailable: %s", type(exc).__name__)
+    return InMemoryJobIndex()
+
+
+def get_job_index() -> InMemoryJobIndex | PostgresJobIndex:
+    global _INDEX
+    if _INDEX is None:
+        with _INDEX_LOCK:
+            if _INDEX is None:
+                _INDEX = create_job_index()
+    return _INDEX
+
+
+def reset_job_index() -> None:
+    """Test hook: forget the process-wide index."""
+    global _INDEX
+    with _INDEX_LOCK:
+        _INDEX = None

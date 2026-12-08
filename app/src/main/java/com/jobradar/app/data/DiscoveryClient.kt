@@ -11,10 +11,18 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 
 sealed interface DiscoveryResult {
     data class Success(val listings: List<Listing>) : DiscoveryResult
@@ -118,6 +126,267 @@ object DiscoveryClient {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    /**
+     * Multi-engine catalog search: local FTS/ranking plus the backend's feeds,
+     * boards and (on the pro tier) paid API results.
+     */
+    suspend fun searchJobs(
+        preferences: SharedPreferences,
+        roles: List<String> = emptyList(),
+        skills: List<String> = emptyList(),
+        location: String? = null,
+        country: String? = null,
+        workModes: List<String> = emptyList(),
+        employmentTypes: List<String> = emptyList(),
+        query: String? = null,
+        tier: String = "free",
+        limit: Int = 40,
+        allowHttp: Boolean,
+    ): DiscoveryResult = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL("$base/api/v1/jobs/search") }.getOrNull()
+        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
+            return@withContext DiscoveryResult.Failure(
+                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
+            )
+        }
+        val payload = buildJsonObject {
+            put("roles", buildJsonArray { roles.forEach { add(it) } })
+            put("skills", buildJsonArray { skills.forEach { add(it) } })
+            put("work_modes", buildJsonArray { workModes.forEach { add(it) } })
+            put("employment_types", buildJsonArray { employmentTypes.forEach { add(it) } })
+            put("tier", tier)
+            put("limit", limit)
+            location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
+            country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
+            query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("query", it) }
+        }
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10_000
+                readTimeout = 25_000
+                doInput = true
+                doOutput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 jobs-search")
+                val token = CvImportClient.authToken(preferences)
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+            }
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                return@withContext DiscoveryResult.Failure("Job search failed (HTTP $code).")
+            }
+            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+            val root = Json.parseToJsonElement(body).jsonObject
+            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                parseSearchListing(obj)
+            }
+            DiscoveryResult.Success(items)
+        } catch (_: Exception) {
+            DiscoveryResult.Failure("Could not reach the job search service.")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /**
+     * On-device fallback used when the backend is unreachable: the zero-key
+     * Remotive and Arbeitnow feeds, normalized into the same Listing model.
+     */
+    suspend fun fetchPublicFeed(): DiscoveryResult = withContext(Dispatchers.IO) {
+        val listings = mutableListOf<Listing>()
+        val remotiveUrl = runCatching { URL("https://remotive.com/api/remote-jobs?limit=30") }.getOrNull()
+        if (remotiveUrl != null && CvImportClient.isAllowedUrl(remotiveUrl, allowHttp = true)) {
+            runCatching {
+                val root = Json.parseToJsonElement(getText(remotiveUrl)).jsonObject
+                (root["jobs"] as? JsonArray).orEmpty().forEach { el ->
+                    val obj = el as? JsonObject ?: return@forEach
+                    feedListing(
+                        externalId = obj.str("id") ?: obj.str("url"),
+                        title = obj.str("title"),
+                        employer = obj.str("company_name"),
+                        location = obj.str("candidate_required_location"),
+                        url = obj.str("url"),
+                        description = obj.str("description"),
+                        postedAt = obj.str("publication_date"),
+                        employmentType = obj.str("job_type"),
+                        remote = true,
+                        salary = obj.str("salary"),
+                        label = "Remotive",
+                    )?.let(listings::add)
+                }
+            }
+        }
+        val arbeitnowUrl = runCatching { URL("https://www.arbeitnow.com/api/job-board-api") }.getOrNull()
+        if (arbeitnowUrl != null && CvImportClient.isAllowedUrl(arbeitnowUrl, allowHttp = true)) {
+            runCatching {
+                val root = Json.parseToJsonElement(getText(arbeitnowUrl)).jsonObject
+                (root["data"] as? JsonArray).orEmpty().take(30).forEach { el ->
+                    val obj = el as? JsonObject ?: return@forEach
+                    feedListing(
+                        externalId = obj.str("slug") ?: obj.str("url"),
+                        title = obj.str("title"),
+                        employer = obj.str("company_name"),
+                        location = obj.str("location"),
+                        url = obj.str("url"),
+                        description = obj.str("description"),
+                        postedAt = obj.str("created_at"),
+                        employmentType = (obj["job_types"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.content },
+                        remote = (obj["remote"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false,
+                        salary = null,
+                        label = "Arbeitnow",
+                    )?.let(listings::add)
+                }
+            }
+        }
+        if (listings.isEmpty()) {
+            DiscoveryResult.Failure("Public feeds unavailable.")
+        } else {
+            DiscoveryResult.Success(listings.distinctBy { it.id })
+        }
+    }
+
+    private fun getText(url: URL): String {
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            useCaches = false
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "APPLYALLAI/0.3 public-feeds")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            return String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun feedListing(
+        externalId: String?,
+        title: String?,
+        employer: String?,
+        location: String?,
+        url: String?,
+        description: String?,
+        postedAt: String?,
+        employmentType: String?,
+        remote: Boolean,
+        salary: String?,
+        label: String,
+    ): Listing? {
+        val cleanTitle = title?.trim().orEmpty()
+        val cleanUrl = url?.trim().orEmpty()
+        if (cleanTitle.isEmpty() || cleanUrl.isEmpty()) return null
+        val cleanLocation = location?.trim()?.takeIf { it.isNotEmpty() } ?: "Remote"
+        return Listing(
+            id = "public-$label-${externalId ?: cleanUrl}",
+            title = cleanTitle,
+            employer = employer?.trim()?.takeIf { it.isNotEmpty() } ?: "Unspecified employer",
+            location = cleanLocation,
+            remote = remote || cleanLocation.contains("remote", ignoreCase = true),
+            employmentType = displayEmploymentType(employmentType),
+            salaryMin = null,
+            salaryMax = null,
+            description = description?.let { stripHtml(it) } ?: "$cleanTitle · $label",
+            skills = emptyList(),
+            postedHoursAgo = hoursSince(postedAt) ?: 24.0,
+            sourceTier = 1,
+            sourceLabel = "$label · public feed",
+            applyUrl = cleanUrl,
+            trust = TrustDraft(
+                employer = EmployerLegitimacy.PROBABLE,
+                listing = ListingAuthenticity.CORROBORATED_BOARD,
+                activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
+                evidence = listOf("Public $label feed (no login required)"),
+            ),
+        )
+    }
+
+    private fun parseSearchListing(obj: JsonObject): Listing? {
+        val title = obj.str("title") ?: return null
+        val url = obj.str("job_url") ?: return null
+        val source = obj.str("source") ?: "catalog"
+        val company = obj.str("company") ?: "Unspecified employer"
+        val location = obj.str("location_text") ?: "Unspecified"
+        val workMode = obj.str("work_mode") ?: "unknown"
+        val direct = source.startsWith("ats_") || source == "schema_jsonld"
+        val description = obj.str("description") ?: "$title at $company"
+        val reasons = (obj["match_reasons"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            .orEmpty()
+        return Listing(
+            id = obj.str("id") ?: obj.str("canonical_url") ?: url,
+            title = title,
+            employer = company,
+            location = location,
+            remote = workMode == "remote" || location.contains("remote", ignoreCase = true),
+            employmentType = displayEmploymentType(obj.str("employment_type")),
+            salaryMin = obj.num("salary_min")?.toInt(),
+            salaryMax = obj.num("salary_max")?.toInt(),
+            description = description,
+            skills = emptyList(),
+            postedHoursAgo = hoursSince(obj.str("posted_at")) ?: 24.0,
+            sourceTier = if (direct) 1 else 2,
+            sourceLabel = source,
+            applyUrl = url,
+            trust = TrustDraft(
+                employer = EmployerLegitimacy.PROBABLE,
+                listing = if (direct) ListingAuthenticity.OFFICIAL_DIRECT else ListingAuthenticity.PLAUSIBLE,
+                activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
+                evidence = buildList {
+                    add("Indexed from $source")
+                    reasons.take(3).forEach { add(it) }
+                },
+            ),
+        )
+    }
+
+    private fun displayEmploymentType(value: String?): String = when (value?.lowercase()) {
+        "full-time" -> "Full-Time"
+        "part-time" -> "Part-Time"
+        "contract" -> "Contract"
+        "fractional" -> "Fractional"
+        "internship" -> "Internship"
+        else -> "Full-Time"
+    }
+
+    private fun hoursSince(value: String?): Double? {
+        val text = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val instant = runCatching { Instant.parse(text) }.getOrNull()
+            ?: runCatching { OffsetDateTime.parse(text).toInstant() }.getOrNull()
+            ?: runCatching { LocalDate.parse(text).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
+            ?: return null
+        return ((System.currentTimeMillis() - instant.toEpochMilli()) / 3_600_000.0).coerceAtLeast(0.0)
+    }
+
+    private fun stripHtml(value: String): String =
+        value.replace(Regex("(?is)<(script|style).*?</\\1>"), " ")
+            .replace(Regex("(?s)<[^>]+>"), " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&nbsp;", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun JsonObject.num(key: String): Double? {
+        val primitive = this[key] as? JsonPrimitive ?: return null
+        return primitive.content.toDoubleOrNull()
     }
 
     private fun parseListing(obj: JsonObject, connector: String, board: String): Listing? {

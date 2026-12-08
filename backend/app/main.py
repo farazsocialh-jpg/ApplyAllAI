@@ -11,6 +11,7 @@ Logging never includes CV text, names, e-mails, phone numbers or filenames.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -40,7 +41,7 @@ from .http_helpers import (
     valid_correlation_id,
     validate_upload,
 )
-from .services import fractional, inside_track, intel, ltr, ranking
+from .services import fractional, inside_track, intel, job_search, ltr, ranking
 from .services.ats_parse_check import check_docx, check_pdf
 from .services.budget import BudgetGuard, DailyQuotaExceeded
 from .services.crypto import EnvelopeCipher
@@ -817,6 +818,68 @@ def create_app() -> Any:
             "query": query,
             "results": [{"job_id": job_id, "score": round(score, 6)} for job_id, score in ranked],
         }
+
+    def _job_search_request(payload: dict[str, Any]) -> job_search.JobSearchRequest:
+        try:
+            return job_search.JobSearchRequest(**payload)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid job search request") from exc
+
+    async def _run_job_search(
+        search_request: job_search.JobSearchRequest, caller: str
+    ) -> dict[str, Any]:
+        result = await asyncio.to_thread(
+            job_search.search_jobs,
+            search_request,
+            user_id=caller,
+            budget=_v24_deps().budget,
+        )
+        if result.pop("needs_refresh", False):
+            job_search.refresh_in_background(search_request)
+        return result
+
+    @app.post("/api/v1/jobs/search")
+    async def jobs_search(
+        request: Request, caller: str = Depends(_require_auth)
+    ) -> dict[str, Any]:
+        """Multi-engine catalog search: local FTS/ranking + feeds/boards + pro API."""
+        _enforce_rate_limit(caller)
+        payload = await json_object(request)
+        return await _run_job_search(_job_search_request(payload), caller)
+
+    @app.get("/api/v1/jobs/search")
+    async def jobs_search_get(
+        request: Request, caller: str = Depends(_require_auth)
+    ) -> dict[str, Any]:
+        """Query-string form of the same search (roles=a,b&skills=c&tier=free)."""
+        _enforce_rate_limit(caller)
+
+        def values(name: str) -> list[str]:
+            collected: list[str] = []
+            for item in request.query_params.getlist(name):
+                collected.extend(part.strip() for part in item.split(",") if part.strip())
+            return collected
+
+        def single(name: str) -> str | None:
+            value = request.query_params.get(name)
+            return value.strip() if value and value.strip() else None
+
+        try:
+            limit = int(request.query_params.get("limit") or 40)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="limit must be an integer") from exc
+        payload = {
+            "roles": values("roles"),
+            "skills": values("skills"),
+            "location": single("location"),
+            "country": single("country"),
+            "work_modes": values("work_modes"),
+            "employment_types": values("employment_types"),
+            "query": single("query"),
+            "tier": single("tier") or "free",
+            "limit": limit,
+        }
+        return await _run_job_search(_job_search_request(payload), caller)
 
     def _research_contact(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         domain = str(payload.get("company_domain") or "").strip()

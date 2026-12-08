@@ -633,6 +633,69 @@ GRANT SELECT ON source_registry_entries TO app_user;
 GRANT SELECT, INSERT, UPDATE, DELETE ON source_registry_entries TO worker_role, saga_admin_role;
 """
 
+#: Shared, non-tenant job catalog used by the multi-engine search.  It is
+#: deliberately outside RLS: every tenant searches the same public postings.
+#: ``jobs`` above remains the per-user feed cache; this table is ``job_index``
+#: so the two can never be confused by an existing deployment.
+JOB_INDEX_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS companies (
+  id BIGSERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  domain TEXT,
+  ats_provider TEXT NOT NULL,
+  ats_slug TEXT NOT NULL,
+  careers_url TEXT,
+  last_crawled_at TIMESTAMPTZ,
+  is_active BOOLEAN DEFAULT true,
+  UNIQUE (ats_provider, ats_slug)
+);
+CREATE INDEX IF NOT EXISTS companies_provider_active_idx
+    ON companies (ats_provider) WHERE is_active;
+
+CREATE TABLE IF NOT EXISTS job_index (
+  id BIGSERIAL PRIMARY KEY,
+  canonical_url TEXT UNIQUE NOT NULL,
+  fingerprint TEXT NOT NULL,
+  source TEXT NOT NULL,
+  source_job_id TEXT,
+  title TEXT NOT NULL,
+  company TEXT NOT NULL,
+  location_text TEXT,
+  country CHAR(2),
+  work_mode TEXT DEFAULT 'unknown',
+  employment_type TEXT DEFAULT 'unknown',
+  eligible_countries TEXT[] DEFAULT '{}',
+  salary_min NUMERIC,
+  salary_max NUMERIC,
+  salary_currency CHAR(3),
+  description TEXT,
+  posted_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ,
+  dead_at TIMESTAMPTZ,
+  job_url TEXT NOT NULL,
+  raw JSONB DEFAULT '{}'::jsonb,
+  search_tsv tsvector GENERATED ALWAYS AS (
+    to_tsvector(
+      'simple'::regconfig,
+      coalesce(title, '') || ' ' || coalesce(company, '') || ' ' || coalesce(description, '')
+    )
+  ) STORED,
+  first_seen_at TIMESTAMPTZ DEFAULT now(),
+  last_seen_at TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE job_index ADD COLUMN IF NOT EXISTS source_job_id TEXT;
+CREATE INDEX IF NOT EXISTS job_index_fingerprint_idx ON job_index (fingerprint);
+CREATE INDEX IF NOT EXISTS job_index_fts_idx ON job_index USING gin (search_tsv);
+CREATE INDEX IF NOT EXISTS job_index_active_idx
+    ON job_index (country, work_mode, employment_type) WHERE dead_at IS NULL;
+
+GRANT SELECT ON companies, job_index TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON companies, job_index TO worker_role, saga_admin_role;
+GRANT USAGE, SELECT ON SEQUENCE job_index_id_seq, companies_id_seq TO worker_role, saga_admin_role;
+"""
+
+RLS_SCHEMA_SQL = RLS_SCHEMA_SQL + "\n" + JOB_INDEX_SCHEMA_SQL
+
 
 def _normalize_tenant_uuid(user_id: str) -> str:
     uid = str(user_id).strip()

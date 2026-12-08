@@ -329,7 +329,7 @@ data class RadarUiState(
     val pendingDismissId: String? = null,
     val undoDismiss: DismissUndo? = null,
     val pendingOutbox: Int = 0,
-    val plausibleOptIn: Boolean = false,
+    val plausibleOptIn: Boolean = true,
     val applyInFlight: Boolean = false,
     val urlCheck: UrlCheck? = null,
     val awaitingApplyReturn: Boolean = false,
@@ -1942,37 +1942,76 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             if (cached.isNotEmpty()) {
                 update { refreshFeed(it.copy(liveListings = cached)) }
             }
-            if (state.apiAuthToken.isBlank()) {
-                if (cached.isEmpty()) update { it.copy(message = "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL.") }
-                return@launch
-            }
             update { it.copy(discoveryInFlight = true) }
             val allowHttp = CvImportClient.isDebuggable(getApplication())
-            when (val res = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
-                is com.jobradar.app.data.DiscoveryResult.Success -> {
-                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(res.listings) } }
-                    update {
-                        refreshFeed(
-                            it.copy(
-                                liveListings = if (res.listings.isEmpty()) it.liveListings else res.listings,
-                                discoveryInFlight = false,
-                                message = when {
-                                    res.listings.isNotEmpty() -> "Live feed · ${res.listings.size} listing(s)"
-                                    it.liveListings.isEmpty() -> "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
-                                    else -> it.message
-                                },
-                            ),
-                        )
-                    }
-                    checkFirstMoverAlerts()
-                }
-                is com.jobradar.app.data.DiscoveryResult.Failure -> update {
-                    it.copy(
-                        discoveryInFlight = false,
-                        message = if (it.liveListings.isEmpty()) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL." else res.error,
+            var fetched: List<Listing> = emptyList()
+            var message: String? = null
+
+            if (state.apiAuthToken.isNotBlank()) {
+                val snapshot = state
+                val wantedMode = snapshot.activePersona.workMode.trim().lowercase()
+                val workModes = listOf("remote", "hybrid", "onsite").filter { it == wantedMode }
+                val employmentTypes = snapshot.activePersona.employmentTypes
+                    .map { it.trim().lowercase().replace(" ", "-") }
+                    .filter { it.isNotEmpty() }
+                when (
+                    val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
+                        preferences = preferences,
+                        roles = snapshot.activePersona.targetTitles,
+                        skills = snapshot.profile?.skills.orEmpty(),
+                        location = snapshot.activePersona.location.takeIf { it.isNotBlank() },
+                        workModes = workModes,
+                        employmentTypes = employmentTypes,
+                        query = snapshot.search.takeIf { it.isNotBlank() },
+                        allowHttp = allowHttp,
                     )
+                ) {
+                    is com.jobradar.app.data.DiscoveryResult.Success -> {
+                        fetched = result.listings
+                        if (fetched.isNotEmpty()) message = "Job search · ${fetched.size} listing(s)"
+                    }
+                    is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
+                }
+                if (fetched.isEmpty()) {
+                    when (val feed = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
+                        is com.jobradar.app.data.DiscoveryResult.Success ->
+                            if (feed.listings.isNotEmpty()) {
+                                fetched = feed.listings
+                                message = "Live feed · ${feed.listings.size} listing(s)"
+                            }
+                        is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
+                    }
                 }
             }
+
+            // Backend unreachable or empty: never leave the Jobs tab blank.
+            if (fetched.isEmpty()) {
+                when (val publicResult = com.jobradar.app.data.DiscoveryClient.fetchPublicFeed()) {
+                    is com.jobradar.app.data.DiscoveryResult.Success -> {
+                        fetched = publicResult.listings
+                        message = "Public feeds · ${publicResult.listings.size} listing(s)"
+                    }
+                    is com.jobradar.app.data.DiscoveryResult.Failure -> message = publicResult.error
+                }
+            }
+
+            withContext(Dispatchers.IO) {
+                if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
+            }
+            update { current ->
+                val merged = if (fetched.isEmpty()) current.liveListings else (fetched + current.liveListings).distinctBy { it.id }
+                refreshFeed(
+                    current.copy(
+                        liveListings = merged,
+                        discoveryInFlight = false,
+                        message = message ?: when {
+                            merged.isNotEmpty() -> current.message
+                            else -> "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
+                        },
+                    ),
+                )
+            }
+            if (fetched.isNotEmpty()) checkFirstMoverAlerts()
         }
     }
 
