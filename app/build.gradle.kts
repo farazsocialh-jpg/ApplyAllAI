@@ -77,7 +77,25 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// Robolectric normally downloads its instrumented Android runtime from Maven
+// Central on the first test run, which intermittently fails on CI. Resolve it
+// through Gradle instead and let Robolectric run against the local copy.
+val robolectricRuntime by configurations.creating
+val robolectricDependencyDir = layout.buildDirectory.dir("robolectric-dependencies")
+
+val copyRobolectricDependency by tasks.registering(Copy::class) {
+    from(robolectricRuntime)
+    into(robolectricDependencyDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(copyRobolectricDependency)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDependencyDir.get().asFile.absolutePath)
+}
+
 dependencies {
+    robolectricRuntime("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
     implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
