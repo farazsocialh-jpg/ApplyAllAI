@@ -35,6 +35,7 @@ import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
+import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.FixCardState
 import com.jobradar.app.data.GoogleSignIn
 import com.jobradar.app.data.HiringContactEntity
@@ -317,6 +318,8 @@ data class RadarUiState(
     val liveListings: List<Listing> = emptyList(),
     val jobOffset: Int = 0,
     val hasMoreJobs: Boolean = false,
+    val jobBrowseMode: JobBrowseMode = JobBrowseMode.FOR_YOU,
+    val allJobsMode: Boolean = false,
     val discoveryInFlight: Boolean = false,
     val onboarding: OnboardingDraft = OnboardingDraft(),
     val personas: List<Persona> = DemoData.personas,
@@ -1192,6 +1195,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun setFilter(filter: FeedFilter) = screens.feed.setFilter(filter)
 
+    fun setAllJobsMode(enabled: Boolean) = screens.feed.setAllJobsMode(enabled)
+    fun setAllJobs(enabled: Boolean) = screens.feed.setAllJobs(enabled)
+    fun setJobMode(mode: JobBrowseMode) = screens.feed.setJobMode(mode)
+    fun setJobsMode(mode: JobBrowseMode) = screens.feed.setJobsMode(mode)
+    fun setBrowseMode(mode: JobBrowseMode) = screens.feed.setBrowseMode(mode)
+    fun setJobBrowseMode(mode: JobBrowseMode) = screens.feed.setJobBrowseMode(mode)
+    fun toggleAllJobs() = screens.feed.toggleAllJobs()
+
     fun setSearch(query: String) = screens.feed.setSearch(query)
 
     fun setMode(mode: FeedMode) = screens.feed.setMode(mode)
@@ -2000,6 +2011,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
      */
     override fun refreshLiveFeedPublic() = refreshLiveFeed()
     fun loadNextPage() = refreshLiveFeed(append = true)
+    fun loadMore() = refreshLiveFeed(append = true)
+    fun loadMoreJobs() = refreshLiveFeed(append = true)
     fun refreshLiveFeed(append: Boolean = false) {
         if (state.discoveryInFlight) return
         if (append && !state.hasMoreJobs) return
@@ -2020,23 +2033,24 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             // Authorization header only when one is configured.
             if (state.apiAuthToken.isNotBlank() || state.profile != null) {
                 val snapshot = state
-                val wantedMode = snapshot.activePersona.workMode.trim().lowercase()
-                val workModes = listOf("remote", "hybrid", "onsite").filter { it == wantedMode }
-                val employmentTypes = snapshot.activePersona.employmentTypes
-                    .map { it.trim().lowercase().replace(" ", "-") }
-                    .filter { it.isNotEmpty() }
-                when (
-                    val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
-                        preferences = preferences,
-                        roles = snapshot.activePersona.targetTitles,
-                        skills = snapshot.profile?.skills.orEmpty(),
-                        location = snapshot.activePersona.location.takeIf { it.isNotBlank() },
-                        workModes = workModes,
-                        employmentTypes = employmentTypes,
-                        query = snapshot.search.takeIf { it.isNotBlank() },
-                        offset = startOffset,
-                        allowHttp = allowHttp,
-                    )
+            val allJobs = snapshot.allJobsMode || snapshot.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val wantedMode = snapshot.activePersona.workMode.trim().lowercase()
+            val workModes = if (allJobs) emptyList() else listOf("remote", "hybrid", "onsite").filter { it == wantedMode }
+            val employmentTypes = if (allJobs) emptyList() else snapshot.activePersona.employmentTypes
+                .map { it.trim().lowercase().replace(" ", "-") }
+                .filter { it.isNotEmpty() }
+            when (
+                val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
+                    preferences = preferences,
+                    roles = if (allJobs) emptyList() else snapshot.activePersona.targetTitles,
+                    skills = if (allJobs) emptyList() else snapshot.profile?.skills.orEmpty(),
+                    location = if (allJobs) null else snapshot.activePersona.location.takeIf { it.isNotBlank() },
+                    workModes = workModes,
+                    employmentTypes = employmentTypes,
+                    query = snapshot.search.takeIf { it.isNotBlank() },
+                    offset = startOffset,
+                    allowHttp = allowHttp,
+                )
                 ) {
                     is com.jobradar.app.data.DiscoveryResult.Success -> {
                         fetched = result.listings

@@ -895,6 +895,9 @@ def create_app() -> Any:
             "tier": single("tier") or "free",
             "limit": limit,
             "offset": offset,
+            "mode": single("mode") or single("view") or "matched",
+            "all_jobs": str(request.query_params.get("all_jobs") or "").lower() in {"1", "true", "yes"},
+            "unfiltered": str(request.query_params.get("unfiltered") or "").lower() in {"1", "true", "yes"},
         }
         return await _run_job_search(_job_search_request(payload), caller)
 
