@@ -80,11 +80,14 @@ ksp {
 // Robolectric normally downloads its instrumented Android runtime from Maven
 // Central on the first test run, which intermittently fails on CI. Resolve it
 // through Gradle instead and let Robolectric run against the local copy.
-val robolectricRuntime by configurations.creating
+val robolectricSdk33 by configurations.creating
+val robolectricSdk35 by configurations.creating
 val robolectricDependencyDir = layout.buildDirectory.dir("robolectric-dependencies")
 
 val copyRobolectricDependency by tasks.registering(Copy::class) {
-    from(robolectricRuntime)
+    // Separate configurations: a single configuration would resolve both pins
+    // to one module version, dropping the other SDK jar.
+    from(robolectricSdk33, robolectricSdk35)
     into(robolectricDependencyDir)
 }
 
@@ -97,8 +100,8 @@ tasks.withType<Test>().configureEach {
 dependencies {
     // The @Config(sdk = [33]) tests run on API 33, while Robolectric also loads
     // the compileSdk 35 framework jar when installing the app package.
-    robolectricRuntime("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
-    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    robolectricSdk33("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
+    robolectricSdk35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     implementation(project(":core"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
