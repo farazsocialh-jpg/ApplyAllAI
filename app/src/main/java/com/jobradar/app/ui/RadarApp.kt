@@ -297,7 +297,9 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
             onClick = { vm.openTab(RadarTab.CV_LAB) },
             icon = { Icon(Icons.Filled.Edit, contentDescription = null) },
             label = {
-                Box {
+                // Row keeps the label and the pending badge side by side; a Box
+                // overlapped them on long labels and narrow fonts.
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Tailor CV")
                     val open = state.fixQueue.count { state.fixStates[it.id]?.status ==
                         com.jobradar.app.data.IssueStatus.PENDING } + state.drafts.size

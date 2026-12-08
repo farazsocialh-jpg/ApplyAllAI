@@ -103,22 +103,43 @@ object LayoutCvExtractor {
         }
     }
 
+    /**
+     * `yDirAdj` is measured from the TOP of the page and grows downward, so the
+     * reading order is ascending (page, y, x). Sorting on raw `y` (bottom-up)
+     * is what previously produced upside-down CVs.
+     */
+    private val READING_ORDER = compareBy<StyledLine>({ it.page }, { it.y }, { it.x })
+
     private fun orderForReading(lines: List<StyledLine>): List<StyledLine> {
-        if (lines.size < 6) return lines.sortedByDescending { it.y }
+        val topToBottom = lines.sortedWith(READING_ORDER)
+        if (topToBottom.size < 8) return topToBottom
+
+        // Only a genuine two-column layout may reorder lines sideways: both
+        // halves must be dense, tall clusters separated by a real gutter.
         val sortedXs = lines.map { it.x }.sorted()
-        val minX = sortedXs.first()
-        val maxX = sortedXs.last()
-        if (maxX - minX < 80f) return lines.sortedByDescending { it.y }
-        val midpoint = (minX + maxX) / 2f
-        val left = lines.filter { it.x <= midpoint }
-        val right = lines.filter { it.x > midpoint }
-        if (left.size < 3 || right.size < 3) return lines.sortedByDescending { it.y }
-        val gutter = (right.minOfOrNull { it.x } ?: 0f) - (left.maxOfOrNull { it.x } ?: 0f)
-        return if (gutter > 30f) {
-            left.sortedByDescending { it.y } + right.sortedByDescending { it.y }
-        } else {
-            lines.sortedByDescending { it.y }
+        var splitIndex = -1
+        var widestGap = 0f
+        for (index in 0 until sortedXs.lastIndex) {
+            val gap = sortedXs[index + 1] - sortedXs[index]
+            if (gap > widestGap) {
+                widestGap = gap
+                splitIndex = index
+            }
         }
+        if (splitIndex < 0 || widestGap < 80f) return topToBottom
+
+        val gutterMiddle = (sortedXs[splitIndex] + sortedXs[splitIndex + 1]) / 2f
+        val left = lines.filter { it.x < gutterMiddle }
+        val right = lines.filter { it.x >= gutterMiddle }
+        if (left.size < 4 || right.size < 4) return topToBottom
+
+        val pageTop = lines.minOf { it.y }
+        val pageSpan = (lines.maxOf { it.y } - pageTop).coerceAtLeast(1f)
+        fun isDenseColumn(column: List<StyledLine>): Boolean =
+            (column.maxOf { it.y } - column.minOf { it.y }) / pageSpan >= 0.5f
+        if (!isDenseColumn(left) || !isDenseColumn(right)) return topToBottom
+
+        return left.sortedWith(READING_ORDER) + right.sortedWith(READING_ORDER)
     }
 
     private fun ocrPdfLines(context: Context, bytes: ByteArray): List<StyledLine> {
