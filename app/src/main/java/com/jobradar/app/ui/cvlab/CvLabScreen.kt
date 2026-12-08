@@ -55,6 +55,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.pdf.PdfPagePreview
 import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.MatteInk
 import com.jobradar.core.cvlab.FixIssue
@@ -130,8 +131,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
 
         var tailorTab by remember { mutableStateOf(0) }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(selected = tailorTab == 0, onClick = { tailorTab = 0 }, shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)) { Text("Tailored CV") }
-            SegmentedButton(selected = tailorTab == 1, onClick = { tailorTab = 1 }, shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)) { Text("Cover Letter") }
+            SegmentedButton(selected = tailorTab == 0, onClick = { tailorTab = 0 }, shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)) { Text("Tailor CV") }
+            SegmentedButton(selected = tailorTab == 1, onClick = { tailorTab = 1 }, shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3)) { Text("Cover Letter") }
+            SegmentedButton(selected = tailorTab == 2, onClick = { tailorTab = 2 }, shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)) { Text("ATS Layouts") }
         }
 
         // Preview card
@@ -197,7 +199,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             Button(onClick = {
                 launcher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown"))
             }) { Text("Upload / Replace CV") }
-            OutlinedButton(onClick = { vm.openSettings() }) { Text("Edit Master Profile") }
+            OutlinedButton(onClick = { vm.openProfileEditor() }) { Text("Edit Master Profile") }
         }
 
         AuditRadarChart(audit.pillars)
@@ -262,6 +264,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
         validation.findings.forEach { finding ->
             Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
         }
+        PdfPagePreview(path = state.lastExportedPdfPath)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.exportCv(template.id) }, modifier = Modifier.weight(1f)) {
                 Text("Download PDF")
@@ -272,7 +275,8 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             ) { Text("Share") }
         }
         Text(
-            "Rendered locally with Android PdfDocument. Server-side Typst + PyMuPDF validation is deferred.",
+            "Typst compiles on the server with an internal ATS parse check when you are signed in. " +
+                "The Android render is the offline fallback. The export message shows which pipeline ran.",
             style = MaterialTheme.typography.labelSmall,
             color = extras.muted,
         )

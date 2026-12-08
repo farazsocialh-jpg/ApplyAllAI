@@ -142,7 +142,7 @@ object DiscoveryClient {
         employmentTypes: List<String> = emptyList(),
         query: String? = null,
         tier: String = "free",
-        limit: Int = 40,
+        limit: Int = 25,
         allowHttp: Boolean,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)

@@ -49,6 +49,7 @@ import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.FeedMode
 import com.jobradar.app.ui.cvlab.CvLabScreen
+import com.jobradar.app.ui.cvlab.EditMasterProfileSheet
 import com.jobradar.app.ui.feed.RadarFeedScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
 import com.jobradar.app.ui.onboarding.OnboardingScreen
@@ -194,6 +195,8 @@ fun RadarApp(vm: RadarViewModel) {
                 if (state.showSettings) {
                     SettingsScreen(state, vm)
                 }
+
+                EditMasterProfileSheet(state, vm)
 
                 SnackbarHost(
                     hostState = snackbarHostState,

@@ -293,6 +293,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                             cvLauncher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown"))
                         }) { Text("Upload / Replace CV") }
                         OutlinedButton(onClick = { vm.openTab(com.jobradar.app.data.RadarTab.CV_LAB) }) { Text("Open CV Lab") }
+                        OutlinedButton(onClick = { vm.openProfileEditor() }) { Text("Edit Master Profile") }
                     }
                     Text(
                         "Edit Master Profile via CV Lab after confirming a profile.",

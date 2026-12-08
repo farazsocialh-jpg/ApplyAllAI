@@ -78,6 +78,7 @@ fun RadarFeedScreen(
             Column(Modifier.weight(1f)) {
                 Text("Jobs", style = MaterialTheme.typography.displayMedium)
             }
+            TextButton(onClick = { vm.openTab(com.jobradar.app.data.RadarTab.INTEL) }) { Text("Intel") }
             IconButton(onClick = { vm.openSettings() }) {
                 Icon(Icons.Filled.Settings, contentDescription = "Profile & settings")
             }
@@ -116,7 +117,14 @@ fun RadarFeedScreen(
             items(chips) { c ->
                 FilterChip(
                     selected = chip == c,
-                    onClick = { chip = c },
+                    onClick = {
+                        chip = c
+                        when (c) {
+                            "Remote" -> { vm.setWorkModeFilter("Remote"); vm.refreshLiveFeedPublic() }
+                            "Full-Time" -> { vm.setEmploymentTypeFilter(setOf("Full-Time")); vm.refreshLiveFeedPublic() }
+                            else -> { vm.setWorkModeFilter(null); vm.setEmploymentTypeFilter(null); vm.refreshLiveFeedPublic() }
+                        }
+                    },
                     label = { Text(c) },
                 )
             }

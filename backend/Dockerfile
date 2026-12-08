@@ -14,6 +14,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     fonts-noto \
     fonts-noto-cjk \
     fonts-noto-color-emoji \
+    fonts-liberation \
     && curl -fsSL \
         "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz" \
         -o /tmp/typst.tar.xz \

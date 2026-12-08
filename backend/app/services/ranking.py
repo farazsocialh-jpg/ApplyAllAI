@@ -364,6 +364,39 @@ def apply_feedback(
 # ---------------------------------------------------------------------------
 
 
+_DATA_ROLE_TERMS = (
+    "data", "analytics", "bi", "ml", "machine learning",
+    "business intelligence", "analytics engineer", "data engineer",
+)
+_SWE_CONFLICT_TERMS = (
+    "full stack", "frontend", "ios", "android", "devops", "sre",
+    "embedded", "backend", "software engineer", "mobile",
+)
+
+
+def _passes_query_and_role_gate(job, query, wanted_roles, mode="matched"):
+    """Reject jobs that conflict with the requested role family or lack query tokens."""
+    title = str(job.get("title") or "").lower()
+    body = " ".join(
+        str(job.get(field) or "") for field in ("title", "company", "skills", "description", "location_text")
+    ).lower()
+    wanted_text = " ".join([query or "", *(str(r) for r in (wanted_roles or []))]).lower()
+    targets_data = any(term in wanted_text for term in _DATA_ROLE_TERMS)
+
+    q = (query or "").strip()
+    if q:
+        q_tokens = tokenize(q)
+        haystack_tokens = set(tokenize(title + " " + body))
+        if q_tokens and not (set(q_tokens) & haystack_tokens):
+            return False
+
+    if targets_data:
+        for term in _SWE_CONFLICT_TERMS:
+            if term in title and term not in wanted_text:
+                return False
+    return True
+
+
 def rank_search_results(
     *,
     query: str,
@@ -399,6 +432,8 @@ def rank_search_results(
     texts: list[str] = []
     filtered: list[Mapping[str, Any]] = []
     for job in jobs:
+        if not _passes_query_and_role_gate(job, query, wanted_roles, "matched"):
+            continue
         work_mode = str(job.get("work_mode") or "unknown").lower()
         employment_type = str(job.get("employment_type") or "unknown").lower()
         job_country = str(job.get("country") or "").upper()
@@ -470,10 +505,10 @@ def rank_search_results(
         lexical = lexical_scores[position] / max_lexical
         semantic = semantic_scores[position]
         score = (
-            0.42 * lexical
-            + 0.20 * semantic
-            + 0.16 * skill_match
-            + 0.12 * title_match
+            0.40 * lexical
+            + 0.18 * semantic
+            + 0.10 * skill_match
+            + 0.22 * title_match
             + 0.06 * meta
             + 0.04 * recency
         )
@@ -503,6 +538,8 @@ def rank_search_results(
         results.append(entry)
 
     results.sort(key=lambda item: (-item["match_score"], str(item["id"])))
+    if (query or "").strip() or wanted_roles:
+        results = [r for r in results if (r.get("match_score") or 0) / 100.0 >= 0.18]
     return results[:limit] if limit else results
 
 

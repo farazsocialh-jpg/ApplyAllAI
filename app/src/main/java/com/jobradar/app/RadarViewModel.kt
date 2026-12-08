@@ -47,6 +47,7 @@ import com.jobradar.app.data.OfferDecision
 import com.jobradar.app.data.OfferEntity
 import com.jobradar.app.data.ORIGIN_CV_LAB
 import com.jobradar.app.data.ORIGIN_FIX_QUEUE
+import com.jobradar.app.data.ORIGIN_MASTER
 import com.jobradar.app.data.OutboxRepository
 import com.jobradar.app.data.OutboxTypes
 import com.jobradar.app.data.OutreachDraftEntity
@@ -326,6 +327,7 @@ data class RadarUiState(
     /** Set when the current Job Deep Dive was opened by a notification/deep link. */
     val deepLinkJobId: String? = null,
     val showSettings: Boolean = false,
+    val showProfileEditor: Boolean = false,
     val reportingJobId: String? = null,
     val pendingDismissId: String? = null,
     val undoDismiss: DismissUndo? = null,
@@ -348,6 +350,7 @@ data class RadarUiState(
     val skillEvidence: String = "",
     val selectedTemplate: String = AtsTemplate.SWISS_CLASSIC.id,
     val exports: List<ExportSummary> = emptyList(),
+    val lastExportedPdfPath: String? = null,
     val drafts: Map<String, CvDraftInfo> = emptyMap(),
     val sniper: SniperState? = null,
     // Phase 3: War Room pipeline, outreach, interview prep and offers.
@@ -1154,8 +1157,24 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun selectPersona(id: String) = screens.feed.selectPersona(id)
 
     fun setFilter(filter: FeedFilter) = screens.feed.setFilter(filter)
+    fun setWorkModeFilter(mode: String?) = screens.feed.setWorkModeFilter(mode)
+    fun setEmploymentTypeFilter(types: Set<String>?) = screens.feed.setEmploymentTypeFilter(types)
 
-    fun setSearch(query: String) = screens.feed.setSearch(query)
+    private var searchJob: kotlinx.coroutines.Job? = null
+
+    fun setSearch(query: String) {
+        screens.feed.setSearch(query)
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(400L)
+            refreshLiveFeed(false)
+        }
+    }
+
+    fun submitSearch() {
+        searchJob?.cancel()
+        refreshLiveFeed(false)
+    }
 
     fun setMode(mode: FeedMode) = screens.feed.setMode(mode)
 
@@ -1346,9 +1365,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val template = AtsTemplateStudio.template(templateId)
         val context = getApplication<Application>()
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                PdfExport.exportCv(
+            val result = withContext(Dispatchers.IO) {
+                PdfExport.exportCvServerFirst(
                     context = context,
+                    preferences = preferences,
                     profile = profile,
                     audit = audit,
                     templateId = template.id,
@@ -1356,6 +1376,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     bullets = profile.bullets,
                 )
             }
+            val file = result.file
             val location = withContext(Dispatchers.IO) {
                 PdfExport.publish(context, file, file.name)
             }
@@ -1369,7 +1390,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             update {
                 it.copy(
                     exports = listOf(record.summary()) + it.exports,
-                    message = "CV saved · $location",
+                    lastExportedPdfPath = file.absolutePath,
+                    message = "CV saved · $location · ${result.badge}",
                 )
             }
         }
@@ -1961,13 +1983,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
      * Pull the tenant feed from the backend (and Room cache for cold start) into Radar.
      * No DemoData dependency.
      */
-    override fun refreshLiveFeedPublic() = refreshLiveFeed()
-    private fun refreshLiveFeed() {
-        if (state.discoveryInFlight) return
+    override fun refreshLiveFeedPublic() = refreshLiveFeed(false)
+    private fun refreshLiveFeed(append: Boolean = false) {
         viewModelScope.launch {
-            val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
-            if (cached.isNotEmpty()) {
-                update { refreshFeed(it.copy(liveListings = cached)) }
+            val searchBlank = state.search.isBlank()
+            // Cold start only: hydrate from Room cache when nothing is loaded yet.
+            if (!append && state.liveListings.isEmpty() && searchBlank) {
+                val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
+                if (cached.isNotEmpty()) {
+                    update { refreshFeed(it.copy(liveListings = cached)) }
+                }
             }
             update { it.copy(discoveryInFlight = true) }
             val allowHttp = CvImportClient.isDebuggable(getApplication())
@@ -1999,7 +2024,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     }
                     is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
                 }
-                if (fetched.isEmpty()) {
+                // Only fall back to the tenant feed when there is no explicit search.
+                if (fetched.isEmpty() && searchBlank) {
                     when (val feed = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
                         is com.jobradar.app.data.DiscoveryResult.Success ->
                             if (feed.listings.isNotEmpty()) {
@@ -2011,8 +2037,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
             }
 
-            // Backend unreachable or empty: never leave the Jobs tab blank.
-            if (fetched.isEmpty()) {
+            // Backend unreachable or empty: never leave the Jobs tab blank, but only
+            // when there is no explicit search (searches must show an empty state).
+            if (fetched.isEmpty() && searchBlank) {
                 when (val publicResult = com.jobradar.app.data.DiscoveryClient.fetchPublicFeed()) {
                     is com.jobradar.app.data.DiscoveryResult.Success -> {
                         fetched = publicResult.listings
@@ -2026,14 +2053,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
             }
             update { current ->
-                val merged = if (fetched.isEmpty()) current.liveListings else (fetched + current.liveListings).distinctBy { it.id }
+                val merged = if (fetched.isEmpty()) {
+                    if (append) current.liveListings else emptyList()
+                } else if (append) {
+                    (current.liveListings + fetched).distinctBy { it.id }
+                } else {
+                    fetched.distinctBy { it.id }
+                }
                 refreshFeed(
                     current.copy(
                         liveListings = merged,
                         discoveryInFlight = false,
                         message = message ?: when {
                             merged.isNotEmpty() -> current.message
-                            else -> "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
+                            else -> if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL." else "No jobs match your search."
                         },
                     ),
                 )
@@ -2045,6 +2078,57 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun openSettings() = screens.authSettings.openSettings()
 
     fun closeSettings() = screens.authSettings.closeSettings()
+
+    fun openProfileEditor() = update { it.copy(showProfileEditor = true) }
+
+    fun closeProfileEditor() = update { it.copy(showProfileEditor = false) }
+
+    fun saveMasterProfile(updatedProfile: Profile, updatedTargetTitles: List<String>) {
+        val o = this
+        val versionId = java.util.UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        val persona = state.activePersona.copy(targetTitles = updatedTargetTitles)
+        val personas = state.personas.map { if (it.id == persona.id) persona else it }
+        val review = state.review
+        val audit = o.buildAudit(review, persona)
+        update {
+            it.copy(
+                profile = updatedProfile,
+                audit = audit,
+                personas = personas,
+                masterVersionId = versionId,
+                currentVersionId = versionId,
+                baselineScore = audit.displayedTotal,
+                versions = listOf(
+                    VersionSummary(
+                        versionId = versionId,
+                        label = "Master Profile · edited",
+                        origin = ORIGIN_MASTER,
+                        score = audit.displayedTotal,
+                        band = audit.band.label,
+                        createdAt = now,
+                    ),
+                ) + it.versions,
+                showProfileEditor = false,
+                message = "Master profile saved",
+            )
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                o.store.saveMaster(
+                    versionId = versionId,
+                    profile = updatedProfile,
+                    audit = audit,
+                    review = review,
+                    label = "Master Profile · edited",
+                    summary = "Edited via profile editor",
+                )
+            }
+            if (updatedTargetTitles != state.activePersona.targetTitles || updatedProfile.skills != (state.profile?.skills ?: emptyList<String>())) {
+                refreshLiveFeed(false)
+            }
+        }
+    }
 
     fun exportData() {
         val current = state
