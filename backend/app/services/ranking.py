@@ -364,6 +364,148 @@ def apply_feedback(
 # ---------------------------------------------------------------------------
 
 
+def rank_search_results(
+    *,
+    query: str,
+    roles: Sequence[str],
+    skills: Sequence[str],
+    jobs: Sequence[Mapping[str, Any]],
+    work_modes: Sequence[str] = (),
+    employment_types: Sequence[str] = (),
+    country: str | None = None,
+    location: str | None = None,
+    now: Any | None = None,
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Rank catalog jobs with the hybrid search score used by ``/jobs/search``.
+
+    Combines BM25 over the posting text, CPU dense similarity, explicit skill
+    overlap, target-title overlap, metadata match and recency.  Known metadata
+    mismatches are filtered out; unknown values stay visible (and score lower)
+    rather than silently hiding a posting whose mode was never published.
+    """
+    from datetime import datetime, timezone
+
+    current = now or datetime.now(timezone.utc)
+    wanted_modes = {str(mode).lower() for mode in work_modes if str(mode).strip()}
+    wanted_types = {str(emp).lower() for emp in employment_types if str(emp).strip()}
+    wanted_country = (country or "").strip().upper()
+    location_terms = [term for term in tokenize(location or "") if len(term) > 1]
+    wanted_skills = [skill for skill in skills if str(skill).strip()]
+    wanted_roles = [role for role in roles if str(role).strip()]
+    query_text = " ".join([*(str(role) for role in wanted_roles), query or "", *(str(skill) for skill in wanted_skills)]).strip()
+
+    candidate_ids: list[str] = []
+    texts: list[str] = []
+    filtered: list[Mapping[str, Any]] = []
+    for job in jobs:
+        work_mode = str(job.get("work_mode") or "unknown").lower()
+        employment_type = str(job.get("employment_type") or "unknown").lower()
+        job_country = str(job.get("country") or "").upper()
+        if wanted_modes and work_mode not in wanted_modes and work_mode != "unknown":
+            continue
+        if wanted_types and employment_type not in wanted_types and employment_type != "unknown":
+            continue
+        if wanted_country and job_country and job_country != wanted_country:
+            continue
+        filtered.append(job)
+        candidate_ids.append(str(job.get("id") or job.get("canonical_url") or job.get("job_url") or len(candidate_ids)))
+        texts.append(
+            " ".join(
+                str(job.get(field) or "")
+                for field in ("title", "company", "location_text", "description")
+            )
+        )
+
+    if not filtered:
+        return []
+
+    lexical_scores = BM25().fit(texts).score(query_text) if query_text else [0.0] * len(texts)
+    max_lexical = max(lexical_scores) or 1.0
+    query_vector = dense_vector(query_text) if query_text else {}
+    semantic_scores = [max(0.0, cosine(query_vector, dense_vector(text))) for text in texts]
+
+    results: list[dict[str, Any]] = []
+    for position, job in enumerate(filtered):
+        text_lower = texts[position].lower()
+        title_tokens = set(tokenize(str(job.get("title") or "")))
+        title_hits = sum(
+            1
+            for role in wanted_roles
+            if any(token in title_tokens for token in tokenize(role))
+        )
+        title_match = title_hits / len(wanted_roles) if wanted_roles else 0.0
+        matched_skills = [
+            skill
+            for skill in wanted_skills
+            if all(token in text_lower for token in tokenize(str(skill))) and tokenize(str(skill))
+        ]
+        skill_match = len(matched_skills) / len(wanted_skills) if wanted_skills else 0.0
+
+        meta = 0.0
+        if wanted_modes and str(job.get("work_mode") or "").lower() in wanted_modes:
+            meta += 0.5
+        if wanted_types and str(job.get("employment_type") or "").lower() in wanted_types:
+            meta += 0.25
+        job_location = str(job.get("location_text") or "").lower()
+        if location_terms and all(term in job_location for term in location_terms):
+            meta += 0.25
+        if wanted_country and str(job.get("country") or "").upper() == wanted_country:
+            meta += 0.25
+        meta = min(meta, 1.0)
+
+        recency = 0.0
+        posted_at = job.get("posted_at")
+        if isinstance(posted_at, str):
+            try:
+                posted_at = datetime.fromisoformat(posted_at.replace("Z", "+00:00"))
+            except ValueError:
+                posted_at = None
+        if isinstance(posted_at, datetime):
+            if posted_at.tzinfo is None:
+                posted_at = posted_at.replace(tzinfo=timezone.utc)
+            age_days = max(0.0, (current - posted_at).total_seconds() / 86400.0)
+            recency = max(0.0, 1.0 - age_days / 60.0)
+
+        lexical = lexical_scores[position] / max_lexical
+        semantic = semantic_scores[position]
+        score = (
+            0.42 * lexical
+            + 0.20 * semantic
+            + 0.16 * skill_match
+            + 0.12 * title_match
+            + 0.06 * meta
+            + 0.04 * recency
+        )
+
+        reasons: list[str] = []
+        if title_match >= 0.5:
+            reasons.append("target title match")
+        if matched_skills:
+            reasons.append(f"{len(matched_skills)}/{len(wanted_skills)} skills matched")
+        if semantic >= 0.30:
+            reasons.append(f"semantic similarity {semantic:.2f}")
+        if wanted_modes and str(job.get("work_mode") or "").lower() in wanted_modes:
+            reasons.append(f"{job.get('work_mode')} role")
+        if wanted_types and str(job.get("employment_type") or "").lower() in wanted_types:
+            reasons.append(f"{job.get('employment_type')} employment")
+        if wanted_country and str(job.get("country") or "").upper() == wanted_country:
+            reasons.append(f"country {wanted_country}")
+        if location_terms and all(term in job_location for term in location_terms):
+            reasons.append("location match")
+        if recency > 0.8:
+            reasons.append("posted in the last two weeks")
+
+        entry = dict(job)
+        entry["id"] = candidate_ids[position]
+        entry["match_score"] = round(min(1.0, score) * 100, 1)
+        entry["match_reasons"] = reasons or ["catalog match"]
+        results.append(entry)
+
+    results.sort(key=lambda item: (-item["match_score"], str(item["id"])))
+    return results[:limit] if limit else results
+
+
 def rank_jobs(
     query: str,
     jobs: Sequence[Mapping[str, Any]],
