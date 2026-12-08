@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -77,6 +78,9 @@ fun RadarFeedScreen(
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Jobs", style = MaterialTheme.typography.displayMedium)
+            }
+            IconButton(onClick = { vm.refreshLiveFeed() }) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh jobs")
             }
             IconButton(onClick = { vm.openSettings() }) {
                 Icon(Icons.Filled.Settings, contentDescription = "Profile & settings")
@@ -171,20 +175,22 @@ fun RadarFeedScreen(
                     }
                 }
 
-                else -> FocusDeck(
-                    ranked = state.feed[state.focusIndex % state.feed.size],
-                    saved = state.feed[state.focusIndex % state.feed.size].listing.id in state.saved,
-                    reported = state.feed[state.focusIndex % state.feed.size].listing.id in state.reported,
-                    applied = state.feed[state.focusIndex % state.feed.size].listing.id in state.applied,
-                    onOpen = { vm.openJob(state.feed[state.focusIndex % state.feed.size].listing.id) },
-                    onSave = { vm.toggleSave(state.feed[state.focusIndex % state.feed.size].listing.id) },
-                    onDismiss = { vm.requestDismiss(state.feed[state.focusIndex % state.feed.size].listing.id) },
-                    onSkip = { vm.focusNext() },
-                    draft = state.drafts[state.feed[state.focusIndex % state.feed.size].listing.id],
-                    onReviewDraft = {
-                        vm.reviewDraft(state.feed[state.focusIndex % state.feed.size].listing.id)
-                    },
-                )
+                else -> {
+                    // Focus Deck reads the filtered list so the chips apply here too.
+                    val focused = visibleFeed[state.focusIndex % visibleFeed.size]
+                    FocusDeck(
+                        ranked = focused,
+                        saved = focused.listing.id in state.saved,
+                        reported = focused.listing.id in state.reported,
+                        applied = focused.listing.id in state.applied,
+                        onOpen = { vm.openJob(focused.listing.id) },
+                        onSave = { vm.toggleSave(focused.listing.id) },
+                        onDismiss = { vm.requestDismiss(focused.listing.id) },
+                        onSkip = { vm.focusNext() },
+                        draft = state.drafts[focused.listing.id],
+                        onReviewDraft = { vm.reviewDraft(focused.listing.id) },
+                    )
+                }
             }
         }
     }

@@ -168,6 +168,9 @@ private fun String.asStage(): ApplicationStage? =
 
 data class DismissUndo(val jobId: String, val reason: String)
 
+/** Compact CV audit summary shown on the onboarding review screen. */
+data class CvFeedback(val score: Int, val improvements: List<String>)
+
 /**
  * Nine-step onboarding draft (0..8). There are no pre-filled identities, roles,
  * cities or sample CV text: every value is either inferred from what the user
@@ -189,6 +192,9 @@ data class OnboardingDraft(
     /** none | pasted | uploaded | backend | manual */
     val importSource: String = "none",
     val uploadedFileName: String = "",
+    /** File being read right now, shown while the on-device parse runs. */
+    val selectedFileName: String? = null,
+    val isParsing: Boolean = false,
     /** idle | parsing | done | error */
     val parseStatus: String = "idle",
     val parseStageLabel: String = "",
@@ -230,6 +236,8 @@ private object OnboardingStore {
             put("cvText", draft.cvText)
             put("importSource", draft.importSource)
             put("uploadedFileName", draft.uploadedFileName)
+            put("selectedFileName", draft.selectedFileName)
+            put("isParsing", draft.isParsing)
             put("parseStatus", draft.parseStatus)
             put("parseStageLabel", draft.parseStageLabel)
             put("parseError", draft.parseError)
@@ -264,6 +272,8 @@ private object OnboardingStore {
             cvText = obj.string("cvText").orEmpty(),
             importSource = obj.string("importSource").orEmpty().ifBlank { "none" },
             uploadedFileName = obj.string("uploadedFileName").orEmpty(),
+            selectedFileName = obj.string("selectedFileName"),
+            isParsing = obj.bool("isParsing"),
             parseStatus = obj.string("parseStatus").orEmpty().ifBlank { "idle" },
             parseStageLabel = obj.string("parseStageLabel").orEmpty(),
             parseError = obj.string("parseError").orEmpty(),
@@ -611,6 +621,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         it.copy(
             step = 3,
             parseStatus = "idle",
+            isParsing = false,
             parseStageLabel = "",
             parseError = "",
             backendStatus = "",
@@ -721,6 +732,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 step = 3,
                 importSource = "uploaded",
                 uploadedFileName = fileName,
+                selectedFileName = fileName,
+                isParsing = true,
                 parseStatus = "parsing",
                 parseStageLabel = "Extracting layout on-device",
                 parseError = "",
@@ -778,6 +791,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     it.copy(
                         step = 3,
                         parseStatus = "error",
+                        isParsing = false,
                         parseStageLabel = "On-device import failed",
                         parseError = message,
                         backendStatus = "failed",
@@ -799,25 +813,30 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         fileName: String? = null,
     ) = updateOnboarding { draft ->
         val review = draft.review
+        val name = fileName ?: draft.selectedFileName ?: draft.uploadedFileName
         draft.copy(
             step = 3,
-            fullName = draft.fullName.ifBlank { cv.fullName },
+            fullName = cv.fullName.ifBlank { draft.fullName },
             importSource = source,
-            uploadedFileName = fileName ?: draft.uploadedFileName,
+            uploadedFileName = name,
+            selectedFileName = name.takeIf { source == "uploaded" && it.isNotBlank() },
+            isParsing = false,
             parseStatus = status,
             parseStageLabel = stage,
             parseError = "",
             backendStatus = backendStatus,
             backendStage = backendStage,
             diagnostics = diagnostics,
+            // A new parse replaces every structured field: keeping the previous
+            // CV's values with ifBlank is what produced stale review data.
             review = review.copy(
-                fullName = review.fullName.ifBlank { cv.fullName },
-                contactEmail = review.contactEmail.ifBlank { cv.contactEmail.ifBlank { draft.email } },
-                phone = review.phone.ifBlank { cv.phone },
-                location = review.location.ifBlank { cv.location },
-                linkedinUrl = review.linkedinUrl.ifBlank { cv.linkedinUrl },
-                summary = review.summary.ifBlank { cv.summary },
-                skills = review.skills.ifBlank { cv.skills.joinToString(", ") },
+                fullName = cv.fullName.ifBlank { review.fullName },
+                contactEmail = cv.contactEmail.ifBlank { review.contactEmail.ifBlank { draft.email } },
+                phone = cv.phone.ifBlank { review.phone },
+                location = cv.location.ifBlank { review.location },
+                linkedinUrl = cv.linkedinUrl.ifBlank { review.linkedinUrl },
+                summary = cv.summary,
+                skills = cv.skills.joinToString(", "),
                 bullets = cv.bullets,
                 experiences = cv.experiences,
                 education = cv.education,
@@ -825,6 +844,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 projects = cv.projects.joinToString(", "),
             ),
         )
+    }
+
+    /**
+     * Audit preview for the review step: the same 5-pillar engine and Fix Queue
+     * that run after confirmation, computed from the draft without persisting.
+     */
+    fun previewCvFeedback(): CvFeedback {
+        val draft = state.onboarding
+        val persona = personaFromDraft(draft)
+        val profile = buildProfile(draft, persona)
+        val audit = buildAudit(draft.review, persona)
+        val improvements = FixQueue.build(queueInputs(profile, draft.review))
+            .distinctBy { it.kind }
+            .take(4)
+            .map { issue -> "${issue.title} · ${issue.detail}" }
+        return CvFeedback(score = audit.displayedTotal, improvements = improvements)
     }
 
     /** Infer a persona from confirmed experience; never overwrite a user edit. */
@@ -1962,7 +1997,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
      * No DemoData dependency.
      */
     override fun refreshLiveFeedPublic() = refreshLiveFeed()
-    private fun refreshLiveFeed() {
+    fun refreshLiveFeed() {
         if (state.discoveryInFlight) return
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
@@ -1974,7 +2009,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             var fetched: List<Listing> = emptyList()
             var message: String? = null
 
-            if (state.apiAuthToken.isNotBlank()) {
+            // Search runs with or without a token; the endpoint attaches the
+            // Authorization header only when one is configured.
+            if (state.apiAuthToken.isNotBlank() || state.profile != null) {
                 val snapshot = state
                 val wantedMode = snapshot.activePersona.workMode.trim().lowercase()
                 val workModes = listOf("remote", "hybrid", "onsite").filter { it == wantedMode }

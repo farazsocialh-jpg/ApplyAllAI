@@ -23,6 +23,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -183,14 +184,31 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
             onClick = { launcher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown")) },
             colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
             shape = RoundedCornerShape(999.dp),
-        ) { Text("Upload PDF or Word CV") }
+        ) { Text(if (draft.selectedFileName != null) "Replace CV file" else "Upload PDF or Word CV") }
     }
 
-    if (draft.parseStatus == "parsing") {
-        Text("Uploading and parsing…", style = MaterialTheme.typography.bodyMedium, color = extras.muted)
+    val fileName = draft.selectedFileName ?: draft.uploadedFileName.takeIf { it.isNotBlank() }
+    val parsing = draft.isParsing || draft.parseStatus == "parsing"
+    if (parsing) {
+        Text(
+            "Reading ${fileName ?: "CV"} on device…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = extras.muted,
+        )
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
     if (draft.parseStatus == "error") {
         Text("Couldn't read file automatically — paste your CV text or enter details manually.", style = MaterialTheme.typography.bodyMedium, color = extras.danger)
+    }
+    if (!parsing && draft.parseStatus == "done" && fileName != null) {
+        Text("✓ $fileName", style = MaterialTheme.typography.bodyMedium, color = extras.muted)
+        val skillCount = draft.review.skills.split(",").count { it.isNotBlank() }
+        Text(
+            "Found: ${draft.review.fullName.ifBlank { "Profile" }} · " +
+                "${draft.review.experiences.size} role(s) · $skillCount skill(s)",
+            style = MaterialTheme.typography.bodySmall,
+            color = extras.muted,
+        )
     }
     if (draft.parseStatus == "done" && draft.step == 3) {
         Button(
@@ -245,7 +263,31 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
 @OptIn(ExperimentalLayoutApi::class)
 private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
     val review = draft.review
+    val extras = LocalRadarColors.current
     StepTitle("Quick Review", "Check the details we extracted.")
+
+    val feedback = remember(draft.review) { vm.previewCvFeedback() }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("CV Feedback", style = MaterialTheme.typography.titleSmall)
+        Text("CV Score: ${feedback.score}/100", style = MaterialTheme.typography.headlineSmall)
+        if (feedback.improvements.isEmpty()) {
+            Text(
+                "No blocking issues found in this pass.",
+                style = MaterialTheme.typography.bodySmall,
+                color = extras.muted,
+            )
+        } else {
+            feedback.improvements.forEach { improvement ->
+                Text("• $improvement", style = MaterialTheme.typography.bodySmall, color = extras.muted)
+            }
+        }
+    }
 
     OutlinedTextField(
         value = review.fullName,
@@ -289,7 +331,7 @@ private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
     )
 
     Text(
-        "Years of experience: ${review.experiences.size} role(s)",
+        "Experience: ${review.experiences.size} role(s)",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
