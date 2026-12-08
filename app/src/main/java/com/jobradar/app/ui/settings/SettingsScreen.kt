@@ -379,6 +379,31 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Anonymous discovery", style = MaterialTheme.typography.titleMedium)
+                    var shareDiscoveries by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Share anonymous career-page discoveries",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = shareDiscoveries,
+                            onCheckedChange = { shareDiscoveries = it },
+                        )
+                    }
+                    Text(
+                        "Reports only public ATS/career URLs. No CV or personal data is sent.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Export", style = MaterialTheme.typography.titleMedium)
                     OutlinedButton(onClick = vm::exportData) { Text("Export JSON (profile + audit)") }
                     Text(

@@ -42,6 +42,7 @@ from .http_helpers import (
     validate_upload,
 )
 from .services import fractional, inside_track, intel, job_search, ltr, org_chart, ranking
+from .services import company_sources
 from .services.ats_parse_check import check_docx, check_pdf
 from .services.budget import BudgetGuard, DailyQuotaExceeded
 from .services.crypto import EnvelopeCipher
@@ -636,6 +637,17 @@ def create_app() -> Any:
         except SSRFError as exc:
             raise HTTPException(status_code=400, detail="source_url rejected") from exc
         return {"allowed": True}
+
+    @app.post("/api/v1/discovery/sources")
+    async def discovery_sources(
+        request: Request, caller: str = Depends(_require_auth)
+    ) -> dict[str, Any]:
+        """Anonymous opt-in upload of discovered public career-page URLs."""
+        _enforce_rate_limit(caller)
+        payload = await json_object(request, allow_empty=True)
+        items = payload.get("sources") if isinstance(payload.get("sources"), list) else [payload]
+        upserted = company_sources.upsert_company_sources(items)
+        return {"status": "accepted", "upserted": upserted}
 
     @app.get("/api/v1/auth/me")
     async def auth_me(caller: str = Depends(_require_auth)) -> dict[str, Any]:

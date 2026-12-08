@@ -130,6 +130,7 @@ class OrgPerson:
             "email": self.email,
             "source_note": self.source_note,
             "is_generic": self.is_generic,
+            "is_verified_person": bool(self.name.strip()) and not self.is_generic,
             "verification": "public_verified" if self.email else "unknown",
             "search_url": search_url,
         }

@@ -16,6 +16,7 @@ data class OrgPerson(
     val email: String? = null,
     val sourceNote: String = "Extracted from the job posting",
     val isGeneric: Boolean = false,
+    val isVerifiedPerson: Boolean = name.isNotBlank() && !isGeneric,
 )
 
 data class OrgChartResult(
