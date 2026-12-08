@@ -315,6 +315,8 @@ data class RadarUiState(
     /** IANA zone id used for Quiet Hours and War Room follow-up scheduling. */
     val timezone: String = TimeZone.getDefault().id,
     val liveListings: List<Listing> = emptyList(),
+    val jobOffset: Int = 0,
+    val hasMoreJobs: Boolean = false,
     val discoveryInFlight: Boolean = false,
     val onboarding: OnboardingDraft = OnboardingDraft(),
     val personas: List<Persona> = DemoData.personas,
@@ -1997,8 +1999,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
      * No DemoData dependency.
      */
     override fun refreshLiveFeedPublic() = refreshLiveFeed()
-    fun refreshLiveFeed() {
+    fun loadNextPage() = refreshLiveFeed(append = true)
+    fun refreshLiveFeed(append: Boolean = false) {
         if (state.discoveryInFlight) return
+        if (append && !state.hasMoreJobs) return
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
             if (cached.isNotEmpty()) {
@@ -2006,8 +2010,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             }
             update { it.copy(discoveryInFlight = true) }
             val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val startOffset = if (append) state.jobOffset else 0
             var fetched: List<Listing> = emptyList()
             var message: String? = null
+            var fetchedHasMore: Boolean = false
+            var fetchedTotal: Int = 0
 
             // Search runs with or without a token; the endpoint attaches the
             // Authorization header only when one is configured.
@@ -2027,11 +2034,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         workModes = workModes,
                         employmentTypes = employmentTypes,
                         query = snapshot.search.takeIf { it.isNotBlank() },
+                        offset = startOffset,
                         allowHttp = allowHttp,
                     )
                 ) {
                     is com.jobradar.app.data.DiscoveryResult.Success -> {
                         fetched = result.listings
+                        fetchedHasMore = result.hasMore
+                        fetchedTotal = result.total
                         if (fetched.isNotEmpty()) message = "Job search · ${fetched.size} listing(s)"
                     }
                     is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
@@ -2063,11 +2073,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
             }
             update { current ->
-                val merged = if (fetched.isEmpty()) current.liveListings else (fetched + current.liveListings).distinctBy { it.id }
+                val merged = if (fetched.isEmpty()) current.liveListings else if (append) (current.liveListings + fetched).distinctBy { it.id } else (fetched + current.liveListings).distinctBy { it.id }
+                val newOffset = if (fetched.isEmpty()) current.jobOffset else if (append) current.jobOffset + fetched.size else fetched.size
                 refreshFeed(
                     current.copy(
                         liveListings = merged,
                         discoveryInFlight = false,
+                        jobOffset = newOffset,
+                        hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
                         message = message ?: when {
                             merged.isNotEmpty() -> current.message
                             else -> "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."

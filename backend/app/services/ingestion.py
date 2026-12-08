@@ -247,5 +247,12 @@ def ingest_all(
         except Exception as exc:  # noqa: BLE001 - report storage failure, never crash the job
             logger.error("ingest_upsert_failed error=%s", type(exc).__name__)
             stats.failures.append("upsert")
+    # Invalidate shared search caches after a catalog refresh.
+    try:
+        from .engines.common import get_search_cache
+
+        get_search_cache().clear()
+    except Exception:  # noqa: BLE001 - cache invalidation is best-effort
+        pass
     stats.elapsed_s = round(time.monotonic() - started, 3)
     return stats

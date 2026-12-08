@@ -513,18 +513,85 @@ class InMemoryJobIndex:
             if getattr(target, field) in (None, "") and getattr(other, field) not in (None, ""):
                 setattr(target, field, getattr(other, field))
 
-    def query(self, *, limit: int = 500, query: str = "", offset: int = 0) -> list[NormalizedJob]:
+    def query(
+        self,
+        *,
+        limit: int | None = 500,
+        query: str = "",
+        offset: int = 0,
+        work_modes: Iterable[str] = (),
+        employment_types: Iterable[str] = (),
+        country: str | None = None,
+    ) -> list[NormalizedJob]:
+        wanted_modes = {str(m).strip().lower() for m in (work_modes or ()) if str(m).strip()}
+        wanted_types = {str(t).strip().lower() for t in (employment_types or ()) if str(t).strip()}
+        wanted_country = (country or "").strip().upper()
+        qterms = [t for t in str(query or "").lower().split() if t]
         with self._lock:
             rows = list(self._by_url.values())
-        rows.sort(key=lambda job: job.posted_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        filtered: list[NormalizedJob] = []
+        for job in rows:
+            wm = str(job.work_mode or "unknown").lower()
+            et = str(job.employment_type or "unknown").lower()
+            cc = str(job.country or "").upper()
+            if wanted_modes and wm not in wanted_modes and wm != "unknown":
+                continue
+            if wanted_types and et not in wanted_types and et != "unknown":
+                continue
+            if wanted_country and cc and cc != wanted_country:
+                continue
+            if qterms:
+                haystack = " ".join(
+                    str(job.title or ""),
+                    str(job.company or ""),
+                    str(job.description or ""),
+                    str(job.location_text or ""),
+                ).lower()
+                if not all(term in haystack for term in qterms):
+                    continue
+            filtered.append(job)
+        filtered.sort(key=lambda job: job.posted_at or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
         start = max(0, int(offset or 0))
         if limit is None:
-            return rows[start:]
-        return rows[start : start + int(limit)]
+            return filtered[start:]
+        return filtered[start : start + int(limit)]
 
-    def count(self) -> int:
+    def count(
+        self,
+        *,
+        query: str = "",
+        work_modes: Iterable[str] = (),
+        employment_types: Iterable[str] = (),
+        country: str | None = None,
+    ) -> int:
+        wanted_modes = {str(m).strip().lower() for m in (work_modes or ()) if str(m).strip()}
+        wanted_types = {str(t).strip().lower() for t in (employment_types or ()) if str(t).strip()}
+        wanted_country = (country or "").strip().upper()
+        qterms = [t for t in str(query or "").lower().split() if t]
         with self._lock:
-            return len(self._by_url)
+            rows = list(self._by_url.values())
+        total = 0
+        for job in rows:
+            wm = str(job.work_mode or "unknown").lower()
+            et = str(job.employment_type or "unknown").lower()
+            cc = str(job.country or "").upper()
+            if wanted_modes and wm not in wanted_modes and wm != "unknown":
+                continue
+            if wanted_types and et not in wanted_types and et != "unknown":
+                continue
+            if wanted_country and cc and cc != wanted_country:
+                continue
+            if qterms:
+                haystack = " ".join(
+                    str(job.title or ""),
+                    str(job.company or ""),
+                    str(job.description or ""),
+                    str(job.location_text or ""),
+                ).lower()
+                if not all(term in haystack for term in qterms):
+                    continue
+            total += 1
+        return total
 
     def clear(self) -> None:
         with self._lock:
@@ -657,35 +724,93 @@ class PostgresJobIndex:
                     conn.commit()
         return added
 
-    def query(self, *, limit: int = 500, query: str = "", offset: int = 0) -> list[NormalizedJob]:
+    def query(
+        self,
+        *,
+        limit: int | None = 500,
+        query: str = "",
+        offset: int = 0,
+        work_modes: Iterable[str] = (),
+        employment_types: Iterable[str] = (),
+        country: str | None = None,
+    ) -> list[NormalizedJob]:
         self.init_schema()
+        conditions = ["dead_at IS NULL"]
+        params: list[Any] = []
+        q = (query or "").strip()
+        if q:
+            conditions.append("search_tsv @@ plainto_tsquery('simple', %s)")
+            params.append(q)
+        wm_list = [str(m).strip().lower() for m in (work_modes or ()) if str(m).strip()]
+        if wm_list:
+            conditions.append("(work_mode = ANY(%s) OR work_mode IS NULL OR work_mode = 'unknown')")
+            params.append(wm_list)
+        et_list = [str(t).strip().lower() for t in (employment_types or ()) if str(t).strip()]
+        if et_list:
+            conditions.append("(employment_type = ANY(%s) OR employment_type IS NULL OR employment_type = 'unknown')")
+            params.append(et_list)
+        cc = (country or "").strip().upper()
+        if cc:
+            conditions.append("(country IS NULL OR country = '' OR country = %s)")
+            params.append(cc)
+        where = " AND ".join(conditions)
+        base_sql = (
+            "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
+            "location_text, country, work_mode, employment_type, eligible_countries, "
+            "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
+            "job_url, raw, first_seen_at, last_seen_at "
+            f"FROM job_index WHERE {where} "
+        )
+        order_sql = (
+            "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
+            "last_seen_at DESC NULLS LAST "
+        )
+        # plainto_tsquery param for ordering even when q empty (use empty string)
+        order_params = [q or ""]
         if limit is None:
-            sql = (
-                "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
-                "location_text, country, work_mode, employment_type, eligible_countries, "
-                "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
-                "job_url, raw, first_seen_at, last_seen_at "
-                "FROM job_index WHERE dead_at IS NULL "
-                "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
-                "last_seen_at DESC NULLS LAST OFFSET %s"
-            )
-            params = (query or "", max(0, int(offset or 0)))
+            sql = base_sql + order_sql + "OFFSET %s"
+            params = params + order_params + [max(0, int(offset or 0))]
         else:
-            sql = (
-                "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
-                "location_text, country, work_mode, employment_type, eligible_countries, "
-                "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
-                "job_url, raw, first_seen_at, last_seen_at "
-                "FROM job_index WHERE dead_at IS NULL "
-                "ORDER BY (search_tsv @@ plainto_tsquery('simple', %s)) DESC NULLS LAST, "
-                "last_seen_at DESC NULLS LAST LIMIT %s OFFSET %s"
-            )
-            params = (query or "", int(limit), max(0, int(offset or 0)))
+            sql = base_sql + order_sql + "LIMIT %s OFFSET %s"
+            params = params + order_params + [int(limit), max(0, int(offset or 0))]
         with self._connect() as conn:
             cursor = conn.execute(sql, params)
             rows = cursor.fetchall()
             names = [description.name for description in cursor.description or []]
         return [self._row_to_job(dict(zip(names, row))) for row in rows]
+
+    def count(
+        self,
+        *,
+        query: str = "",
+        work_modes: Iterable[str] = (),
+        employment_types: Iterable[str] = (),
+        country: str | None = None,
+    ) -> int:
+        self.init_schema()
+        conditions = ["dead_at IS NULL"]
+        params: list[Any] = []
+        q = (query or "").strip()
+        if q:
+            conditions.append("search_tsv @@ plainto_tsquery('simple', %s)")
+            params.append(q)
+        wm_list = [str(m).strip().lower() for m in (work_modes or ()) if str(m).strip()]
+        if wm_list:
+            conditions.append("(work_mode = ANY(%s) OR work_mode IS NULL OR work_mode = 'unknown')")
+            params.append(wm_list)
+        et_list = [str(t).strip().lower() for t in (employment_types or ()) if str(t).strip()]
+        if et_list:
+            conditions.append("(employment_type = ANY(%s) OR employment_type IS NULL OR employment_type = 'unknown')")
+            params.append(et_list)
+        cc = (country or "").strip().upper()
+        if cc:
+            conditions.append("(country IS NULL OR country = '' OR country = %s)")
+            params.append(cc)
+        where = " AND ".join(conditions)
+        sql = f"SELECT count(*) FROM job_index WHERE {where}"
+        with self._connect() as conn:
+            row = conn.execute(sql, params).fetchone()
+        return int(row[0]) if row else 0
 
     @staticmethod
     def _row_to_job(row: Mapping[str, Any]) -> NormalizedJob:

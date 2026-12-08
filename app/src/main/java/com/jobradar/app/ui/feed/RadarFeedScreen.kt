@@ -155,23 +155,39 @@ fun RadarFeedScreen(
                     else "No listings match this persona and filter.",
                 )
 
-                state.mode == FeedMode.COMPACT_LIST -> LazyColumn(
-                    state = listState,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(visibleFeed, key = { it.listing.id }) { ranked ->
-                        JobCard(
-                            ranked = ranked,
-                            saved = ranked.listing.id in state.saved,
-                            reported = ranked.listing.id in state.reported,
-                            applied = ranked.listing.id in state.applied,
-                            onOpen = { vm.openJob(ranked.listing.id) },
-                            onSave = { vm.toggleSave(ranked.listing.id) },
-                            onDismiss = { vm.requestDismiss(ranked.listing.id) },
-                            draft = state.drafts[ranked.listing.id],
-                            onReviewDraft = { vm.reviewDraft(ranked.listing.id) },
-                        )
+                state.mode == FeedMode.COMPACT_LIST -> {
+                    androidx.compose.runtime.LaunchedEffect(listState, visibleFeed.size, state.hasMoreJobs) {
+                        androidx.compose.runtime.snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+                            .collect { last ->
+                                if (state.hasMoreJobs && last >= visibleFeed.size - 3) vm.loadNextPage()
+                            }
+                    }
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(visibleFeed, key = { it.listing.id }) { ranked ->
+                            JobCard(
+                                ranked = ranked,
+                                saved = ranked.listing.id in state.saved,
+                                reported = ranked.listing.id in state.reported,
+                                applied = ranked.listing.id in state.applied,
+                                onOpen = { vm.openJob(ranked.listing.id) },
+                                onSave = { vm.toggleSave(ranked.listing.id) },
+                                onDismiss = { vm.requestDismiss(ranked.listing.id) },
+                                draft = state.drafts[ranked.listing.id],
+                                onReviewDraft = { vm.reviewDraft(ranked.listing.id) },
+                            )
+                        }
+                        if (state.hasMoreJobs) {
+                            item {
+                                androidx.compose.material3.TextButton(
+                                    onClick = { vm.loadNextPage() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Load more jobs") }
+                            }
+                        }
                     }
                 }
 

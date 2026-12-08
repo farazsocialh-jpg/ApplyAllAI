@@ -27,6 +27,7 @@ from .engines import (
     search_pro,
     sync_ats,
 )
+from .engines.common import get_search_cache, stable_key
 from .job_index import (
     NormalizedJob,
     dedupe_jobs,
@@ -95,11 +96,27 @@ def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _query_index(index: Any, query_text: str, offset: int = 0) -> list[NormalizedJob]:
+def _query_index(
+    index: Any,
+    query_text: str,
+    *,
+    work_modes: list[str] | None = None,
+    employment_types: list[str] | None = None,
+    country: str | None = None,
+) -> list[NormalizedJob]:
+    kwargs = dict(
+        query=query_text,
+        work_modes=work_modes or [],
+        employment_types=employment_types or [],
+        country=country,
+    )
     try:
-        return index.query(limit=500, query=query_text, offset=offset)
-    except TypeError:  # in-memory index has no FTS parameter
-        return index.query(limit=500, offset=offset)
+        return index.query(limit=None, offset=0, **kwargs)
+    except TypeError:  # older index has no filter parameters
+        try:
+            return index.query(limit=None, offset=0, query=query_text)
+        except TypeError:
+            return index.query(limit=None, offset=0)
 
 
 def search_jobs(
@@ -113,7 +130,26 @@ def search_jobs(
     """Run the full multi-engine search and return the API payload."""
     index = index if index is not None else get_job_index()
     query_text = request.search_text()
-    candidates = _query_index(index, query_text)
+
+    # Redis/in-memory cache keyed on filters + pagination cursor.
+    cache = get_search_cache()
+    cache_key = stable_key(
+        "jobsearch",
+        query_text,
+        request.work_modes,
+        request.employment_types,
+        request.country,
+        request.location,
+        request.roles,
+        request.skills,
+        request.tier,
+        request.offset,
+        request.limit,
+        getattr(index, "count", lambda: 0)(),
+    )
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict):
+        return cached
 
     pro_jobs: list[NormalizedJob] = []
     pro_source = ""
@@ -130,20 +166,27 @@ def search_jobs(
         except Exception as exc:  # noqa: BLE001 - paid tier degrades to free results
             logger.warning("pro_search_failed error=%s", type(exc).__name__)
             pro_jobs, pro_source = [], ""
+        if pro_jobs:
+            try:
+                index.upsert(pro_jobs)
+            except Exception as exc:  # noqa: BLE001 - a cache write must not fail search
+                logger.warning("job_index_upsert_failed error=%s", type(exc).__name__)
 
-    merged = list(candidates)
+    candidates = _query_index(
+        index,
+        query_text,
+        work_modes=request.work_modes,
+        employment_types=request.employment_types,
+        country=request.country,
+    )
     if pro_jobs:
-        merged = dedupe_jobs([*candidates, *pro_jobs])
-        try:
-            index.upsert(pro_jobs)
-        except Exception as exc:  # noqa: BLE001 - a cache write must not fail search
-            logger.warning("job_index_upsert_failed error=%s", type(exc).__name__)
+        candidates = dedupe_jobs([*candidates, *pro_jobs])
 
     ranked = ranking.rank_search_results(
         query=query_text,
         roles=request.roles,
         skills=request.skills,
-        jobs=[job.model_dump(mode="json") for job in merged],
+        jobs=[job.model_dump(mode="json") for job in candidates],
         work_modes=request.work_modes,
         employment_types=request.employment_types,
         country=request.country,
@@ -153,21 +196,29 @@ def search_jobs(
 
     total = len(ranked)
     page = ranked[request.offset : request.offset + request.limit]
+    has_more = (request.offset + request.limit) < total
+    next_cursor = (request.offset + request.limit) if has_more else None
 
     sources = sorted({str(item.get("source")) for item in ranked if item.get("source")})
     if pro_source and pro_source not in sources:
         sources.append(pro_source)
 
-    return {
+    result = {
         "total": total,
+        "total_count": total,
         "tier": request.tier,
-        "listings": [_listing(item) for item in page],
+        "listings": (_page_listings := [_listing(item) for item in page]),
+        "items": _page_listings,
         "sources_used": sources,
         "index_size": index.count() if hasattr(index, "count") else len(candidates),
         "needs_refresh": len(candidates) < MIN_LOCAL_MATCHES,
         "offset": request.offset,
         "limit": request.limit,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
     }
+    cache.set(cache_key, result, ttl=60)
+    return result
 
 
 # ---------------------------------------------------------------------------

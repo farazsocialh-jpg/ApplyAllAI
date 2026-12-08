@@ -87,7 +87,10 @@ class RadarFeedViewModel(
     fun setFilter(filter: com.jobradar.app.data.FeedFilter) =
         update { refresh(it.copy(filter = filter)) }
 
-    fun setSearch(query: String) = update { refresh(it.copy(search = query)) }
+    fun setSearch(query: String) {
+        update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
+        host?.refreshLiveFeedPublic()
+    }
 
     fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
 

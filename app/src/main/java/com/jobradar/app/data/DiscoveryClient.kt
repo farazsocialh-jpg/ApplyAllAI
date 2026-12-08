@@ -25,7 +25,12 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
 sealed interface DiscoveryResult {
-    data class Success(val listings: List<Listing>) : DiscoveryResult
+    data class Success(
+        val listings: List<Listing>,
+        val total: Int = listings.size,
+        val hasMore: Boolean = false,
+        val nextCursor: Int? = null,
+    ) : DiscoveryResult
     data class Failure(val error: String) : DiscoveryResult
 }
 
@@ -192,7 +197,12 @@ object DiscoveryClient {
                 val obj = el as? JsonObject ?: return@mapNotNull null
                 parseSearchListing(obj)
             }
-            DiscoveryResult.Success(items)
+            val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull()
+                ?: (root["total_count"] as? JsonPrimitive)?.content?.toIntOrNull()
+                ?: items.size
+            val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+            val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
+            DiscoveryResult.Success(items, total = total, hasMore = hasMore, nextCursor = nextCursor)
         } catch (_: Exception) {
             DiscoveryResult.Failure("Could not reach the job search service.")
         } finally {
