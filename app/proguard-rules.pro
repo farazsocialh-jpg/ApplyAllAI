@@ -33,6 +33,15 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 
+# PdfBox-Android layout extraction ------------------------------------------
+-keep class com.tom_roush.pdfbox.** { *; }
+-dontwarn com.tom_roush.pdfbox.**
+
+# ML Kit on-device text recognition (scanned-PDF fallback) -------------------
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_text** { *; }
+-dontwarn com.google.mlkit.**
+
 # Keep Kotlin metadata for reflective Compose/WorkManager wiring ------------
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlinx.android.**

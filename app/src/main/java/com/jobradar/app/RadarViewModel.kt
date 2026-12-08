@@ -28,6 +28,8 @@ import com.jobradar.app.data.CvImportResult
 import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
+import com.jobradar.app.data.GoldStandardCvParser
+import com.jobradar.app.data.LayoutCvExtractor
 import com.jobradar.app.data.AuthClient
 import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
@@ -693,9 +695,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     /**
-     * Local, deterministic pasted-text parsing. There are no fake progress
-     * timers: the result is applied in one step and the stage label says which
-     * parser produced it. Layout-aware PDF/DOCX parsing belongs to the backend.
+     * Local, deterministic pasted-text parsing through the same 3-pass
+     * ensemble used for uploads: layout extraction, dual parse + audit, then a
+     * targeted reparse. There are no fake progress timers.
      */
     fun startParse() {
         val text = state.onboarding.cvText
@@ -707,7 +709,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             cv = CvTextParser.parse(text),
             source = "pasted",
             status = "done",
-            stage = "Local section parser · deterministic",
+            stage = "On-device 3-pass parser · layout → audit → reparse",
         )
     }
 
@@ -720,7 +722,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 importSource = "uploaded",
                 uploadedFileName = fileName,
                 parseStatus = "parsing",
-                parseStageLabel = "Uploading to the configured import service",
+                parseStageLabel = "Extracting layout on-device",
                 parseError = "",
                 backendStatus = "",
                 backendStage = "",
@@ -729,6 +731,30 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         }
         viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(getApplication())
+            // Pass 1-3 run entirely on-device first; the backend import is the
+            // fallback for files the local extractor cannot read.
+            val local = withContext(Dispatchers.IO) {
+                runCatching {
+                    val lines = LayoutCvExtractor.extract(getApplication(), bytes, fileName, mimeType)
+                    GoldStandardCvParser.parseDetailed(lines)
+                }.getOrNull()
+            }
+            val localProfile = local?.profile
+            val usable = localProfile != null &&
+                (localProfile.experiences.isNotEmpty() || localProfile.summary.isNotBlank() || localProfile.skills.isNotEmpty())
+            if (local != null && usable) {
+                applyParsed(
+                    cv = local.profile.copy(diagnostics = local.diagnostics),
+                    source = "uploaded",
+                    status = "done",
+                    stage = "On-device 3-pass parser · ${local.confidence}% confidence",
+                    backendStatus = "local",
+                    backendStage = "layout → audit → targeted reparse",
+                    diagnostics = local.diagnostics,
+                    fileName = fileName,
+                )
+                return@launch
+            }
             when (val result = CvImportClient.import(preferences, fileName, bytes, mimeType, allowHttp)) {
                 is CvImportResult.Success -> applyParsed(
                     cv = result.cv,
