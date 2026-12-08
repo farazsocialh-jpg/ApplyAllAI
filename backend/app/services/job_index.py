@@ -567,7 +567,7 @@ class PostgresJobIndex:
     def _connect(self):
         import psycopg  # type: ignore[import-not-found]  # lazy, optional
 
-        return psycopg.connect(self.dsn, autocommit=True)
+        return psycopg.connect(self.dsn, autocommit=True, connect_timeout=15)
 
     def init_schema(self) -> None:
         with self._schema_lock:
@@ -579,42 +579,79 @@ class PostgresJobIndex:
                 conn.execute(JOB_INDEX_SCHEMA_SQL)
             self._schema_ready = True
 
+    #: Rows per batch for batched upserts (kept between 250 and 500).
+    BATCH_SIZE = 400
+
     def upsert(self, jobs: Iterable[NormalizedJob]) -> int:
         self.init_schema()
+        deduped = dedupe_jobs(jobs)
+        if not deduped:
+            return 0
+
+        columns = ", ".join(_COLUMNS)
+        placeholders = ", ".join(["%s"] * len(_COLUMNS))
+        updates = ", ".join(
+            f"{column} = EXCLUDED.{column}"
+            for column in _COLUMNS
+            if column not in {"canonical_url"}
+        )
+        sql = (
+            f"INSERT INTO job_index ({columns}) VALUES ({placeholders}) "
+            f"ON CONFLICT (canonical_url) DO UPDATE SET {updates}, last_seen_at = now() "
+            "WHERE job_index.source IS NULL OR EXCLUDED.source IS NULL "
+            "OR job_index.source = EXCLUDED.source "
+            "OR (job_index.source LIKE 'jobspy%%' OR job_index.source LIKE 'api_%%' "
+            "OR job_index.source LIKE 'public_%%' "
+            "OR (job_index.source = 'schema_jsonld' AND EXCLUDED.source LIKE 'ats_%%'))"
+        )
+        delete_sql = (
+            "DELETE FROM job_index WHERE fingerprint = %s AND canonical_url <> %s "
+            "AND (source LIKE 'jobspy_%%' OR source LIKE 'api_%%' "
+            "OR source LIKE 'public_%%' OR source = 'schema_jsonld')"
+        )
+
         added = 0
-        for job in dedupe_jobs(jobs):
-            payload = job.model_dump()
-            payload["eligible_countries"] = list(job.eligible_countries)
-            payload["raw"] = json.dumps(job.raw or {}, default=str)
-            columns = ", ".join(_COLUMNS)
-            placeholders = ", ".join(["%s"] * len(_COLUMNS))
-            updates = ", ".join(
-                f"{column} = EXCLUDED.{column}"
-                for column in _COLUMNS
-                if column not in {"canonical_url"}
-            )
-            sql = (
-                f"INSERT INTO job_index ({columns}) VALUES ({placeholders}) "
-                f"ON CONFLICT (canonical_url) DO UPDATE SET {updates}, last_seen_at = now() "
-                "WHERE job_index.source IS NULL OR EXCLUDED.source IS NULL "
-                "OR job_index.source = EXCLUDED.source "
-                "OR (job_index.source LIKE 'jobspy%%' OR job_index.source LIKE 'api_%%' "
-                "OR job_index.source LIKE 'public_%%' "
-                "OR (job_index.source = 'schema_jsonld' AND EXCLUDED.source LIKE 'ats_%%'))"
-            )
-            values = [payload.get(column) for column in _COLUMNS]
-            with self._connect() as conn:
-                # A mirror already stored under the same fingerprint but a
-                # different URL is replaced by a direct posting.
-                if is_direct_source(job.source):
-                    conn.execute(
-                        "DELETE FROM job_index WHERE fingerprint = %s AND canonical_url <> %s "
-                        "AND (source LIKE 'jobspy_%%' OR source LIKE 'api_%%' "
-                        "OR source LIKE 'public_%%' OR source = 'schema_jsonld')",
-                        (job.fingerprint, job.canonical_url),
-                    )
-                result = conn.execute(sql, values)
-                added += 1 if result.rowcount == 1 else 0
+        batch_size = self.BATCH_SIZE
+        with self._connect() as conn:
+            cur = conn.cursor() if hasattr(conn, "cursor") else conn
+            try:
+                cursor = cur() if callable(cur) else cur
+            except Exception:  # noqa: BLE001
+                cursor = cur
+            for start in range(0, len(deduped), batch_size):
+                batch = deduped[start : start + batch_size]
+                # Batched direct-source fingerprint cleanup: mirrors (and the
+                # weaker schema_jsonld row) are removed in one executemany call
+                # instead of one round-trip per posting.
+                direct_jobs = [job for job in batch if is_direct_source(job.source)]
+                if direct_jobs:
+                    if hasattr(cursor, "executemany"):
+                        cursor.executemany(
+                            delete_sql,
+                            [(job.fingerprint, job.canonical_url) for job in direct_jobs],
+                        )
+                    else:
+                        for job in direct_jobs:
+                            cursor.execute(delete_sql, (job.fingerprint, job.canonical_url))
+                # Batched upsert.
+                values_batch = []
+                for job in batch:
+                    payload = job.model_dump()
+                    payload["eligible_countries"] = list(job.eligible_countries)
+                    payload["raw"] = json.dumps(job.raw or {}, default=str)
+                    values_batch.append([payload.get(column) for column in _COLUMNS])
+                if hasattr(cursor, "executemany"):
+                    cursor.executemany(sql, values_batch)
+                else:
+                    for values in values_batch:
+                        cursor.execute(sql, values)
+                rowcount = getattr(cursor, "rowcount", None)
+                if rowcount is None or rowcount < 0:
+                    added += len(values_batch)
+                else:
+                    added += int(rowcount)
+                if hasattr(conn, "commit"):
+                    conn.commit()
         return added
 
     def query(self, *, limit: int = 500, query: str = "") -> list[NormalizedJob]:

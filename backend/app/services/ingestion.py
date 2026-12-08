@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Sequence
 
@@ -51,6 +52,7 @@ class IngestStats:
     fetched: int = 0
     deduped: int = 0
     added: int = 0
+    elapsed_s: float = 0.0
     sources: dict[str, int] = field(default_factory=dict)
     failures: list[str] = field(default_factory=list)
 
@@ -59,6 +61,8 @@ class IngestStats:
             "fetched": self.fetched,
             "deduped": self.deduped,
             "added": self.added,
+            "upserted": self.added,
+            "elapsed_s": self.elapsed_s,
             "sources": dict(sorted(self.sources.items())),
             "failures": self.failures,
         }
@@ -174,6 +178,7 @@ def ingest_all(
     index: Any | None = None,
 ) -> IngestStats:
     """Fetch every source, apply pagination, dedupe and upsert in one batch."""
+    started = time.monotonic()
     stats = IngestStats()
     jobs: list[NormalizedJob] = []
     pages = max(1, int(pages))
@@ -240,4 +245,5 @@ def ingest_all(
         except Exception as exc:  # noqa: BLE001 - report storage failure, never crash the job
             logger.error("ingest_upsert_failed error=%s", type(exc).__name__)
             stats.failures.append("upsert")
+    stats.elapsed_s = round(time.monotonic() - started, 3)
     return stats
