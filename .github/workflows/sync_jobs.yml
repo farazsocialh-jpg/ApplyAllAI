@@ -7,37 +7,46 @@ on:
     - cron: '0 */6 * * *'
   workflow_dispatch:
 
+concurrency:
+  group: sync-jobs-hf
+  cancel-in-progress: false
+
 jobs:
-  sync:
+  fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 6
       matrix:
-        region: [americas, europe, mena, apac, africa_remote]
-        chunk: [0]
-        chunks: [1]
-        include:
-          - region: global_snapshot
-            chunk: 0
-            chunks: 4
-          - region: global_snapshot
-            chunk: 1
-            chunks: 4
-          - region: global_snapshot
-            chunk: 2
-            chunks: 4
-          - region: global_snapshot
-            chunk: 3
-            chunks: 4
+        region: [global_snapshot, americas, europe, mena, apac, africa_remote]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python scripts/sync_hf_jobs.py --region ${{ matrix.region }} --chunk ${{ matrix.chunk }} --chunks ${{ matrix.chunks }}
+      - run: python scripts/fetch_sources.py --region ${{ matrix.region }} --lookback-days 3 --output fetched_${{ matrix.region }}.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fetched-${{ matrix.region }}
+          path: fetched_${{ matrix.region }}.jsonl
+          retention-days: 1
+
+  sync-hf:
+    needs: fetch
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: fetched_artifacts/
+          merge-multiple: true
+      - run: python scripts/sync_hf_jobs.py --input-dir fetched_artifacts/
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}

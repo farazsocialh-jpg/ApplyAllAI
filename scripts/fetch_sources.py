@@ -132,18 +132,21 @@ def load_slugs():
 
 
 # ---------- Stapply ----------
-def fetch_stapply(region_countries=None, chunk=0, chunks=1):
+def fetch_stapply(region_countries=None, chunk=0, chunks=1, lookback_days=3):
     out = []
     try:
         import duckdb
         con = duckdb.connect()
         con.execute("INSTALL httpfs; LOAD httpfs;")
-        where = ""
+        conditions = []
         params = []
         if region_countries:
             placeholders = ",".join(["?"] * len(region_countries))
-            where = f" WHERE country_iso IN ({placeholders})"
+            conditions.append(f"country_iso IN ({placeholders})")
             params = list(region_countries)
+        if lookback_days and lookback_days > 0:
+            conditions.append(f"CAST(posted_at AS DATE) >= CURRENT_DATE - INTERVAL '{int(lookback_days)} days'")
+        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
         base = f"SELECT global_id, title, company, location, country_iso, is_remote, salary_min, salary_max, description, posted_at, application_deadline, apply_url, url FROM read_parquet('https://storage.stapply.ai/jobs/v1/all.parquet'){where}"
         if chunks and chunks > 1:
             query = f"SELECT * FROM ({base}) WHERE (row_number() OVER () - 1) % ? = ?"
@@ -583,13 +586,13 @@ async def fetch_portals(region_cfg):
     feeds = region_cfg.get("feeds", [])
     out = []
     tasks = []
-    if "remotive" in feeds or True:
+    if "remotive" in feeds:
         tasks.append(fetch_remotive())
-    if "arbeitnow" in feeds or True:
+    if "arbeitnow" in feeds:
         tasks.append(fetch_arbeitnow())
-    if "remoteok" in feeds or True:
+    if "remoteok" in feeds:
         tasks.append(fetch_remoteok())
-    if "weworkremotely" in feeds or True:
+    if "weworkremotely" in feeds:
         tasks.append(fetch_weworkremotely_rss())
     if "reliefweb" in feeds:
         tasks.append(fetch_reliefweb())
@@ -605,37 +608,35 @@ async def fetch_portals(region_cfg):
     return out
 
 
-async def fetch_region_async(region_name, chunk=0, chunks=1):
+async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3):
     regions = load_regions()
     region_cfg = regions["regions"].get(region_name, {})
-    countries = region_cfg.get("countries", [])
-    slugs = load_slugs()
     out = []
 
-    # Layer a: stapply global snapshot only for global_snapshot region
     if region_name == "global_snapshot":
-        out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks))
+        # Layer a: stapply global snapshot (incremental)
+        out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
+        # Layer b: ATS (global only)
+        try:
+            slugs = load_slugs()
+            out.extend(await fetch_ats_all(slugs))
+        except Exception as e:
+            print(f"[ats] {e}")
+        # Global remote portals once
+        try:
+            out.extend(await fetch_portals({"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}))
+        except Exception as e:
+            print(f"[portals] {e}")
     else:
-        # optional: filter stapply by region countries (can be heavy; skip by default for non-global)
-        pass
-
-    # Layer b: ATS
-    try:
-        out.extend(await fetch_ats_all(slugs))
-    except Exception as e:
-        print(f"[ats] {e}")
-
-    # Layer c: JobSpy
-    try:
-        out.extend(fetch_jobspy(region_name, region_cfg))
-    except Exception as e:
-        print(f"[jobspy] {e}")
-
-    # Layer d: Portals
-    try:
-        out.extend(await fetch_portals(region_cfg))
-    except Exception as e:
-        print(f"[portals] {e}")
+        # Regional runs: only jobspy + configured portals
+        try:
+            out.extend(fetch_jobspy(region_name, region_cfg))
+        except Exception as e:
+            print(f"[jobspy] {e}")
+        try:
+            out.extend(await fetch_portals(region_cfg))
+        except Exception as e:
+            print(f"[portals] {e}")
 
     # normalize country None -> GLOBAL_REMOTE for remote-ish? keep None -> UNKNOWN later
     for r in out:
@@ -644,8 +645,8 @@ async def fetch_region_async(region_name, chunk=0, chunks=1):
     return out
 
 
-def fetch_region(region_name, chunk=0, chunks=1):
-    return asyncio.run(fetch_region_async(region_name, chunk=chunk, chunks=chunks))
+def fetch_region(region_name, chunk=0, chunks=1, lookback_days=3):
+    return asyncio.run(fetch_region_async(region_name, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
 
 
 def write_jsonl(records, path):
@@ -659,9 +660,10 @@ def write_jsonl(records, path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default="global_snapshot")
+    parser.add_argument("--lookback-days", type=int, default=3)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
-    records = fetch_region(args.region)
+    records = fetch_region(args.region, lookback_days=args.lookback_days)
     if args.output:
         out_path = Path(args.output)
     else:

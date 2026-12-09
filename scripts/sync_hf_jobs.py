@@ -98,13 +98,27 @@ def main():
     parser.add_argument("--region", default=None)
     parser.add_argument("--chunk", type=int, default=0)
     parser.add_argument("--chunks", type=int, default=1)
-    parser.add_argument("--input", default=None)
+    parser.add_argument("--input", nargs="+", default=None)
+    parser.add_argument("--input-dir", default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    if args.input:
-        records = load_records(args.input)
+    if args.input or args.input_dir:
+        files = []
+        if args.input:
+            for p in args.input:
+                files.append(Path(p))
+        if args.input_dir:
+            d = Path(args.input_dir)
+            files.extend(sorted(d.glob("*.jsonl")))
+        records = []
+        for f in files:
+            records.extend(load_records(f))
+        import classify_jobs
+        records = classify_jobs.classify_records(records)
+        # skip the elif branch by setting a flag
+        _loaded = True
     elif args.region:
         import fetch_sources
         import classify_jobs
@@ -170,8 +184,8 @@ def main():
         SELECT * EXCLUDE (rn) FROM (
             SELECT *,
                 ROW_NUMBER() OVER (
-                    PARTITION BY md5(lower(company || '|' || title || '|' || country))
-                    ORDER BY posted_at DESC
+                    PARTITION BY md5(lower(trim(coalesce(company, '')) || '|' || trim(coalesce(title, '')) || '|' || trim(coalesce(country, ''))))
+                    ORDER BY posted_at DESC NULLS LAST
                 ) AS rn
             FROM raw
         ) WHERE rn = 1
@@ -206,37 +220,72 @@ def main():
         except Exception:
             return None
 
+    CANON = "md5(lower(trim(coalesce(company, '')) || '|' || trim(coalesce(title, '')) || '|' || trim(coalesce(country, ''))))"
+
+    any_changed = False
     for country, category in partitions:
         folder = out_root / str(country) / str(category)
         folder.mkdir(parents=True, exist_ok=True)
         index_path = folder / "index.parquet"
         desc_path = folder / "descriptions.parquet"
 
-        # Merge with existing partition on HF (if any) to avoid overwriting jobs from other runs/chunks.
         existing_index = try_download(f"{country}/{category}/index.parquet")
         existing_desc = try_download(f"{country}/{category}/descriptions.parquet")
 
+        # existing signature for no-op detection
+        existing_sig = set()
         if existing_index:
             try:
-                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS} FROM read_parquet(?)", [existing_index])
+                rows = con.execute("SELECT job_id, posted_at FROM read_parquet(?)", [existing_index]).fetchall()
+                existing_sig = set((str(r[0]), str(r[1])) for r in rows)
             except Exception:
-                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS} FROM active WHERE 1=0")
+                existing_sig = set()
+
+        # merged_index with _prio
+        if existing_index:
+            try:
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM read_parquet(?)", [existing_index])
+            except Exception:
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM active WHERE 1=0")
         else:
-            con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS} FROM active WHERE 1=0")
+            con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM active WHERE 1=0")
         con.execute(
-            f"INSERT INTO merged_index ({INDEX_COLS}) SELECT {INDEX_COLS} FROM active WHERE country = ? AND category = ?",
+            f"INSERT INTO merged_index ({INDEX_COLS}, _prio) SELECT {INDEX_COLS}, 1 FROM active WHERE country = ? AND category = ?",
             [country, category],
         )
-        # dedup by job_id, keep latest posted_at
+        # canonical dedup
         con.execute(
             f"""
             CREATE OR REPLACE TABLE merged_index_dedup AS
             SELECT {INDEX_COLS} FROM (
-                SELECT *, ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY posted_at DESC) AS _rn
+                SELECT *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY {CANON}
+                        ORDER BY posted_at DESC NULLS LAST, _prio DESC
+                    ) AS _rn
                 FROM merged_index
             ) WHERE _rn = 1
             """
         )
+        # prune expired
+        con.execute(
+            """
+            DELETE FROM merged_index_dedup
+            WHERE (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
+               OR (closing_date IS NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+            """
+        )
+
+        # new signature
+        new_rows = con.execute("SELECT job_id, posted_at FROM merged_index_dedup").fetchall()
+        new_sig = set((str(r[0]), str(r[1])) for r in new_rows)
+
+        if new_sig == existing_sig and existing_index is not None:
+            # unchanged partition: skip writing
+            continue
+
+        any_changed = True
+
         con.execute(
             f"""
             COPY (
@@ -248,7 +297,7 @@ def main():
             [str(index_path)],
         )
 
-        # descriptions merge (prefer new descriptions over existing)
+        # descriptions merge (prefer new)
         con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text, 0 AS _prio FROM active WHERE 1=0")
         if existing_desc:
             try:
@@ -267,6 +316,13 @@ def main():
                        ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY _prio DESC, (description_text IS NULL) ASC) AS _rn
                 FROM merged_desc
             ) WHERE _rn = 1
+            """
+        )
+        # keep descriptions 1:1 with merged_index_dedup
+        con.execute(
+            """
+            DELETE FROM merged_desc_dedup
+            WHERE job_id NOT IN (SELECT job_id FROM merged_index_dedup)
             """
         )
         con.execute(
@@ -289,6 +345,10 @@ def main():
 
     if args.dry_run:
         print("Dry run: skipping Hugging Face upload.")
+        return
+
+    if not any_changed:
+        print("No partitions changed; skipping Hugging Face upload.")
         return
 
     token = os.environ.get("HF_TOKEN")
