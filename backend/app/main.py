@@ -256,6 +256,31 @@ def _require_auth(request: Request) -> str:
     return "dev:" + _caller_scope(str(host))
 
 
+def _optional_auth(request: Request) -> str | None:
+    """Resolve the caller when credentials are present, else None.
+
+    Used by endpoints that allow unauthenticated (free-tier) access.  A valid
+    access JWT or the static API token maps to a caller identity; anything else
+    (including the dev fallback) yields None so the caller can be treated as
+    anonymous.
+    """
+    authorization = str(request.headers.get("authorization", "")).strip()
+    scheme, separator, supplied = authorization.partition(" ")
+    token = supplied.strip() if separator and scheme.lower() == "bearer" else ""
+
+    if not token:
+        return None
+
+    payload = decode_jwt(token, expected_type="access")
+    if payload and payload.get("sub"):
+        return f"user:{payload['sub']}"
+
+    expected = os.environ.get("API_AUTH_TOKEN", "").strip()
+    if expected and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+        return "token:" + _caller_scope(token)
+    return None
+
+
 def _enforce_rate_limit(caller_id: str) -> None:
     """Reject a caller that exceeded the in-process sliding window."""
     allowed, retry_after = rate_limiter.check(
@@ -885,19 +910,22 @@ def create_app() -> Any:
 
     @app.post("/api/v1/jobs/search")
     async def jobs_search(
-        request: Request, caller: str = Depends(_require_auth)
+        request: Request, caller: str | None = Depends(_optional_auth)
     ) -> dict[str, Any]:
         """Multi-engine catalog search: local FTS/ranking + feeds/boards + pro API."""
-        _enforce_rate_limit(caller)
         payload = await json_object(request)
-        return await _run_job_search(_job_search_request(payload), caller)
+        search_request = _job_search_request(payload)
+        if caller is None and search_request.tier == "pro":
+            raise HTTPException(status_code=401, detail="Authentication required for pro search")
+        caller_id = caller if caller is not None else "anonymous"
+        _enforce_rate_limit(caller_id)
+        return await _run_job_search(search_request, caller_id)
 
     @app.get("/api/v1/jobs/search")
     async def jobs_search_get(
-        request: Request, caller: str = Depends(_require_auth)
+        request: Request, caller: str | None = Depends(_optional_auth)
     ) -> dict[str, Any]:
         """Query-string form of the same search (roles=a,b&skills=c&tier=free)."""
-        _enforce_rate_limit(caller)
 
         def values(name: str) -> list[str]:
             collected: list[str] = []
@@ -934,7 +962,12 @@ def create_app() -> Any:
             "all_jobs": str(request.query_params.get("all_jobs") or "").lower() in {"1", "true", "yes"},
             "unfiltered": str(request.query_params.get("unfiltered") or "").lower() in {"1", "true", "yes"},
         }
-        return await _run_job_search(_job_search_request(payload), caller)
+        search_request = _job_search_request(payload)
+        if caller is None and search_request.tier == "pro":
+            raise HTTPException(status_code=401, detail="Authentication required for pro search")
+        caller_id = caller if caller is not None else "anonymous"
+        _enforce_rate_limit(caller_id)
+        return await _run_job_search(search_request, caller_id)
 
     def _research_contact(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         domain = str(payload.get("company_domain") or "").strip()

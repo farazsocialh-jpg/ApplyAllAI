@@ -2103,6 +2103,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val startOffset = if (append) state.jobOffset else 0
             var fetched: List<Listing> = emptyList()
             var message: String? = null
+            var failureError: String? = null
             var fetchedHasMore: Boolean = false
             var fetchedTotal: Int = 0
             var crawlInProgress = false
@@ -2130,6 +2131,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     query = snapshot.search.takeIf { it.isNotBlank() },
                     closingSoon = snapshot.closingSoonOnly,
                     offset = startOffset,
+                    allJobs = allJobs,
+                    mode = if (allJobs) "all" else "matched",
                     allowHttp = allowHttp,
                 )
                 ) {
@@ -2140,7 +2143,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         crawlInProgress = result.crawlInProgress
                         if (fetched.isNotEmpty()) message = "Job search · ${fetched.size} listing(s)"
                     }
-                    is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
+                    is com.jobradar.app.data.DiscoveryResult.Failure -> { failureError = result.error }
                 }
                 // Only fall back to the tenant feed when there is no explicit search.
                 if (fetched.isEmpty() && searchBlank) {
@@ -2176,7 +2179,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
                         message = message ?: when {
                             merged.isNotEmpty() -> current.message
-                            else -> if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL." else "No jobs match your search."
+                            else -> failureError ?: if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL." else "No jobs match your search."
                         },
                     ),
                 )
