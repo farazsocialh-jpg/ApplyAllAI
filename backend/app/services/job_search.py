@@ -35,6 +35,7 @@ from .engines import (
 from .engines.common import get_search_cache, stable_key
 from .job_index import (
     NormalizedJob,
+    _as_datetime,
     dedupe_jobs,
     get_job_index,
 )
@@ -278,6 +279,92 @@ def search_jobs(
 
     if pro_jobs:
         candidates = dedupe_jobs([*candidates, *pro_jobs])
+
+    # Hugging Face Parquet catalog: when the local index is still thin, pull
+    # rows from the HF partitions so the feed is never empty.  Network/DuckDB
+    # errors degrade gracefully.
+    hf_jobs: list[NormalizedJob] = []
+    if len(candidates) < MIN_LOCAL_MATCHES:
+        import concurrent.futures
+
+        def _convert_hf_row(row: Any) -> NormalizedJob | None:
+            try:
+                if not isinstance(row, Mapping):
+                    return None
+                title = str(row.get("title") or "").strip()
+                apply_url = str(row.get("apply_url") or row.get("job_url") or "").strip()
+                if not title or not apply_url:
+                    return None
+                company = str(row.get("company") or "").strip() or "Unspecified employer"
+                country_raw = row.get("country")
+                country = str(country_raw).strip().upper() if country_raw is not None and str(country_raw).strip() else None
+                location = row.get("location")
+                remote = row.get("remote")
+                work_mode = "remote" if remote is True else "unknown"
+                posted_at = _as_datetime(row.get("posted_at"))
+                closing = _as_datetime(row.get("closing_date"))
+                salary_min = row.get("salary_min")
+                salary_max = row.get("salary_max")
+                job_id = row.get("job_id")
+                return NormalizedJob(
+                    source="huggingface",
+                    source_job_id=str(job_id).strip() if job_id is not None and str(job_id).strip() else None,
+                    title=title,
+                    company=company,
+                    location_text=str(location).strip() if location is not None and str(location).strip() else None,
+                    country=country,
+                    work_mode=work_mode,  # type: ignore[arg-type]
+                    salary_min=salary_min,
+                    salary_max=salary_max,
+                    description=None,
+                    posted_at=posted_at,
+                    closing_at=closing,
+                    expires_at=closing,
+                    job_url=apply_url,
+                    raw=dict(row),
+                )
+            except Exception:  # noqa: BLE001 - skip malformed rows
+                return None
+
+        def _fetch_country(country_code: str) -> list[NormalizedJob]:
+            out: list[NormalizedJob] = []
+            for cat in ("it_software", "data_ai", "operations_ngo", "general"):
+                try:
+                    rows = search_hf_jobs(country_code, cat, query=query_text or None, limit=50)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("hf_search_failed country=%s category=%s error=%s", country_code, cat, type(exc).__name__)
+                    rows = []
+                for row in rows or []:
+                    job = _convert_hf_row(row)
+                    if job is not None:
+                        out.append(job)
+            return out
+
+        def _fetch_hf() -> list[NormalizedJob]:
+            collected: list[NormalizedJob] = []
+            countries: list[str] = [(request.country or "GLOBAL_REMOTE").upper()]
+            for c in countries:
+                collected.extend(_fetch_country(c))
+            if request.country is None and len(collected) + len(candidates) < MIN_LOCAL_MATCHES:
+                for c in ("US", "GB"):
+                    collected.extend(_fetch_country(c))
+            return collected
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(_fetch_hf)
+                hf_jobs = future.result(timeout=4.0)
+        except concurrent.futures.TimeoutError:
+            logger.warning("hf_search_timeout")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("hf_search_failed error=%s", type(exc).__name__)
+
+        if hf_jobs:
+            try:
+                index.upsert(hf_jobs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("hf_upsert_failed error=%s", type(exc).__name__)
+            candidates = dedupe_jobs([*candidates, *hf_jobs])
 
     ranked = ranking.rank_search_results(
         query=query_text,

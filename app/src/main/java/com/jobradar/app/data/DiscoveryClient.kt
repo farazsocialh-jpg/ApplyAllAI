@@ -157,6 +157,8 @@ object DiscoveryClient {
         tier: String = "free",
         limit: Int = 25,
         offset: Int = 0,
+        allJobs: Boolean = false,
+        mode: String = "matched",
         allowHttp: Boolean,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)
@@ -174,6 +176,8 @@ object DiscoveryClient {
             put("tier", tier)
             put("limit", limit)
             put("offset", offset)
+            put("all_jobs", allJobs)
+            put("mode", mode)
             location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
             country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
             city?.trim()?.takeIf { it.isNotEmpty() }?.let { put("city", it) }

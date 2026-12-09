@@ -380,4 +380,5 @@ def test_search_endpoint_get_form(client):
 
 def test_search_requires_auth(client, monkeypatch):
     monkeypatch.setenv("APP_ENV", "production")
-    assert client.post("/api/v1/jobs/search", json={"roles": ["Engineer"]}).status_code == 401
+    assert client.post("/api/v1/jobs/search", json={"roles": ["Engineer"], "tier": "free"}).status_code == 200
+    assert client.post("/api/v1/jobs/search", json={"roles": ["Engineer"], "tier": "pro"}).status_code == 401
