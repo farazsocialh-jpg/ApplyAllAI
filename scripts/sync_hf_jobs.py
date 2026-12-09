@@ -248,25 +248,23 @@ def main():
             [str(index_path)],
         )
 
-        # descriptions merge
+        # descriptions merge (prefer new descriptions over existing)
+        con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text, 0 AS _prio FROM active WHERE 1=0")
         if existing_desc:
             try:
-                con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text FROM read_parquet(?)", [existing_desc])
+                con.execute("INSERT INTO merged_desc (job_id, description_text, _prio) SELECT job_id, description_text, 0 FROM read_parquet(?)", [existing_desc])
             except Exception:
-                con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text FROM active WHERE 1=0")
-        else:
-            con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text FROM active WHERE 1=0")
+                pass
         con.execute(
-            "INSERT INTO merged_desc (job_id, description_text) SELECT job_id, description_text FROM active WHERE country = ? AND category = ?",
+            "INSERT INTO merged_desc (job_id, description_text, _prio) SELECT job_id, description_text, 1 FROM active WHERE country = ? AND category = ?",
             [country, category],
         )
-        # dedup descriptions by job_id, keep last inserted (new) -> use row_number preferring new rows
         con.execute(
             """
             CREATE OR REPLACE TABLE merged_desc_dedup AS
             SELECT job_id, description_text FROM (
                 SELECT job_id, description_text,
-                       ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY (description_text IS NULL) ASC) AS _rn
+                       ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY _prio DESC, (description_text IS NULL) ASC) AS _rn
                 FROM merged_desc
             ) WHERE _rn = 1
             """

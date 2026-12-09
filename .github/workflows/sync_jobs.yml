@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         region: [americas, europe, mena, apac, africa_remote]
         chunk: [0]
