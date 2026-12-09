@@ -684,14 +684,47 @@ CREATE TABLE IF NOT EXISTS job_index (
   last_seen_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE job_index ADD COLUMN IF NOT EXISTS source_job_id TEXT;
+ALTER TABLE job_index ADD COLUMN IF NOT EXISTS country_name TEXT;
+ALTER TABLE job_index ADD COLUMN IF NOT EXISTS city_name TEXT;
+ALTER TABLE job_index ADD COLUMN IF NOT EXISTS role_family TEXT;
+ALTER TABLE job_index ADD COLUMN IF NOT EXISTS closing_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS job_index_fingerprint_idx ON job_index (fingerprint);
 CREATE INDEX IF NOT EXISTS job_index_fts_idx ON job_index USING gin (search_tsv);
 CREATE INDEX IF NOT EXISTS job_index_active_idx
     ON job_index (country, work_mode, employment_type) WHERE dead_at IS NULL;
+CREATE INDEX IF NOT EXISTS job_index_country_city_idx
+    ON job_index (country, city_name) WHERE dead_at IS NULL;
+CREATE INDEX IF NOT EXISTS job_index_role_family_idx
+    ON job_index (role_family) WHERE dead_at IS NULL;
 
-GRANT SELECT ON companies, job_index TO app_user;
-GRANT SELECT, INSERT, UPDATE, DELETE ON companies, job_index TO worker_role, saga_admin_role;
-GRANT USAGE, SELECT ON SEQUENCE job_index_id_seq, companies_id_seq TO worker_role, saga_admin_role;
+-- Shared company registry filled by Wikidata + GLEIF + ATS/careers discovery.
+-- No static company list lives in code; every row is discovered at runtime.
+CREATE TABLE IF NOT EXISTS company_registry (
+  id BIGSERIAL PRIMARY KEY,
+  company_name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  country_code TEXT,
+  country_name TEXT,
+  city_name TEXT,
+  website_url TEXT,
+  career_url TEXT,
+  ats_provider TEXT,
+  ats_slug TEXT,
+  discovery_source TEXT,
+  last_crawled_at TIMESTAMPTZ,
+  last_job_count INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE (normalized_name, country_code, city_name)
+);
+CREATE INDEX IF NOT EXISTS company_registry_location_idx
+    ON company_registry (country_code, city_name);
+CREATE INDEX IF NOT EXISTS company_registry_crawled_idx
+    ON company_registry (last_crawled_at DESC NULLS LAST);
+
+GRANT SELECT ON companies, job_index, company_registry TO app_user;
+GRANT SELECT, INSERT, UPDATE, DELETE ON companies, job_index, company_registry TO worker_role, saga_admin_role;
+GRANT USAGE, SELECT ON SEQUENCE job_index_id_seq, companies_id_seq, company_registry_id_seq TO worker_role, saga_admin_role;
 """
 
 RLS_SCHEMA_SQL = RLS_SCHEMA_SQL + "\n" + JOB_INDEX_SCHEMA_SQL

@@ -713,7 +713,7 @@ private class PageWriter(private val template: AtsTemplate) {
             cursor += paint.textSize * 1.35f
         }
         y = cursor - paint.textSize
-        return cursor
+        return y
     }
 }
 

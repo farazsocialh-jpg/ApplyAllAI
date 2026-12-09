@@ -37,7 +37,7 @@ from .org_chart import build_org_chart
 
 logger = logging.getLogger(__name__)
 
-MIN_LOCAL_MATCHES = 10
+MIN_LOCAL_MATCHES = 15
 REFRESH_COOLDOWN_SECONDS = 600
 
 _LAST_REFRESH = 0.0
@@ -49,6 +49,9 @@ class JobSearchRequest(BaseModel):
     skills: list[str] = Field(default_factory=list)
     location: str | None = None
     country: str | None = None
+    city: str | None = None
+    include_remote: bool = True
+    closing_soon: bool = False
     work_modes: list[str] = Field(default_factory=list)
     employment_types: list[str] = Field(default_factory=list)
     query: str | None = None
@@ -124,12 +127,14 @@ def _query_index(
     work_modes: list[str] | None = None,
     employment_types: list[str] | None = None,
     country: str | None = None,
+    city: str | None = None,
 ) -> list[NormalizedJob]:
     kwargs = dict(
         query=query_text,
         work_modes=work_modes or [],
         employment_types=employment_types or [],
         country=country,
+        city=city,
     )
     try:
         return index.query(limit=None, offset=0, **kwargs)
@@ -161,7 +166,9 @@ def search_jobs(
         request.work_modes,
         request.employment_types,
         request.country,
+        request.city,
         request.location,
+        request.closing_soon,
         request.roles,
         request.skills,
         request.tier,
@@ -183,10 +190,25 @@ def search_jobs(
         work_modes=request.work_modes,
         employment_types=request.employment_types,
         country=request.country,
+        city=request.city,
     )
 
+    # Demand-driven city search: when a user picks a country/city and fewer
+    # than 15 local rows exist, start online company discovery and crawl while
+    # returning the matches already available.  ``crawl_in_progress`` tells the
+    # client to refresh once more shortly.
+    crawl_in_progress = False
+    if (request.city or request.country) and len(candidates) < MIN_LOCAL_MATCHES:
+        from .company_discovery import start_location_discovery
+
+        crawl_in_progress = start_location_discovery(
+            request.country or "",
+            request.city or "",
+            country_code=request.country or "",
+        )
+
     # Bounded live refresh for explicit searches / thin catalogs: never sit on
-    # stale index rows when the user typed a query or fewer than 10 survived.
+    # stale index rows when the user typed a query or fewer than 15 survived.
     if (request.query and str(request.query).strip()) or len(candidates) < 10:
         import concurrent.futures
 
@@ -221,6 +243,7 @@ def search_jobs(
                     work_modes=request.work_modes,
                     employment_types=request.employment_types,
                     country=request.country,
+                    city=request.city,
                 )
         except concurrent.futures.TimeoutError:
             logger.warning("live_query_timeout")
@@ -259,7 +282,9 @@ def search_jobs(
         work_modes=request.work_modes,
         employment_types=request.employment_types,
         country=request.country,
+        city=request.city,
         location=request.location,
+        closing_soon=request.closing_soon,
         limit=None,
     )
 
@@ -281,6 +306,7 @@ def search_jobs(
         "sources_used": sources,
         "index_size": index.count() if hasattr(index, "count") else len(candidates),
         "needs_refresh": len(candidates) < MIN_LOCAL_MATCHES,
+        "crawl_in_progress": crawl_in_progress,
         "offset": request.offset,
         "limit": request.limit,
         "has_more": has_more,

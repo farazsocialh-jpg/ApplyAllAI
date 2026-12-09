@@ -26,6 +26,7 @@ dependencies = [
     "lxml>=5.2,<7",                      # BSD-3-Clause (BeautifulSoup parser)
     "extruct>=0.17,<1",                  # MIT (Schema.org JSON-LD)
     "python-jobspy>=1.1,<2",             # MIT (multi-board JobSpy)
+    "geonamescache>=2.0,<3",             # MIT (dynamic country/city names)
 ]
 
 [project.optional-dependencies]

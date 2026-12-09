@@ -40,6 +40,10 @@ data class Listing(
     val requiresLicense: Boolean = false,
     val requiresClearance: Boolean = false,
     val languageRequirement: String? = null,
+    /** ISO-8601 instant as published by the source, when it exists. */
+    val postedAt: String? = null,
+    /** ISO-8601 close date from Schema.org ``validThrough``. */
+    val closingAt: String? = null,
 )
 
 /** One structured employment entry (spec 1.1 step 6: employer, title, dated interval). */

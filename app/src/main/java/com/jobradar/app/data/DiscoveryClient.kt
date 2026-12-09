@@ -24,12 +24,18 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 
+data class GeoCountry(val code: String, val name: String)
+
+data class GeoCity(val name: String, val countryCode: String, val countryName: String)
+
 sealed interface DiscoveryResult {
     data class Success(
         val listings: List<Listing>,
         val total: Int = listings.size,
         val hasMore: Boolean = false,
         val nextCursor: Int? = null,
+        /** Backend is discovering companies/crawling jobs for this market. */
+        val crawlInProgress: Boolean = false,
     ) : DiscoveryResult
     data class Failure(val error: String) : DiscoveryResult
 }
@@ -143,9 +149,11 @@ object DiscoveryClient {
         skills: List<String> = emptyList(),
         location: String? = null,
         country: String? = null,
+        city: String? = null,
         workModes: List<String> = emptyList(),
         employmentTypes: List<String> = emptyList(),
         query: String? = null,
+        closingSoon: Boolean = false,
         tier: String = "free",
         limit: Int = 25,
         offset: Int = 0,
@@ -168,6 +176,8 @@ object DiscoveryClient {
             put("offset", offset)
             location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
             country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
+            city?.trim()?.takeIf { it.isNotEmpty() }?.let { put("city", it) }
+            if (closingSoon) put("closing_soon", true)
             query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("query", it) }
         }
         var connection: HttpURLConnection? = null
@@ -202,13 +212,86 @@ object DiscoveryClient {
                 ?: items.size
             val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
             val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
-            DiscoveryResult.Success(items, total = total, hasMore = hasMore, nextCursor = nextCursor)
+            val crawlInProgress = (root["crawl_in_progress"] as? JsonPrimitive)
+                ?.content?.toBooleanStrictOrNull() ?: false
+            DiscoveryResult.Success(
+                items,
+                total = total,
+                hasMore = hasMore,
+                nextCursor = nextCursor,
+                crawlInProgress = crawlInProgress,
+            )
         } catch (_: Exception) {
             DiscoveryResult.Failure("Could not reach the job search service.")
         } finally {
             connection?.disconnect()
         }
     }
+
+    /** Dynamic country list from the backend (GeoNames + live catalog). */
+    suspend fun fetchCountries(
+        preferences: SharedPreferences,
+        query: String = "",
+        allowHttp: Boolean,
+    ): List<GeoCountry> = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val parsedUrl = runCatching { URL("$base/api/v1/geo/countries?q=$encoded") }.getOrNull()
+            ?: return@withContext emptyList()
+        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext emptyList()
+        getJson(parsedUrl, preferences)?.let { root ->
+            (root["countries"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val code = obj.str("code") ?: return@mapNotNull null
+                val name = obj.str("name") ?: code
+                GeoCountry(code, name)
+            }
+        } ?: emptyList()
+    }
+
+    /** Dynamic city list for one country code. */
+    suspend fun fetchCities(
+        preferences: SharedPreferences,
+        country: String,
+        query: String = "",
+        allowHttp: Boolean,
+    ): List<GeoCity> = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val encCountry = URLEncoder.encode(country.trim(), "UTF-8")
+        val encQuery = URLEncoder.encode(query.trim(), "UTF-8")
+        val parsedUrl = runCatching {
+            URL("$base/api/v1/geo/cities?country=$encCountry&q=$encQuery")
+        }.getOrNull() ?: return@withContext emptyList()
+        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext emptyList()
+        getJson(parsedUrl, preferences)?.let { root ->
+            (root["cities"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val name = obj.str("name") ?: return@mapNotNull null
+                GeoCity(name, obj.str("country_code") ?: country, obj.str("country_name") ?: "")
+            }
+        } ?: emptyList()
+    }
+
+    private fun getJson(url: URL, preferences: SharedPreferences): JsonObject? = runCatching {
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8_000
+            readTimeout = 12_000
+            useCaches = false
+            instanceFollowRedirects = false
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "APPLYALLAI/0.3 geo")
+            val token = CvImportClient.authToken(preferences)
+            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return@runCatching null
+            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+            Json.parseToJsonElement(body).jsonObject
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrNull()
 
     /**
      * On-device fallback used when the backend is unreachable: the zero-key
@@ -315,6 +398,7 @@ object DiscoveryClient {
             description = description?.let { stripHtml(it) } ?: "$cleanTitle · $label",
             skills = emptyList(),
             postedHoursAgo = hoursSince(postedAt) ?: 24.0,
+            postedAt = postedAt,
             sourceTier = 1,
             sourceLabel = "$label · public feed",
             applyUrl = cleanUrl,
@@ -349,8 +433,12 @@ object DiscoveryClient {
             salaryMin = obj.num("salary_min")?.toInt(),
             salaryMax = obj.num("salary_max")?.toInt(),
             description = description,
-            skills = emptyList(),
+            skills = (obj["skills"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                .orEmpty(),
             postedHoursAgo = hoursSince(obj.str("posted_at")) ?: 24.0,
+            postedAt = obj.str("posted_at"),
+            closingAt = obj.str("closing_at") ?: obj.str("expires_at"),
             sourceTier = if (direct) 1 else 2,
             sourceLabel = source,
             applyUrl = url,

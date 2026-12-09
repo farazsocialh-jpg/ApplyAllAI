@@ -170,6 +170,8 @@ fun JobDeepDiveScreen(
                     )
                 }
 
+                TimelineStrip(listing)
+
                 if (!ranked.score.eligible) {
                     SectionCard {
                         Row(
@@ -198,6 +200,22 @@ fun JobDeepDiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     MatchDnaStrip(ranked.dna)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Your fit breakdown", style = MaterialTheme.typography.titleSmall)
+                    val matchedSkills = ranked.skillHits.ifEmpty { listing.skills.take(6) }
+                    val gapSkills = listing.skills.filter { skill ->
+                        matchedSkills.none { it.equals(skill, ignoreCase = true) }
+                    }.take(6)
+                    Text("Matched", style = MaterialTheme.typography.labelSmall, color = extras.success)
+                    Text(
+                        matchedSkills.take(8).joinToString(" · ").ifBlank { "No skill overlap recorded yet." },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text("Gap", style = MaterialTheme.typography.labelSmall, color = extras.warning)
+                    Text(
+                        gapSkills.joinToString(" · ").ifBlank { "No gap skills detected." },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     BreakdownRow("Skill overlap (ESCO labels)", ranked.score.breakdown.skill)
                     BreakdownRow("Rerank (local proxy)", ranked.score.breakdown.rerank)
@@ -392,7 +410,92 @@ fun JobDeepDiveScreen(
                     )
                 }
             }
+
+            // Sticky bottom bar: track the role or start tailoring from any scroll position.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.toggleSave(listing.id) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (listing.id in state.saved) "Tracked" else "Track") }
+                Button(
+                    onClick = {
+                        val draft = state.drafts[listing.id]
+                        if (draft != null) vm.reviewDraft(listing.id) else vm.openSniper()
+                    },
+                    enabled = state.profile != null,
+                    modifier = Modifier.weight(2f),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = com.jobradar.app.ui.theme.SignalLime,
+                        contentColor = com.jobradar.app.ui.theme.MatteInk,
+                    ),
+                ) { Text("Tailor CV & Cover Letter") }
+            }
         }
+    }
+}
+
+/** POSTED / CLOSES / SOURCE strip. */
+@Composable
+private fun TimelineStrip(listing: com.jobradar.app.data.Listing) {
+    val extras = LocalRadarColors.current
+    val posted = dateLabel(listing.postedAt) ?: postedLabel(listing.postedHoursAgo)
+    val closes = closingLabel(listing.closingAt)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TimelineCell("POSTED", posted, Modifier.weight(1f))
+        TimelineCell("CLOSES", closes, Modifier.weight(1f))
+        TimelineCell("SOURCE", listing.sourceLabel, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TimelineCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier,
+    ) {
+        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = LocalRadarColors.current.muted,
+            )
+            Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 2)
+        }
+    }
+}
+
+private fun parseInstant(value: String?): java.time.Instant? {
+    val text = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching { java.time.Instant.parse(text) }.getOrNull()
+        ?: runCatching { java.time.OffsetDateTime.parse(text).toInstant() }.getOrNull()
+}
+
+private fun dateLabel(value: String?): String? {
+    val instant = parseInstant(value) ?: return null
+    return java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.US)
+        .withZone(java.time.ZoneOffset.UTC)
+        .format(instant)
+}
+
+private fun closingLabel(value: String?): String {
+    val instant = parseInstant(value) ?: return "Not listed"
+    val days = java.time.Duration.between(java.time.Instant.now(), instant).toDays()
+    val date = dateLabel(value)
+    return when {
+        days < 0 -> "Closed"
+        days == 0L -> "Today"
+        else -> "$date · ${days}d left"
     }
 }
 

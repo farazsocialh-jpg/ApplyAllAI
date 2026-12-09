@@ -808,6 +808,35 @@ def create_app() -> Any:
         result = check_pdf(data) if validated.kind == "pdf" else check_docx(data)
         return {"kind": validated.kind, **result.as_dict()}
 
+    @app.get("/api/v1/geo/countries")
+    async def geo_countries(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Dynamic country list: GeoNames data merged with the live catalog."""
+        _enforce_rate_limit(caller)
+        from .services import geo
+
+        query = (request.query_params.get("q") or "").strip()
+        try:
+            limit = int(request.query_params.get("limit") or 250)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="limit must be an integer") from exc
+        items = await asyncio.to_thread(geo.countries, query, limit)
+        return {"countries": items, "count": len(items), "query": query}
+
+    @app.get("/api/v1/geo/cities")
+    async def geo_cities(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
+        """Dynamic city list for a country code, merged with catalog cities."""
+        _enforce_rate_limit(caller)
+        from .services import geo
+
+        country = (request.query_params.get("country") or "").strip()
+        query = (request.query_params.get("q") or "").strip()
+        try:
+            limit = int(request.query_params.get("limit") or 60)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="limit must be an integer") from exc
+        items = await asyncio.to_thread(geo.cities, country, query, limit)
+        return {"cities": items, "count": len(items), "country": country, "query": query}
+
     @app.post("/api/v1/jobs/rank")
     async def jobs_rank(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
         """Hybrid BM25 + dense embeddings fused with RRF (k=60)."""
@@ -889,6 +918,8 @@ def create_app() -> Any:
             "skills": values("skills"),
             "location": single("location"),
             "country": single("country"),
+            "city": single("city"),
+            "closing_soon": str(request.query_params.get("closing_soon") or "").lower() in {"1", "true", "yes"},
             "work_modes": values("work_modes"),
             "employment_types": values("employment_types"),
             "query": single("query"),

@@ -330,6 +330,16 @@ data class RadarUiState(
     val review: ReviewDraft = ReviewDraft(),
     val feed: List<RankedListing> = emptyList(),
     val search: String = "",
+    /** Dynamic location filter chosen from the backend country/city lists. */
+    val selectedCountry: String = "",
+    val selectedCity: String = "",
+    val closingSoonOnly: Boolean = false,
+    /** Dynamic country/city options loaded from the backend. */
+    val geoCountries: List<com.jobradar.app.data.GeoCountry> = emptyList(),
+    val geoCities: List<com.jobradar.app.data.GeoCity> = emptyList(),
+    val geoLoading: Boolean = false,
+    /** Backend is discovering companies in the selected market. */
+    val crawlInProgress: Boolean = false,
     val filter: FeedFilter = FeedFilter.ALL,
     val mode: FeedMode = FeedMode.COMPACT_LIST,
     val focusIndex: Int = 0,
@@ -2095,6 +2105,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             var message: String? = null
             var fetchedHasMore: Boolean = false
             var fetchedTotal: Int = 0
+            var crawlInProgress = false
 
             // Search runs with or without a token; the endpoint attaches the
             // Authorization header only when one is configured.
@@ -2112,9 +2123,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     roles = if (allJobs) emptyList() else snapshot.activePersona.targetTitles,
                     skills = if (allJobs) emptyList() else snapshot.profile?.skills.orEmpty(),
                     location = if (allJobs) null else snapshot.activePersona.location.takeIf { it.isNotBlank() },
+                    country = snapshot.selectedCountry.takeIf { it.isNotBlank() },
+                    city = snapshot.selectedCity.takeIf { it.isNotBlank() },
                     workModes = workModes,
                     employmentTypes = employmentTypes,
                     query = snapshot.search.takeIf { it.isNotBlank() },
+                    closingSoon = snapshot.closingSoonOnly,
                     offset = startOffset,
                     allowHttp = allowHttp,
                 )
@@ -2123,6 +2137,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         fetched = result.listings
                         fetchedHasMore = result.hasMore
                         fetchedTotal = result.total
+                        crawlInProgress = result.crawlInProgress
                         if (fetched.isNotEmpty()) message = "Job search · ${fetched.size} listing(s)"
                     }
                     is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
@@ -2137,18 +2152,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                             }
                         is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
                     }
-                }
-            }
-
-            // Backend unreachable or empty: never leave the Jobs tab blank, but only
-            // when there is no explicit search (searches must show an empty state).
-            if (fetched.isEmpty() && searchBlank) {
-                when (val publicResult = com.jobradar.app.data.DiscoveryClient.fetchPublicFeed()) {
-                    is com.jobradar.app.data.DiscoveryResult.Success -> {
-                        fetched = publicResult.listings
-                        message = "Public feeds · ${publicResult.listings.size} listing(s)"
-                    }
-                    is com.jobradar.app.data.DiscoveryResult.Failure -> message = publicResult.error
                 }
             }
 
@@ -2168,6 +2171,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     current.copy(
                         liveListings = merged,
                         discoveryInFlight = false,
+                        crawlInProgress = crawlInProgress,
                         jobOffset = newOffset,
                         hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
                         message = message ?: when {
@@ -2178,7 +2182,65 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 )
             }
             if (fetched.isNotEmpty()) checkFirstMoverAlerts()
+            if (crawlInProgress) {
+                // The backend is crawling companies for this market; refresh once.
+                viewModelScope.launch {
+                    kotlinx.coroutines.delay(5_000L)
+                    if (state.selectedCountry.isNotBlank() || state.selectedCity.isNotBlank()) {
+                        refreshLiveFeed(append = false)
+                    }
+                }
+            }
         }
+    }
+
+    /** Country/city chosen from the dynamic backend lists; both may be blank. */
+    fun setLocationFilter(country: String, city: String) {
+        update {
+            it.copy(
+                selectedCountry = country.trim().uppercase(),
+                selectedCity = city.trim(),
+                message = listOf(city, country).filter { part -> part.isNotBlank() }
+                    .joinToString(", ")
+                    .ifBlank { "Worldwide" },
+            )
+        }
+        refreshLiveFeed(append = false)
+    }
+
+    fun clearLocationFilter() {
+        update { it.copy(selectedCountry = "", selectedCity = "", message = "Worldwide") }
+        refreshLiveFeed(append = false)
+    }
+
+    /** Load the dynamic country list (GeoNames + live catalog). */
+    fun loadGeoCountries(query: String = "") {
+        if (state.geoLoading) return
+        update { it.copy(geoLoading = true) }
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val rows = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, query, allowHttp)
+            update { it.copy(geoCountries = rows, geoLoading = false) }
+        }
+    }
+
+    /** Load cities for one country code; the list is never hardcoded. */
+    fun loadGeoCities(country: String, query: String = "") {
+        if (country.isBlank()) {
+            update { it.copy(geoCities = emptyList()) }
+            return
+        }
+        update { it.copy(geoLoading = true) }
+        viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val rows = com.jobradar.app.data.DiscoveryClient.fetchCities(preferences, country, query, allowHttp)
+            update { it.copy(geoCities = rows, geoLoading = false) }
+        }
+    }
+
+    fun setClosingSoon(enabled: Boolean) {
+        update { it.copy(closingSoonOnly = enabled) }
+        refreshLiveFeed(append = false)
     }
 
     fun openSettings() = screens.authSettings.openSettings()
