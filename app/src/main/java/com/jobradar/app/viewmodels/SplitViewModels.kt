@@ -62,6 +62,7 @@ interface RadarHost {
     fun refreshFeedPublic(current: com.jobradar.app.RadarUiState): com.jobradar.app.RadarUiState
     fun refreshLiveFeedPublic()
     fun checkFirstMoverAlertsPublic()
+    fun renderCvPreviewPublic(templateId: String)
     fun transitionApplication(applicationId: String, nextStage: com.jobradar.core.warroom.ApplicationStage, note: String?)
 }
 
@@ -362,7 +363,10 @@ class RadarFeedViewModel(
 }
 
 class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarScreenViewModel(shared, host) {
-    fun selectTemplate(templateId: String) = update { it.copy(selectedTemplate = templateId) }
+    fun selectTemplate(templateId: String) {
+        update { it.copy(selectedTemplate = templateId) }
+        host?.renderCvPreviewPublic(templateId)
+    }
 
     fun startFix(issueId: String) = update {
         val card = it.fixStates[issueId] ?: com.jobradar.app.data.FixCardState()
@@ -519,6 +523,7 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
                 message = "Accepted · ${proposal.changeSummary}",
             )
         }
+        host?.renderCvPreviewPublic(state.selectedTemplate)
         val parentVersionId = current.masterVersionId ?: current.currentVersionId
         val bulletIndex = issue.bulletIndex
         val proposedText = proposal.text
@@ -1638,7 +1643,10 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
 
     fun setTheme(theme: com.jobradar.app.ThemeChoice) {
         val o = host ?: return
-        o.preferences.edit().putBoolean("oled", theme == com.jobradar.app.ThemeChoice.OLED_DARK).apply()
+        o.preferences.edit()
+            .putBoolean("oled", theme == com.jobradar.app.ThemeChoice.OLED_DARK)
+            .putString("theme_choice", theme.name)
+            .apply()
         update { it.copy(theme = theme) }
     }
 
