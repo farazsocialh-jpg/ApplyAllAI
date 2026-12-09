@@ -136,6 +136,10 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             SegmentedButton(selected = tailorTab == 2, onClick = { tailorTab = 2 }, shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3)) { Text("ATS Layouts") }
         }
 
+        if (tailorTab == 1) CoverLetterSection(state, vm)
+        if (tailorTab == 2) AtsLayoutsSection(state, vm)
+
+        if (tailorTab == 0) {
         // Preview card
         Surface(
             color = Color.White,
@@ -324,8 +328,62 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             color = extras.muted,
         )
         }
+        }
         Column(Modifier.height(8.dp)) {}
     }
+}
+
+@Composable
+private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
+    val extras = LocalRadarColors.current
+    val profile = state.profile ?: return
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(AtsTemplateStudio.templates, key = { it.id }) { template ->
+            FilterChip(
+                selected = state.selectedTemplate == template.id,
+                onClick = { vm.selectTemplate(template.id) },
+                label = { Text(template.label) },
+            )
+        }
+    }
+    val template = AtsTemplateStudio.template(state.selectedTemplate)
+    Text(template.description, style = MaterialTheme.typography.bodySmall)
+    val cvText = buildString {
+        appendLine(profile.fullName)
+        appendLine(profile.contactEmail)
+        appendLine("Experience")
+        profile.bullets.forEach { appendLine(it) }
+        appendLine("Education")
+        appendLine("Skills")
+        appendLine(profile.skills.joinToString(", "))
+    }
+    val validation = AtsTemplateStudio.validate(
+        template = template,
+        text = cvText,
+        contactEmailPresent = profile.contactEmail.isNotBlank(),
+    )
+    Text(
+        validation.label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (validation.passes) extras.success else extras.warning,
+    )
+    validation.findings.forEach { finding ->
+        Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+    }
+    PdfPagePreview(path = state.lastExportedPdfPath)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { vm.exportCv(template.id) }, modifier = Modifier.weight(1f)) {
+            Text("Download PDF")
+        }
+        OutlinedButton(onClick = vm::shareCvLab, modifier = Modifier.weight(1f)) { Text("Share") }
+    }
+    Text(
+        "Typst compiles on the server with an internal ATS parse check when you are signed in. " +
+            "The Android render is the offline fallback.",
+        style = MaterialTheme.typography.labelSmall,
+        color = extras.muted,
+    )
+    Text(AtsTemplateStudio.DISCLAIMER, style = MaterialTheme.typography.labelSmall, color = extras.muted)
 }
 
 @Composable

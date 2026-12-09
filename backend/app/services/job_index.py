@@ -79,6 +79,96 @@ EMPLOYMENT_TYPES = (
 
 _MAX_TEXT = 200_000
 
+#: Role-family buckets used to protect a user's target family from unrelated
+#: results.  These are keyword rules, not a company or location list.
+_ROLE_FAMILY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "data_bi",
+        (
+            "data engineer", "data analyst", "analytics engineer", "business intelligence",
+            "bi engineer", "bi developer", "data scientist", "data architect", "etl",
+            "data warehouse", "reporting analyst", "power bi", "tableau", "bigquery",
+        ),
+    ),
+    (
+        "software",
+        (
+            "software engineer", "full stack", "fullstack", "frontend", "front end",
+            "backend", "back end", "mobile", "android", "ios", "devops", "site reliability",
+            "platform engineer", "cloud engineer",
+        ),
+    ),
+    ("product", ("product manager", "product owner", "product lead")),
+    ("design", ("designer", "ux", "ui design", "product design")),
+    ("marketing", ("marketing", "growth", "seo", "content strategist", "brand")),
+    ("sales", ("sales", "account executive", "business development")),
+    ("finance", ("finance", "accountant", "financial analyst", "audit")),
+    ("people", ("recruiter", "talent", "human resources", "people partner")),
+    ("operations", ("operations", "supply chain", "logistics", "program manager")),
+)
+
+
+def classify_role_family(title: str, description: str | None = None) -> str:
+    """Map a posting to one coarse role family from its own text."""
+    haystack = f"{title or ''} {str(description or '')[:600]}".lower()
+    for family, terms in _ROLE_FAMILY_RULES:
+        if any(term in haystack for term in terms):
+            return family
+    return "other"
+
+
+#: Country display names for the two-letter codes the connectors emit.  This is
+#: a code-to-name lookup for ISO-3166 alpha-2, not a search filter list.
+_COUNTRY_NAMES: dict[str, str] = {
+    "US": "United States", "GB": "United Kingdom", "CA": "Canada", "DE": "Germany",
+    "FR": "France", "NL": "Netherlands", "ES": "Spain", "PT": "Portugal",
+    "PL": "Poland", "IE": "Ireland", "SE": "Sweden", "CH": "Switzerland",
+    "IN": "India", "PK": "Pakistan", "QA": "Qatar", "AE": "United Arab Emirates",
+    "SA": "Saudi Arabia", "AU": "Australia", "NZ": "New Zealand", "SG": "Singapore",
+    "JP": "Japan", "BR": "Brazil", "MX": "Mexico", "AR": "Argentina",
+    "ZA": "South Africa", "NG": "Nigeria", "KE": "Kenya", "EG": "Egypt",
+    "TR": "Turkey", "IL": "Israel", "IT": "Italy", "BE": "Belgium",
+    "AT": "Austria", "DK": "Denmark", "NO": "Norway", "FI": "Finland",
+    "CZ": "Czechia", "RO": "Romania", "GR": "Greece", "HU": "Hungary",
+    "UA": "Ukraine", "ID": "Indonesia", "MY": "Malaysia", "PH": "Philippines",
+    "TH": "Thailand", "VN": "Vietnam", "BD": "Bangladesh", "LK": "Sri Lanka",
+    "KW": "Kuwait", "BH": "Bahrain", "OM": "Oman", "JO": "Jordan",
+    "LB": "Lebanon", "MA": "Morocco", "TN": "Tunisia", "CO": "Colombia",
+    "CL": "Chile", "PE": "Peru", "HK": "Hong Kong", "TW": "Taiwan",
+    "KR": "South Korea", "CN": "China",
+}
+
+
+def country_name_for(code: str | None) -> str:
+    return _COUNTRY_NAMES.get(str(code or "").strip().upper(), "")
+
+
+def split_location(location_text: str | None, country: str | None = None) -> tuple[str, str]:
+    """Split free-form location text into ``(city, country_name)``.
+
+    ``Doha, Qatar`` -> ``("Doha", "Qatar")``; a bare country stays a country.
+    No hardcoded city list is used: the label is whatever the source published.
+    """
+    text = str(location_text or "").strip()
+    code = str(country or "").strip().upper()
+    known_country = country_name_for(code)
+    parts = [part.strip() for part in re.split(r"[,/|]", text) if part.strip()]
+    if not parts:
+        return "", known_country
+    if len(parts) == 1:
+        single = parts[0]
+        if known_country and single.lower() == known_country.lower():
+            return "", known_country
+        return single, known_country
+    city = parts[0]
+    country_label = parts[-1]
+    if re.fullmatch(r"[A-Z]{2}", country_label):
+        country_label = country_name_for(country_label) or country_label
+    if known_country and country_label.lower() != known_country.lower():
+        # Keep the country the source printed when it is more specific.
+        country_label = country_label or known_country
+    return city, country_label or known_country
+
 
 class NormalizedJob(BaseModel):
     source: str
@@ -99,6 +189,14 @@ class NormalizedJob(BaseModel):
     description: Optional[str] = None
     posted_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
+    #: Denormalized geo/role facets added in v2 so search can filter without
+    #: joining another table.  All are derived, never hand-maintained lists.
+    country_name: Optional[str] = None
+    city_name: Optional[str] = None
+    role_family: Optional[str] = None
+    #: ``expires_at`` is the wire name from Schema.org ``validThrough``; the
+    #: app reads the same instant as ``closing_at``.
+    closing_at: Optional[datetime] = None
     job_url: str
     canonical_url: str = ""
     fingerprint: str = ""
@@ -116,6 +214,17 @@ class NormalizedJob(BaseModel):
             )
         if self.description and len(self.description) > _MAX_TEXT:
             self.description = self.description[:_MAX_TEXT]
+        if self.closing_at is None:
+            self.closing_at = self.expires_at
+        if self.expires_at is None:
+            self.expires_at = self.closing_at
+        city, country_name = split_location(self.location_text, self.country)
+        if not self.city_name:
+            self.city_name = city
+        if not self.country_name:
+            self.country_name = country_name
+        if not self.role_family:
+            self.role_family = classify_role_family(self.title, self.description)
         return self
 
     def dedupe_key(self) -> str:
@@ -450,8 +559,12 @@ def dedupe_jobs(jobs: Iterable[NormalizedJob]) -> list[NormalizedJob]:
                 "salary_currency",
                 "posted_at",
                 "expires_at",
+                "closing_at",
                 "location_text",
                 "country",
+                "country_name",
+                "city_name",
+                "role_family",
                 "eligible_countries",
             ):
                 if getattr(job, field) in (None, "", []) and getattr(current, field) not in (None, "", []):
@@ -522,10 +635,12 @@ class InMemoryJobIndex:
         work_modes: Iterable[str] = (),
         employment_types: Iterable[str] = (),
         country: str | None = None,
+        city: str | None = None,
     ) -> list[NormalizedJob]:
         wanted_modes = {str(m).strip().lower() for m in (work_modes or ()) if str(m).strip()}
         wanted_types = {str(t).strip().lower() for t in (employment_types or ()) if str(t).strip()}
         wanted_country = (country or "").strip().upper()
+        wanted_city = (city or "").strip().lower()
         qterms = [t for t in str(query or "").lower().split() if t]
         with self._lock:
             rows = list(self._by_url.values())
@@ -539,6 +654,8 @@ class InMemoryJobIndex:
             if wanted_types and et not in wanted_types and et != "unknown":
                 continue
             if wanted_country and cc and cc != wanted_country:
+                continue
+            if wanted_city and str(job.city_name or "").lower() != wanted_city:
                 continue
             if qterms:
                 haystack = " ".join(
@@ -563,10 +680,12 @@ class InMemoryJobIndex:
         work_modes: Iterable[str] = (),
         employment_types: Iterable[str] = (),
         country: str | None = None,
+        city: str | None = None,
     ) -> int:
         wanted_modes = {str(m).strip().lower() for m in (work_modes or ()) if str(m).strip()}
         wanted_types = {str(t).strip().lower() for t in (employment_types or ()) if str(t).strip()}
         wanted_country = (country or "").strip().upper()
+        wanted_city = (city or "").strip().lower()
         qterms = [t for t in str(query or "").lower().split() if t]
         with self._lock:
             rows = list(self._by_url.values())
@@ -580,6 +699,8 @@ class InMemoryJobIndex:
             if wanted_types and et not in wanted_types and et != "unknown":
                 continue
             if wanted_country and cc and cc != wanted_country:
+                continue
+            if wanted_city and str(job.city_name or "").lower() != wanted_city:
                 continue
             if qterms:
                 haystack = " ".join(
@@ -619,6 +740,10 @@ _COLUMNS = (
     "description",
     "posted_at",
     "expires_at",
+    "country_name",
+    "city_name",
+    "role_family",
+    "closing_at",
     "job_url",
     "canonical_url",
     "fingerprint",
@@ -733,6 +858,7 @@ class PostgresJobIndex:
         work_modes: Iterable[str] = (),
         employment_types: Iterable[str] = (),
         country: str | None = None,
+        city: str | None = None,
     ) -> list[NormalizedJob]:
         self.init_schema()
         conditions = ["dead_at IS NULL"]
@@ -753,11 +879,16 @@ class PostgresJobIndex:
         if cc:
             conditions.append("(country IS NULL OR country = '' OR country = %s)")
             params.append(cc)
+        city_text = (city or "").strip().lower()
+        if city_text:
+            conditions.append("lower(coalesce(city_name, '')) = %s")
+            params.append(city_text)
         where = " AND ".join(conditions)
         base_sql = (
             "SELECT canonical_url, fingerprint, source, source_job_id, title, company, "
             "location_text, country, work_mode, employment_type, eligible_countries, "
             "salary_min, salary_max, salary_currency, description, posted_at, expires_at, "
+            "country_name, city_name, role_family, closing_at, "
             "job_url, raw, first_seen_at, last_seen_at "
             f"FROM job_index WHERE {where} "
         )
@@ -786,6 +917,7 @@ class PostgresJobIndex:
         work_modes: Iterable[str] = (),
         employment_types: Iterable[str] = (),
         country: str | None = None,
+        city: str | None = None,
     ) -> int:
         self.init_schema()
         conditions = ["dead_at IS NULL"]
@@ -806,6 +938,10 @@ class PostgresJobIndex:
         if cc:
             conditions.append("(country IS NULL OR country = '' OR country = %s)")
             params.append(cc)
+        city_text = (city or "").strip().lower()
+        if city_text:
+            conditions.append("lower(coalesce(city_name, '')) = %s")
+            params.append(city_text)
         where = " AND ".join(conditions)
         sql = f"SELECT count(*) FROM job_index WHERE {where}"
         with self._connect() as conn:

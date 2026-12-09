@@ -406,7 +406,9 @@ def rank_search_results(
     work_modes: Sequence[str] = (),
     employment_types: Sequence[str] = (),
     country: str | None = None,
+    city: str | None = None,
     location: str | None = None,
+    closing_soon: bool = False,
     now: Any | None = None,
     limit: int | None = None,
 ) -> list[dict[str, Any]]:
@@ -423,6 +425,7 @@ def rank_search_results(
     wanted_modes = {str(mode).lower() for mode in work_modes if str(mode).strip()}
     wanted_types = {str(emp).lower() for emp in employment_types if str(emp).strip()}
     wanted_country = (country or "").strip().upper()
+    wanted_city = (city or "").strip().lower()
     location_terms = [term for term in tokenize(location or "") if len(term) > 1]
     wanted_skills = [skill for skill in skills if str(skill).strip()]
     wanted_roles = [role for role in roles if str(role).strip()]
@@ -443,6 +446,31 @@ def rank_search_results(
             continue
         if wanted_country and job_country and job_country != wanted_country:
             continue
+        job_city = str(job.get("city_name") or "").strip().lower()
+        job_location_text = str(job.get("location_text") or "").lower()
+        if wanted_city:
+            # Strict city filter when the user picked one; remote rows stay
+            # visible only when the location text names the same city.
+            if job_city:
+                if job_city != wanted_city:
+                    continue
+            elif wanted_city not in job_location_text:
+                continue
+        if closing_soon:
+            closing = job.get("closing_at") or job.get("expires_at")
+            if isinstance(closing, str):
+                try:
+                    closing = datetime.fromisoformat(closing.replace("Z", "+00:00"))
+                except ValueError:
+                    closing = None
+            if isinstance(closing, datetime):
+                if closing.tzinfo is None:
+                    closing = closing.replace(tzinfo=timezone.utc)
+                days_left = (closing - current).total_seconds() / 86400.0
+                if days_left < 0 or days_left > 21:
+                    continue
+            else:
+                continue
         filtered.append(job)
         candidate_ids.append(str(job.get("id") or job.get("canonical_url") or job.get("job_url") or len(candidate_ids)))
         texts.append(
@@ -526,6 +554,8 @@ def rank_search_results(
             reasons.append(f"{job.get('employment_type')} employment")
         if wanted_country and str(job.get("country") or "").upper() == wanted_country:
             reasons.append(f"country {wanted_country}")
+        if wanted_city and str(job.get("city_name") or "").strip().lower() == wanted_city:
+            reasons.append(f"city {wanted_city}")
         if location_terms and all(term in job_location for term in location_terms):
             reasons.append("location match")
         if recency > 0.8:

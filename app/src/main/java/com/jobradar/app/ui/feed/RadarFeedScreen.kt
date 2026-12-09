@@ -2,37 +2,50 @@ package com.jobradar.app.ui.feed
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Button
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,23 +54,70 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import com.jobradar.app.FeedMode
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
-import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.FeedFilter
+import com.jobradar.app.data.JobBrowseMode
+import com.jobradar.app.data.RadarTab
 import com.jobradar.app.data.RankedListing
+import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.app.ui.theme.MatteInk
+import com.jobradar.app.ui.theme.SignalLime
+import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
+/** `Posted Dec 7 (2d ago)` from an ISO-8601 instant. */
+private fun postedLine(iso: String?, hoursAgo: Double): String {
+    val instant = parseInstant(iso)
+    return if (instant == null) {
+        "Posted ${postedLabel(hoursAgo)}"
+    } else {
+        val date = DateTimeFormatter.ofPattern("MMM d", Locale.US).withZone(ZoneOffset.UTC).format(instant)
+        "Posted $date (${agoLabel(instant)})"
+    }
+}
+
+/** `Closes Dec 28 (19d left)` or `Closing: Not listed`. */
+private fun closingLine(iso: String?): String {
+    val instant = parseInstant(iso) ?: return "Closing: Not listed"
+    val date = DateTimeFormatter.ofPattern("MMM d", Locale.US).withZone(ZoneOffset.UTC).format(instant)
+    val days = Duration.between(Instant.now(), instant).toDays()
+    return when {
+        days < 0 -> "Closed $date"
+        days == 0L -> "Closes $date (today)"
+        else -> "Closes $date (${days}d left)"
+    }
+}
+
+private fun parseInstant(value: String?): Instant? {
+    val text = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return runCatching { Instant.parse(text) }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(text).toInstant() }.getOrNull()
+}
+
+private fun agoLabel(instant: Instant): String {
+    val days = Duration.between(instant, Instant.now()).toDays().coerceAtLeast(0)
+    return if (days < 1) "today" else "${days}d ago"
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RadarFeedScreen(
     state: RadarUiState,
@@ -68,18 +128,39 @@ fun RadarFeedScreen(
     val persona = state.activePersona
     val listState = listStates.getOrPut(persona.id) { LazyListState() }
     val extras = LocalRadarColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    androidx.activity.compose.BackHandler(enabled = state.mode == FeedMode.FOCUS_DECK) { vm.setMode(FeedMode.COMPACT_LIST) }
+    androidx.activity.compose.BackHandler(enabled = state.mode == FeedMode.FOCUS_DECK) {
+        vm.setMode(FeedMode.COMPACT_LIST)
+    }
 
-    Column(modifier.fillMaxSize().statusBarsPadding()) {
+    var query by remember { mutableStateOf(state.search) }
+    LaunchedEffect(state.search) { query = state.search }
+    var showFilters by remember { mutableStateOf(false) }
+    var showLocation by remember { mutableStateOf(false) }
+    var minMatch by remember { mutableStateOf(0) }
+    var workMode by remember { mutableStateOf<String?>(null) }
+    var employmentType by remember { mutableStateOf<String?>(null) }
+    var customCity by remember { mutableStateOf("") }
+
+    val activeFilters = listOfNotNull(
+        workMode,
+        employmentType,
+        if (minMatch > 0) "$minMatch%+" else null,
+        if (state.closingSoonOnly) "Closing soon" else null,
+    ).size
+    val isUrl = query.trim().startsWith("http://") || query.trim().startsWith("https://")
+    val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+
+    Column(modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text("Jobs", style = MaterialTheme.typography.displayMedium)
+            Text("Jobs", style = MaterialTheme.typography.displayMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = { vm.openTab(RadarTab.INTEL) }) {
+                Icon(Icons.Filled.Info, contentDescription = "Tools & intel")
             }
-            TextButton(onClick = { vm.openTab(com.jobradar.app.data.RadarTab.INTEL) }) { Text("Intel") }
             IconButton(onClick = { vm.refreshLiveFeed() }) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh jobs")
             }
@@ -88,76 +169,129 @@ fun RadarFeedScreen(
             }
         }
 
-        var query by remember { mutableStateOf(state.search) }
-        androidx.compose.runtime.LaunchedEffect(state.search) { query = state.search }
-        val isUrl = query.trim().startsWith("http://") || query.trim().startsWith("https://")
+        // Search + integrated filter control.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it; if (!(it.trim().startsWith("http://") || it.trim().startsWith("https://"))) vm.setSearch(it) },
+                onValueChange = {
+                    query = it
+                    if (!(it.trim().startsWith("http://") || it.trim().startsWith("https://"))) {
+                        vm.setSearch(it)
+                    }
+                },
                 modifier = Modifier.weight(1f),
-                label = { Text("Search jobs or paste a job link") },
+                placeholder = { Text("Search role, skill, or paste job URL") },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
+                trailingIcon = {
+                    Box {
+                        IconButton(onClick = { showFilters = true }) {
+                            Icon(Icons.Filled.Settings, contentDescription = "Filters")
+                        }
+                        if (activeFilters > 0) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(SignalLime),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    activeFilters.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MatteInk,
+                                )
+                            }
+                        }
+                    }
+                },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = ImeAction.Search,
+                    keyboardType = KeyboardType.Text,
+                ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onSearch = { vm.submitSearch() },
+                ),
             )
             if (isUrl) {
                 Button(
-                    onClick = { if (query.isNotBlank()) { vm.addPastedJobUrl(query); query = ""; vm.setSearch("") } },
+                    onClick = {
+                        if (query.isNotBlank()) {
+                            vm.addPastedJobUrl(query)
+                            query = ""
+                            vm.setSearch("")
+                        }
+                    },
                     modifier = Modifier.padding(start = 8.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = SignalLime,
+                        contentColor = MatteInk,
+                    ),
                 ) { Text("Add") }
             }
         }
 
-        val allJobs = state.allJobsMode || state.jobBrowseMode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS
+        // Two-part control strip: Matched | Explore + location capsule.
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
-                selected = !allJobs,
-                onClick = { vm.setAllJobsMode(false) },
-                label = { Text("For You") },
-            )
-            FilterChip(
-                selected = allJobs,
-                onClick = { vm.setAllJobsMode(true) },
-                label = { Text("All Jobs") },
-            )
-        }
-
-        var chip by remember { mutableStateOf("All") }
-        val chips = listOf("All", "Remote", "Full-Time", "85%+ Match")
-        LazyRow(
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(chips) { c ->
-                FilterChip(
-                    selected = chip == c,
-                    onClick = {
-                        chip = c
-                        when (c) {
-                            "Remote" -> { vm.setWorkModeFilter("Remote"); vm.refreshLiveFeedPublic() }
-                            "Full-Time" -> { vm.setEmploymentTypeFilter(setOf("Full-Time")); vm.refreshLiveFeedPublic() }
-                            else -> { vm.setWorkModeFilter(null); vm.setEmploymentTypeFilter(null); vm.refreshLiveFeedPublic() }
-                        }
-                    },
-                    label = { Text(c) },
-                )
+            SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                SegmentedButton(
+                    selected = !allJobs,
+                    onClick = { vm.setAllJobsMode(false) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                ) { Text("Matched") }
+                SegmentedButton(
+                    selected = allJobs,
+                    onClick = { vm.setAllJobsMode(true) },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                ) { Text("Explore") }
+            }
+            Surface(
+                color = MatteInk,
+                contentColor = SignalLime,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier.clickable { showLocation = true },
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val place = when {
+                        state.selectedCity.isNotBlank() && state.selectedCountry.isNotBlank() ->
+                            "${state.selectedCity}, ${state.selectedCountry}"
+                        state.selectedCountry.isNotBlank() -> state.selectedCountry
+                        else -> "Worldwide"
+                    }
+                    Text(
+                        "$place ▾",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
         }
 
-        val visibleFeed = when (chip) {
-            "Remote" -> state.feed.filter { it.listing.remote }
-            "Full-Time" -> state.feed.filter { it.listing.employmentType.equals("Full-Time", ignoreCase = true) }
-            "85%+ Match" -> state.feed.filter { it.percent >= 85 }
-            else -> state.feed
+        if (state.crawlInProgress) {
+            Text(
+                "Discovering companies in ${state.selectedCity.ifBlank { state.selectedCountry }}…",
+                style = MaterialTheme.typography.labelSmall,
+                color = extras.muted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+            )
         }
-
         if (!state.plausibleOptIn) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -166,11 +300,17 @@ fun RadarFeedScreen(
                 Text(
                     "Plausible listings hidden by the trust gate.",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = extras.muted,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { vm.setPlausibleOptIn(true) }) { Text("Show opt-in") }
             }
+        }
+
+        val visibleFeed = state.feed.filter { ranked ->
+            (workMode == null || ranked.listing.remote == (workMode == "Remote")) &&
+                (employmentType == null || ranked.listing.employmentType.equals(employmentType, true)) &&
+                ranked.percent >= minMatch
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
@@ -181,33 +321,31 @@ fun RadarFeedScreen(
                 )
 
                 state.mode == FeedMode.COMPACT_LIST -> {
-                    androidx.compose.runtime.LaunchedEffect(listState, visibleFeed.size, state.hasMoreJobs) {
-                        androidx.compose.runtime.snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
-                            .collect { last ->
-                                if (state.hasMoreJobs && last >= visibleFeed.size - 3) vm.loadNextPage()
-                            }
+                    LaunchedEffect(listState, visibleFeed.size, state.hasMoreJobs) {
+                        androidx.compose.runtime.snapshotFlow {
+                            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        }.collect { last ->
+                            if (state.hasMoreJobs && last >= visibleFeed.size - 3) vm.loadNextPage()
+                        }
                     }
                     LazyColumn(
                         state = listState,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                            start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(visibleFeed, key = { it.listing.id }) { ranked ->
-                            JobCard(
+                            CompactJobCard(
                                 ranked = ranked,
                                 saved = ranked.listing.id in state.saved,
-                                reported = ranked.listing.id in state.reported,
-                                applied = ranked.listing.id in state.applied,
                                 onOpen = { vm.openJob(ranked.listing.id) },
-                                onSave = { vm.toggleSave(ranked.listing.id) },
-                                onDismiss = { vm.requestDismiss(ranked.listing.id) },
-                                draft = state.drafts[ranked.listing.id],
-                                onReviewDraft = { vm.reviewDraft(ranked.listing.id) },
+                                onTailor = { vm.openJob(ranked.listing.id) },
                             )
                         }
                         if (state.hasMoreJobs) {
                             item {
-                                androidx.compose.material3.TextButton(
+                                TextButton(
                                     onClick = { vm.loadNextPage() },
                                     modifier = Modifier.fillMaxWidth(),
                                 ) { Text("Load more jobs") }
@@ -217,7 +355,6 @@ fun RadarFeedScreen(
                 }
 
                 else -> {
-                    // Focus Deck reads the filtered list so the chips apply here too.
                     val focused = visibleFeed[state.focusIndex % visibleFeed.size]
                     FocusDeck(
                         ranked = focused,
@@ -232,6 +369,254 @@ fun RadarFeedScreen(
                         onReviewDraft = { vm.reviewDraft(focused.listing.id) },
                     )
                 }
+            }
+        }
+    }
+
+    if (showFilters) {
+        ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Filters", style = MaterialTheme.typography.titleLarge)
+                Text("Work mode", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(null to "Any", "Remote" to "Remote", "Hybrid" to "Hybrid", "Onsite" to "Onsite").forEach { (value, label) ->
+                        FilterChip(
+                            selected = workMode == value,
+                            onClick = {
+                                workMode = value
+                                vm.setWorkModeFilter(value?.lowercase())
+                                vm.refreshLiveFeedPublic()
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Text("Employment type", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(null to "Any", "Full-Time" to "Full-time", "Contract" to "Contract", "Fractional" to "Fractional").forEach { (value, label) ->
+                        FilterChip(
+                            selected = employmentType == value,
+                            onClick = {
+                                employmentType = value
+                                vm.setEmploymentTypeFilter(value?.let { setOf(it) })
+                                vm.refreshLiveFeedPublic()
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+                Text("Minimum match", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 60, 75, 85).forEach { value ->
+                        FilterChip(
+                            selected = minMatch == value,
+                            onClick = { minMatch = value },
+                            label = { Text(if (value == 0) "Any" else "$value%+") },
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Closing soon", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Only roles that close in the next 21 days.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                        )
+                    }
+                    Switch(
+                        checked = state.closingSoonOnly,
+                        onCheckedChange = { vm.setClosingSoon(it) },
+                    )
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        workMode = null
+                        employmentType = null
+                        minMatch = 0
+                        vm.setWorkModeFilter(null)
+                        vm.setEmploymentTypeFilter(null)
+                        if (state.closingSoonOnly) vm.setClosingSoon(false)
+                        showFilters = false
+                    }) { Text("Reset") }
+                    Button(onClick = { showFilters = false }) { Text("Apply") }
+                }
+            }
+        }
+    }
+
+    if (showLocation) {
+        ModalBottomSheet(onDismissRequest = { showLocation = false }, sheetState = sheetState) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Location", style = MaterialTheme.typography.titleLarge)
+                LaunchedEffect(Unit) { vm.loadGeoCountries() }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.selectedCountry.isBlank() && state.selectedCity.isBlank(),
+                        onClick = {
+                            vm.clearLocationFilter()
+                            showLocation = false
+                        },
+                        label = { Text("Worldwide / Remote") },
+                    )
+                }
+                Text("Country", style = MaterialTheme.typography.titleSmall)
+                state.geoCountries.take(40).forEach { country ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                vm.loadGeoCities(country.code)
+                                vm.setLocationFilter(country.code, "")
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            country.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(country.code, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                    }
+                }
+                if (state.selectedCountry.isNotBlank()) {
+                    HorizontalDivider()
+                    Text("City in ${state.selectedCountry}", style = MaterialTheme.typography.titleSmall)
+                    state.geoCities.take(40).forEach { city ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    vm.setLocationFilter(state.selectedCountry, city.name)
+                                    showLocation = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(city.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            customCity,
+                            { customCity = it },
+                            label = { Text("Use custom city") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                if (customCity.isNotBlank()) {
+                                    vm.setLocationFilter(state.selectedCountry, customCity.trim())
+                                    customCity = ""
+                                    showLocation = false
+                                }
+                            },
+                            enabled = customCity.isNotBlank(),
+                        ) { Text("Use") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Compact card: about 160dp tall, three fit on a standard phone screen. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactJobCard(
+    ranked: RankedListing,
+    saved: Boolean,
+    onOpen: () -> Unit,
+    onTailor: () -> Unit,
+) {
+    val listing = ranked.listing
+    val extras = LocalRadarColors.current
+    val monogram = listing.employer.trim().firstOrNull()?.uppercase() ?: "?"
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MatteInk),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(monogram, style = MaterialTheme.typography.labelLarge, color = SignalLime)
+                }
+                Text(
+                    listing.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    Modifier
+                        .background(SignalLime, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        "${ranked.percent}% Match",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MatteInk,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            Text(
+                "${listing.employer} · ${listing.location} · ${if (listing.remote) "Remote" else listing.employmentType}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    postedLine(listing.postedAt, listing.postedHoursAgo),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extras.muted,
+                )
+                Text(
+                    closingLine(listing.closingAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extras.muted,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listing.skills.take(3).forEach { skill ->
+                        Box(
+                            Modifier
+                                .background(extras.limeWash, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(skill, style = MaterialTheme.typography.labelSmall, color = DeepMoss, maxLines = 1)
+                        }
+                    }
+                }
+                Text(listing.sourceLabel, style = MaterialTheme.typography.labelSmall, color = extras.muted, maxLines = 1)
+                TextButton(onClick = onTailor) { Text("Tailor CV →") }
             }
         }
     }

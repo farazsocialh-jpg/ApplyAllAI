@@ -99,12 +99,20 @@ def parse_ats_boards(value: str | None = None) -> list[tuple[str, str]]:
 
 
 def enrich(job: NormalizedJob) -> NormalizedJob:
-    """Fill missing skill/country tags from the posting's own text."""
+    """Fill missing skill/geo/role tags from the posting's own text."""
+    from .job_index import classify_role_family, country_name_for, split_location
+
     if not job.country:
         job.country = country_code(job.location_text, job.raw.get("country"))
     if not job.skills:
         tags = job.raw.get("tags") or job.raw.get("skills")
         job.skills = extract_skills(tags, job.title, job.description)
+    city, country_name = split_location(job.location_text, job.country)
+    job.city_name = job.city_name or city
+    job.country_name = job.country_name or country_name or country_name_for(job.country)
+    job.role_family = job.role_family or classify_role_family(job.title, job.description)
+    if job.closing_at is None:
+        job.closing_at = job.expires_at
     return job
 
 
