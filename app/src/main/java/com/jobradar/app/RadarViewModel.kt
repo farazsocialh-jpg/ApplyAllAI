@@ -503,21 +503,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                val connection = (java.net.URL("${CvImportClient.baseUrl(preferences)}/health").openConnection() as java.net.HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 5_000
-                    readTimeout = 5_000
-                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 prewarm")
-                }
-                connection.responseCode
-                connection.disconnect()
-            }
-        }
-    }
-
-    init {
         viewModelScope.launch {
             val database = try {
                 withContext(Dispatchers.IO) { RadarDatabase.build(getApplication<Application>()) }
