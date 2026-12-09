@@ -101,10 +101,22 @@ class RadarFeedViewModel(
     }
     fun toggleAllJobs() = setAllJobsMode(!(state.allJobsMode || state.jobBrowseMode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS))
 
-    fun setSearch(query: String) {
-        update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
-        host?.refreshLiveFeedPublic()
+    fun setWorkModeFilter(mode: String?) = update {
+        val updated = it.personas.map { p ->
+            if (p.id == it.activePersonaId) p.copy(workMode = mode ?: "Any") else p
+        }
+        it.copy(personas = updated)
     }
+
+    fun setEmploymentTypeFilter(types: Set<String>?) = update {
+        val updated = it.personas.map { p ->
+            if (p.id == it.activePersonaId) p.copy(employmentTypes = types ?: setOf("Full-Time", "Fractional", "Contract")) else p
+        }
+        it.copy(personas = updated)
+    }
+
+    // The debounced refresh lives in RadarViewModel; keep the reset here.
+    fun setSearch(query: String) = update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
 
     fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
 
@@ -905,70 +917,13 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
     }
 
     /** The server's ResumeDocument contract, built from the reviewed profile. */
-    private fun buildResume(profile: Profile, sniper: SniperState): JsonObject = buildJsonObject {
-        put("full_name", profile.fullName)
-        put("headline", profile.persona.targetTitles.firstOrNull().orEmpty())
-        put("location", profile.location)
-        put("email", profile.contactEmail)
-        put("phone", profile.phone)
-        put("summary", SniperContent.summary(sniper))
-        val skills = SniperContent.skills(sniper).ifEmpty { profile.skills }
-        put("skills", JsonArray(skills.map { JsonPrimitive(it) }))
-        val sniperBullets = SniperContent.bullets(sniper)
-        put(
-            "experience",
-            buildJsonArray {
-                val experiences = profile.experiences
-                if (experiences.isEmpty()) {
-                    if (sniperBullets.isNotEmpty()) {
-                        add(
-                            buildJsonObject {
-                                put("title", "Experience")
-                                put("company", "")
-                                put("period", "")
-                                put("bullets", JsonArray(sniperBullets.map { JsonPrimitive(it) }))
-                            },
-                        )
-                    }
-                } else {
-                    experiences.forEachIndexed { index, entry ->
-                        val bullets = entry.bullets.ifEmpty {
-                            if (index == 0) sniperBullets else emptyList()
-                        }
-                        add(
-                            buildJsonObject {
-                                put("title", entry.title)
-                                put("company", entry.employer)
-                                put(
-                                    "period",
-                                    listOf(entry.startYm, entry.endYm.ifBlank { "Present" })
-                                        .filter { it.isNotBlank() }
-                                        .joinToString(" – "),
-                                )
-                                put("bullets", JsonArray(bullets.map { JsonPrimitive(it) }))
-                            },
-                        )
-                    }
-                }
-            },
+    private fun buildResume(profile: Profile, sniper: SniperState): JsonObject =
+        PdfExport.resumeJson(
+            profile = profile,
+            summary = SniperContent.summary(sniper),
+            bullets = SniperContent.bullets(sniper),
+            skills = SniperContent.skills(sniper).ifEmpty { profile.skills },
         )
-        put(
-            "education",
-            buildJsonArray {
-                profile.education.forEach { entry ->
-                    add(
-                        buildJsonObject {
-                            put("degree", entry.credential)
-                            put("school", entry.institution)
-                            put("year", entry.endYm)
-                        },
-                    )
-                }
-            },
-        )
-        put("certifications", JsonArray(profile.certifications.map { JsonPrimitive(it) }))
-        put("languages", JsonArray(profile.languages.map { JsonPrimitive(it) }))
-    }
 
     fun downloadSniperCv() {
         val current = state
@@ -976,9 +931,10 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         val profile = current.profile ?: return
         val context = host!!.getApplication<android.app.Application>()
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                PdfExport.exportCv(
+            val result = withContext(Dispatchers.IO) {
+                PdfExport.exportCvServerFirst(
                     context = context,
+                    preferences = host!!.preferences,
                     profile = profile,
                     audit = current.audit,
                     templateId = sniper.templateId,
@@ -988,6 +944,7 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
                     skills = SniperContent.skills(sniper),
                 )
             }
+            val file = result.file
             val location = withContext(Dispatchers.IO) {
                 PdfExport.publish(context, file, file.name)
             }
@@ -1002,7 +959,7 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
             update {
                 it.copy(
                     exports = listOf(record.summary()) + it.exports,
-                    message = "CV saved · $location",
+                    message = "CV saved · $location · ${result.badge}",
                 )
             }
         }

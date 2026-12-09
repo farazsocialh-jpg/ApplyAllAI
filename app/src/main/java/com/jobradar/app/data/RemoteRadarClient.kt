@@ -55,7 +55,7 @@ object RemoteRadarClient {
 
     private const val TAILOR = "/api/v1/jobs/%s/tailor"
     private const val RESEARCH = "/api/v1/jobs/%s/research"
-    private const val CV_EXPORTS = "/api/v1/cv-exports"
+    private const val CV_EXPORT_PDF = "/api/v1/cv/export-pdf"
     private const val COVER_EXPORTS = "/api/v1/cover-letter-exports"
     private const val PREFERENCES = "/api/v1/settings/preferences"
 
@@ -166,37 +166,53 @@ object RemoteRadarClient {
         )
     }
 
+    /** A server-compiled PDF with the ATS parse score taken from the headers. */
+    data class RemoteCvPdf(val bytes: ByteArray, val atsScore: Double?)
+
     /** Compile the CV with the server Typst pipeline and download the PDF bytes. */
     suspend fun cvPdf(
         preferences: SharedPreferences,
         resume: JsonObject,
         templateId: String,
         allowHttp: Boolean,
-    ): RemoteOutcome<ByteArray> = withContext(Dispatchers.IO) {
+    ): RemoteOutcome<ByteArray> = when (val result = cvExportPdf(preferences, resume, templateId, allowHttp)) {
+        is RemoteOutcome.Ok -> RemoteOutcome.Ok(result.value.bytes)
+        is RemoteOutcome.Error -> result
+    }
+
+    /**
+     * POST the resume to `/api/v1/cv/export-pdf`.  A compiled export answers
+     * with PDF bytes; anything else (Typst missing, invalid document) returns
+     * an [RemoteOutcome.Error] so the caller keeps its local render.
+     */
+    suspend fun cvExportPdf(
+        preferences: SharedPreferences,
+        resume: JsonObject,
+        templateId: String,
+        allowHttp: Boolean,
+    ): RemoteOutcome<RemoteCvPdf> = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("resume", resume)
             put("template", backendTemplate(templateId))
             put("compile", true)
         }
-        val response = send(preferences, "POST", CV_EXPORTS, payload, allowHttp)
+        val response = sendBytes(preferences, "POST", CV_EXPORT_PDF, payload, allowHttp)
             ?: return@withContext RemoteOutcome.Error("Could not reach the Typst export service.")
         if (response.code !in 200..299) {
-            return@withContext RemoteOutcome.Error(problemDetail(response))
+            return@withContext RemoteOutcome.Error(problemDetail(response.code, response.text))
         }
-        val root = runCatching { Json.parseToJsonElement(response.body).jsonObject }.getOrNull()
-            ?: return@withContext RemoteOutcome.Error("Export response was unreadable.")
-        val compile = root["compile"] as? JsonObject
-        if (compile?.boolean("ok") != true) {
-            val reason = compile?.text("reason") ?: "typst_unavailable"
+        if (!response.contentType.lowercase().contains("application/pdf")) {
+            val reason = runCatching {
+                Json.parseToJsonElement(response.text).jsonObject["reason"]?.jsonPrimitive?.content
+            }.getOrNull() ?: "typst_unavailable"
             return@withContext RemoteOutcome.Error("Server Typst compile unavailable ($reason).")
         }
-        val presigned = (root["presigned"] as? JsonObject)?.text("url")
-        if (presigned == null || !presigned.startsWith("http")) {
-            return@withContext RemoteOutcome.Error("The compiled PDF has no downloadable URL.")
+        val bytes = response.body
+        val header = bytes.copyOfRange(0, minOf(5, bytes.size))
+        if (String(header, Charsets.US_ASCII) != "%PDF-") {
+            return@withContext RemoteOutcome.Error("The server returned a non-PDF export.")
         }
-        val bytes = download(presigned)
-            ?: return@withContext RemoteOutcome.Error("Could not download the compiled PDF.")
-        RemoteOutcome.Ok(bytes)
+        RemoteOutcome.Ok(RemoteCvPdf(bytes, response.header("x-ats-score")?.toDoubleOrNull()))
     }
 
     /** Ask the server for the cover-letter export; PDF bytes only when compiled. */
@@ -246,6 +262,63 @@ object RemoteRadarClient {
     }
 
     private data class HttpResponse(val code: Int, val body: String)
+
+    private data class ByteResponse(
+        val code: Int,
+        val body: ByteArray,
+        val contentType: String,
+        val headers: Map<String, String>,
+    ) {
+        val text: String get() = String(body, Charsets.UTF_8)
+        fun header(name: String): String? = headers[name.lowercase()]
+    }
+
+    private fun sendBytes(
+        preferences: SharedPreferences,
+        method: String,
+        path: String,
+        payload: JsonObject,
+        allowHttp: Boolean,
+    ): ByteResponse? {
+        val token = CvImportClient.authToken(preferences)
+        if (token.isBlank()) return null
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL(base + path) }.getOrNull() ?: return null
+        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return null
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 10_000
+                readTimeout = 60_000
+                doInput = true
+                doOutput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/pdf, application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 remote")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val headers = (connection.headerFields ?: emptyMap())
+                .mapKeys { (key, _) -> key?.lowercase().orEmpty() }
+                .mapValues { (_, value) -> value?.firstOrNull().orEmpty() }
+            ByteResponse(
+                code = code,
+                body = bytes,
+                contentType = connection.contentType.orEmpty(),
+                headers = headers,
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
 
     private fun send(
         preferences: SharedPreferences,
@@ -302,11 +375,14 @@ object RemoteRadarClient {
         }
     }.getOrNull()
 
-    private fun problemDetail(response: HttpResponse): String {
+    private fun problemDetail(response: HttpResponse): String =
+        problemDetail(response.code, response.body)
+
+    private fun problemDetail(code: Int, body: String): String {
         val detail = runCatching {
-            Json.parseToJsonElement(response.body).jsonObject["detail"]?.jsonPrimitive?.content
+            Json.parseToJsonElement(body).jsonObject["detail"]?.jsonPrimitive?.content
         }.getOrNull()
-        return detail ?: "Request failed (HTTP ${response.code})."
+        return detail ?: "Request failed (HTTP $code)."
     }
 
     private fun encode(value: String): String = URLEncoder.encode(value.trim(), "UTF-8")

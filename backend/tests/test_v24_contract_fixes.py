@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import uuid
 
 import pytest
@@ -35,6 +37,24 @@ def auth_headers():
     user = f"contract-{uuid.uuid4().hex}"
     token = issue_jwt(user, ttl_seconds=600, token_type="access")
     return {"Authorization": f"Bearer {token}"}
+
+
+RESUME = {
+    "full_name": "Ada Lovelace",
+    "headline": "Staff Android Engineer",
+    "email": "ada@example.com",
+    "summary": "Platform engineer with 10 years of Android experience.",
+    "skills": ["Kotlin", "Jetpack Compose"],
+    "experience": [
+        {
+            "title": "Staff Engineer",
+            "company": "Acme Robotics",
+            "period": "2021 -- Present",
+            "bullets": ["Led the platform migration to Compose."],
+        }
+    ],
+    "education": [{"degree": "BSc Computer Science", "school": "Cambridge", "year": "2014"}],
+}
 
 
 COVER_LETTER = {
@@ -118,6 +138,61 @@ def test_cover_letter_export_falls_back_without_typst(client, auth_headers, monk
     assert body["compile"]["reason"] == "typst_unavailable"
     assert "presigned" not in body
     assert body["source"]
+
+
+def test_cv_export_pdf_returns_compiled_pdf_and_ats_report(client, auth_headers, monkeypatch):
+    pdf = b"%PDF-1.4\n% compiled cv\n%%EOF"
+
+    def fake_compile(source: str, *, template: str = "") -> CompileResult:
+        return CompileResult(
+            ok=True,
+            reason="compiled",
+            source_sha256="1" * 64,
+            pdf_bytes=pdf,
+            template=template,
+        )
+
+    monkeypatch.setattr(typst_compiler, "compile_pdf", fake_compile)
+    response = client.post(
+        "/api/v1/cv/export-pdf",
+        headers=auth_headers,
+        json={"resume": RESUME, "template": "modern"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/pdf")
+    assert response.content == pdf
+    assert response.headers["x-typst-status"] == "compiled"
+    assert response.headers["x-typst-template"] == "modern"
+    assert float(response.headers["x-ats-score"]) >= 0.0
+    report = json.loads(base64.b64decode(response.headers["x-ats-report"]))
+    assert report["label"] == "Tested against internal parser checks"
+    assert report["findings"]
+
+
+def test_cv_export_pdf_falls_back_to_json_without_typst(client, auth_headers, monkeypatch):
+    monkeypatch.setattr(typst_compiler, "typst_binary", lambda: None)
+    response = client.post(
+        "/api/v1/cv/export-pdf",
+        headers=auth_headers,
+        json={"resume": RESUME, "template": "classic"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/json")
+    assert response.headers["x-typst-status"] == "typst_unavailable"
+    body = response.json()
+    assert body["ok"] is False
+    assert body["reason"] == "typst_unavailable"
+    assert "Ada Lovelace" in body["source"]
+    assert "Kotlin" in body["source"]
+
+
+def test_cv_export_pdf_rejects_unknown_template(client, auth_headers):
+    response = client.post(
+        "/api/v1/cv/export-pdf",
+        headers=auth_headers,
+        json={"resume": RESUME, "template": "nope"},
+    )
+    assert response.status_code == 400
 
 
 def test_cover_letter_export_can_skip_compilation(client, auth_headers):

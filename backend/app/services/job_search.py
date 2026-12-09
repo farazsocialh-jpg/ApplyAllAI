@@ -53,7 +53,7 @@ class JobSearchRequest(BaseModel):
     employment_types: list[str] = Field(default_factory=list)
     query: str | None = None
     tier: str = "free"
-    limit: int = Field(default=40, ge=1, le=100)
+    limit: int = Field(default=25, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
     # Browse mode: "matched"/"for_you" applies profile (roles/skills) filtering;
     # "all"/"all_jobs" browses the whole catalog unfiltered by profile.
@@ -177,6 +177,56 @@ def search_jobs(
     if isinstance(cached, dict):
         return cached
 
+    candidates = _query_index(
+        index,
+        query_text,
+        work_modes=request.work_modes,
+        employment_types=request.employment_types,
+        country=request.country,
+    )
+
+    # Bounded live refresh for explicit searches / thin catalogs: never sit on
+    # stale index rows when the user typed a query or fewer than 10 survived.
+    if (request.query and str(request.query).strip()) or len(candidates) < 10:
+        import concurrent.futures
+
+        def _live_query() -> list[NormalizedJob]:
+            collected: list[NormalizedJob] = []
+            try:
+                feed_jobs, _sources = fetch_public_feeds(
+                    query_text or "jobs", limit_per_feed=20
+                )
+                collected.extend(feed_jobs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live_feed_failed error=%s", type(exc).__name__)
+            try:
+                ats_jobs, _failures = sync_ats()
+                collected.extend(ats_jobs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live_ats_failed error=%s", type(exc).__name__)
+            return collected
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(_live_query)
+                live_jobs = future.result(timeout=4.0)
+            if live_jobs:
+                try:
+                    index.upsert(live_jobs)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("live_upsert_failed error=%s", type(exc).__name__)
+                candidates = _query_index(
+                    index,
+                    query_text,
+                    work_modes=request.work_modes,
+                    employment_types=request.employment_types,
+                    country=request.country,
+                )
+        except concurrent.futures.TimeoutError:
+            logger.warning("live_query_timeout")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("live_query_failed error=%s", type(exc).__name__)
+
     pro_jobs: list[NormalizedJob] = []
     pro_source = ""
     if allow_pro and request.tier == "pro":
@@ -198,13 +248,6 @@ def search_jobs(
             except Exception as exc:  # noqa: BLE001 - a cache write must not fail search
                 logger.warning("job_index_upsert_failed error=%s", type(exc).__name__)
 
-    candidates = _query_index(
-        index,
-        query_text,
-        work_modes=request.work_modes,
-        employment_types=request.employment_types,
-        country=request.country,
-    )
     if pro_jobs:
         candidates = dedupe_jobs([*candidates, *pro_jobs])
 
@@ -267,12 +310,17 @@ def refresh_index(
     jobs: list[NormalizedJob] = []
     sources: list[str] = []
 
-    try:
-        feed_jobs, feed_sources = public_engine(query, limit_per_feed=40)
-        jobs.extend(feed_jobs)
-        sources.extend(feed_sources)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("refresh_feeds_failed error=%s", type(exc).__name__)
+    seed_queries = [query] if query.strip() else [
+        "data analyst", "business intelligence", "bi engineer",
+        "analytics engineer", "data engineer",
+    ]
+    for seed in seed_queries:
+        try:
+            feed_jobs, feed_sources = public_engine(seed, limit_per_feed=40)
+            jobs.extend(feed_jobs)
+            sources.extend(feed_sources)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("refresh_feeds_failed error=%s", type(exc).__name__)
 
     try:
         board_jobs = board_engine(

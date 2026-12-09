@@ -3,6 +3,7 @@ package com.jobradar.app.data
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -13,19 +14,49 @@ import android.provider.MediaStore
 import com.jobradar.core.audit.CvAuditResult
 import com.jobradar.core.templates.AtsTemplate
 import com.jobradar.core.templates.AtsTemplateStudio
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
 
 private const val MARGIN = 48f
 private const val CONTENT_WIDTH = 595f - 2 * MARGIN
 private const val FOOTER_HEIGHT = 22f
 
+/** Where the exported PDF bytes came from. */
+enum class PdfSource(val label: String) {
+    SERVER_TYPST("Server Typst · ATS-checked"),
+    LOCAL("Local render · offline fallback"),
+}
+
+/** One finished export plus the pipeline that produced it. */
+data class CvExportResult(
+    val file: File,
+    val source: PdfSource,
+    val atsScore: Double?,
+) {
+    val badge: String
+        get() = when {
+            source == PdfSource.SERVER_TYPST && atsScore != null ->
+                "${source.label} · ${(atsScore * 100).roundToInt()}%"
+            else -> source.label
+        }
+}
+
 /**
- * Local single-column PDF export.
+ * Single-column PDF export.
  *
- * This is real PdfDocument rendering on the device. The server-side Typst +
- * PyMuPDF re-parse/validation pipeline is not built yet, so exported files are
- * NOT validated here; the export history is recorded locally in Room.
+ * [exportCv] is real PdfDocument rendering on the device. [exportCvServerFirst]
+ * tries the backend Typst compile (with its ATS round-trip report) first and
+ * falls back to the local render on any offline, timeout or compile failure.
+ * The export history is recorded locally in Room.
  */
 object PdfExport {
 
@@ -68,6 +99,111 @@ object PdfExport {
         val file = File(dir, "APPLYALLAI-CV-$safeJob-${System.currentTimeMillis()}.pdf")
         writeCv(file, profile, audit, template, summary, bullets, skills)
         return file
+    }
+
+    /**
+     * Export through the server Typst pipeline when the caller is signed in;
+     * otherwise (or on any error) write the local PdfDocument render.
+     */
+    suspend fun exportCvServerFirst(
+        context: Context,
+        preferences: SharedPreferences?,
+        profile: Profile,
+        audit: CvAuditResult?,
+        templateId: String,
+        summary: String,
+        bullets: List<String>,
+        jobId: String? = null,
+        skills: List<String>? = null,
+    ): CvExportResult = withContext(Dispatchers.IO) {
+        val template = AtsTemplateStudio.template(templateId)
+        val safeJob = jobId?.replace(Regex("""[^a-z0-9-]"""), "-") ?: "profile"
+        val fileName = "APPLYALLAI-CV-$safeJob-${System.currentTimeMillis()}.pdf"
+        val dir = File(context.filesDir, "exports").apply { mkdirs() }
+        val target = File(dir, fileName)
+        val effectiveSkills = skills ?: profile.skills
+
+        if (preferences != null && CvImportClient.authToken(preferences).isNotBlank()) {
+            val allowHttp = CvImportClient.isDebuggable(context.applicationContext)
+            val resume = resumeJson(profile, summary, bullets, effectiveSkills)
+            val remote = RemoteRadarClient.cvExportPdf(preferences, resume, template.id, allowHttp)
+            if (remote is RemoteOutcome.Ok) {
+                runCatching { target.writeBytes(remote.value.bytes) }
+                    .onSuccess {
+                        return@withContext CvExportResult(target, PdfSource.SERVER_TYPST, remote.value.atsScore)
+                    }
+            }
+        }
+
+        writeCv(target, profile, audit, template, summary, bullets, effectiveSkills)
+        CvExportResult(target, PdfSource.LOCAL, null)
+    }
+
+    /** The backend's ResumeDocument contract, built from the confirmed profile. */
+    fun resumeJson(
+        profile: Profile,
+        summary: String,
+        bullets: List<String>,
+        skills: List<String>,
+    ): JsonObject = buildJsonObject {
+        put("full_name", profile.fullName)
+        put("headline", profile.persona.targetTitles.firstOrNull().orEmpty())
+        put("location", profile.location)
+        put("email", profile.contactEmail)
+        put("phone", profile.phone)
+        put("summary", summary)
+        put("skills", JsonArray(skills.map { JsonPrimitive(it) }))
+        put(
+            "experience",
+            buildJsonArray {
+                val experiences = profile.experiences
+                if (experiences.isEmpty()) {
+                    if (bullets.isNotEmpty()) {
+                        add(
+                            buildJsonObject {
+                                put("title", "Experience")
+                                put("company", "")
+                                put("period", "")
+                                put("bullets", JsonArray(bullets.map { JsonPrimitive(it) }))
+                            },
+                        )
+                    }
+                } else {
+                    experiences.forEachIndexed { index, entry ->
+                        val entryBullets = entry.bullets.ifEmpty { if (index == 0) bullets else emptyList() }
+                        add(
+                            buildJsonObject {
+                                put("title", entry.title)
+                                put("company", entry.employer)
+                                put(
+                                    "period",
+                                    listOf(entry.startYm, entry.endYm.ifBlank { "Present" })
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" – "),
+                                )
+                                put("bullets", JsonArray(entryBullets.map { JsonPrimitive(it) }))
+                            },
+                        )
+                    }
+                }
+            },
+        )
+        put(
+            "education",
+            buildJsonArray {
+                profile.education.forEach { entry ->
+                    add(
+                        buildJsonObject {
+                            put("degree", entry.credential)
+                            put("school", entry.institution)
+                            put("year", entry.endYm)
+                        },
+                    )
+                }
+            },
+        )
+        put("certifications", JsonArray(profile.certifications.map { JsonPrimitive(it) }))
+        put("languages", JsonArray(profile.languages.map { JsonPrimitive(it) }))
     }
 
     fun pendingCover(

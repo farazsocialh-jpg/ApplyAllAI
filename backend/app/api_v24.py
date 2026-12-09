@@ -12,6 +12,7 @@ minimal test environment.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import hmac
 import json
@@ -990,6 +991,59 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             status_code=200,
             media_type="application/json",
             headers={"ETag": record.get("_etag", "")},
+        )
+
+    @app.post("/api/v1/cv/export-pdf")
+    async def cv_export_pdf(request: Request, caller: str = Depends(require_auth)) -> Any:
+        """Compile a CV with Typst and return the PDF bytes plus the ATS report.
+
+        A compiled export answers with ``application/pdf``; the ATS parse report
+        rides in ``X-Ats-Report`` (base64 JSON) together with ``X-Ats-Score`` and
+        ``X-Typst-Status``.  When Typst is unavailable the body is JSON with the
+        deterministic ``source`` so the client can render its local fallback.
+        """
+        payload = await body(request)
+        template = str(payload.get("template") or "modern")
+        if template not in TEMPLATES:
+            return problem(
+                400, "Unknown template", f"template must be one of {sorted(TEMPLATES)}", "unknown-template"
+            )
+        resume = payload.get("resume")
+        if not isinstance(resume, dict):
+            return problem(400, "Resume required", "resume must be an object", "missing-resume")
+        try:
+            source, result = build_export(resume, template, compile=bool(payload.get("compile", True)))
+        except ValueError as exc:
+            return problem(400, "Invalid resume", str(exc), "invalid-resume")
+
+        ats = result.ats or {}
+        headers = {
+            "X-Typst-Status": result.reason,
+            "X-Typst-Template": template,
+            "X-Source-Sha256": result.source_sha256,
+            "X-Ats-Score": f"{float(ats.get('score') or 0.0):.4f}",
+            "X-Ats-Report": base64.b64encode(
+                json.dumps(ats, separators=(",", ":")).encode("utf-8")
+            ).decode("ascii"),
+        }
+        if result.ok and result.pdf_bytes is not None:
+            return Response(
+                content=result.pdf_bytes,
+                status_code=200,
+                media_type="application/pdf",
+                headers=headers,
+            )
+        return JSONResponse(
+            status_code=200,
+            content={
+                "ok": False,
+                "reason": result.reason,
+                "template": template,
+                "source_sha256": result.source_sha256,
+                "source": source,
+                "ats": ats,
+            },
+            headers=headers,
         )
 
     # ------------------------------------------------------------------

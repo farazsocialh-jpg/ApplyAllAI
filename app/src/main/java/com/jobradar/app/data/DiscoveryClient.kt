@@ -147,7 +147,7 @@ object DiscoveryClient {
         employmentTypes: List<String> = emptyList(),
         query: String? = null,
         tier: String = "free",
-        limit: Int = 100,
+        limit: Int = 25,
         offset: Int = 0,
         allowHttp: Boolean,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
