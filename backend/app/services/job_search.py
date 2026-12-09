@@ -1,0 +1,367 @@
+"""``/api/v1/jobs/search`` orchestration.
+
+Execution flow:
+
+1. Query the shared local catalog and rank with :mod:`ranking`
+   (BM25 + dense similarity + skills/title/metadata/recency).
+2. If fewer than ten candidates survive, schedule a *background* refresh from
+   the zero-key feeds and best-effort boards (never blocks the response).
+3. For ``tier="pro"``, merge JSearch/SerpAPI results through the paid gate,
+   upsert them into the catalog and re-rank.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from typing import Any, Mapping
+
+from pydantic import BaseModel, Field, field_validator
+
+from . import ranking
+from .engines import (
+    fetch_public_feeds,
+    search_boards,
+    search_pro,
+    sync_ats,
+)
+from .engines.common import get_search_cache, stable_key
+from .job_index import (
+    NormalizedJob,
+    dedupe_jobs,
+    get_job_index,
+)
+from .org_chart import build_org_chart
+
+logger = logging.getLogger(__name__)
+
+MIN_LOCAL_MATCHES = 10
+REFRESH_COOLDOWN_SECONDS = 600
+
+_LAST_REFRESH = 0.0
+_REFRESH_LOCK = threading.Lock()
+
+
+class JobSearchRequest(BaseModel):
+    roles: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    location: str | None = None
+    country: str | None = None
+    work_modes: list[str] = Field(default_factory=list)
+    employment_types: list[str] = Field(default_factory=list)
+    query: str | None = None
+    tier: str = "free"
+    limit: int = Field(default=25, ge=1, le=100)
+    offset: int = Field(default=0, ge=0)
+    # Browse mode: "matched"/"for_you" applies profile (roles/skills) filtering;
+    # "all"/"all_jobs" browses the whole catalog unfiltered by profile.
+    mode: str = "matched"
+    all_jobs: bool = False
+    unfiltered: bool = False
+    profile_filter: bool = True
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, value: Any) -> str:
+        return str(value or "matched").strip().lower().replace(" ", "_").replace("-", "_")
+
+    @field_validator("roles", "skills", "work_modes", "employment_types", mode="before")
+    @classmethod
+    def _coerce_list(cls, value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        if isinstance(value, (list, tuple, set)):
+            return [str(item).strip()[:120] for item in value if str(item).strip()]
+        return []
+
+    @field_validator("tier", mode="before")
+    @classmethod
+    def _tier(cls, value: Any) -> str:
+        tier = str(value or "free").strip().lower()
+        return tier if tier in {"free", "pro"} else "free"
+
+    def search_text(self) -> str:
+        parts = [*(self.roles or []), self.query or "", *(self.skills or [])]
+        return " ".join(part.strip() for part in parts if part and part.strip()).strip()
+
+    def all_jobs_mode(self) -> bool:
+        if self.all_jobs or self.unfiltered or self.profile_filter is False:
+            return True
+        return self.mode in {"all", "all_jobs", "alljobs", "unfiltered", "browse", "everything"}
+
+    def effective_search_text(self) -> str:
+        if self.all_jobs_mode():
+            return (self.query or "").strip()
+        return self.search_text()
+
+
+def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
+    data = dict(job)
+    description = data.get("description")
+    if isinstance(description, str) and len(description) > 12_000:
+        data["description"] = description[:12_000]
+    # Structure-preserving descriptions need room for sections and the EEO block;
+    # the org chart is always computed from the untruncated posting text.
+    data["org_chart"] = build_org_chart(
+        str(data.get("company") or ""),
+        str(data.get("title") or ""),
+        description if isinstance(description, str) else "",
+    )
+    data.setdefault("job_url", data.get("job_url") or "")
+    data.setdefault("match_reasons", [])
+    data.setdefault("match_score", 0.0)
+    return data
+
+
+def _query_index(
+    index: Any,
+    query_text: str,
+    *,
+    work_modes: list[str] | None = None,
+    employment_types: list[str] | None = None,
+    country: str | None = None,
+) -> list[NormalizedJob]:
+    kwargs = dict(
+        query=query_text,
+        work_modes=work_modes or [],
+        employment_types=employment_types or [],
+        country=country,
+    )
+    try:
+        return index.query(limit=None, offset=0, **kwargs)
+    except TypeError:  # older index has no filter parameters
+        try:
+            return index.query(limit=None, offset=0, query=query_text)
+        except TypeError:
+            return index.query(limit=None, offset=0)
+
+
+def search_jobs(
+    request: JobSearchRequest,
+    *,
+    user_id: str = "",
+    index: Any | None = None,
+    budget: Any | None = None,
+    allow_pro: bool = True,
+) -> dict[str, Any]:
+    """Run the full multi-engine search and return the API payload."""
+    index = index if index is not None else get_job_index()
+    query_text = request.effective_search_text()
+    all_jobs = request.all_jobs_mode()
+
+    # Redis/in-memory cache keyed on filters + pagination cursor.
+    cache = get_search_cache()
+    cache_key = stable_key(
+        "jobsearch",
+        query_text,
+        request.work_modes,
+        request.employment_types,
+        request.country,
+        request.location,
+        request.roles,
+        request.skills,
+        request.tier,
+        request.offset,
+        request.limit,
+        getattr(index, "count", lambda: 0)(),
+        request.mode,
+        request.all_jobs,
+        request.unfiltered,
+        request.profile_filter,
+    )
+    cached = cache.get(cache_key)
+    if isinstance(cached, dict):
+        return cached
+
+    candidates = _query_index(
+        index,
+        query_text,
+        work_modes=request.work_modes,
+        employment_types=request.employment_types,
+        country=request.country,
+    )
+
+    # Bounded live refresh for explicit searches / thin catalogs: never sit on
+    # stale index rows when the user typed a query or fewer than 10 survived.
+    if (request.query and str(request.query).strip()) or len(candidates) < 10:
+        import concurrent.futures
+
+        def _live_query() -> list[NormalizedJob]:
+            collected: list[NormalizedJob] = []
+            try:
+                feed_jobs, _sources = fetch_public_feeds(
+                    query_text or "jobs", limit_per_feed=20
+                )
+                collected.extend(feed_jobs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live_feed_failed error=%s", type(exc).__name__)
+            try:
+                ats_jobs, _failures = sync_ats()
+                collected.extend(ats_jobs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live_ats_failed error=%s", type(exc).__name__)
+            return collected
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(_live_query)
+                live_jobs = future.result(timeout=4.0)
+            if live_jobs:
+                try:
+                    index.upsert(live_jobs)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("live_upsert_failed error=%s", type(exc).__name__)
+                candidates = _query_index(
+                    index,
+                    query_text,
+                    work_modes=request.work_modes,
+                    employment_types=request.employment_types,
+                    country=request.country,
+                )
+        except concurrent.futures.TimeoutError:
+            logger.warning("live_query_timeout")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("live_query_failed error=%s", type(exc).__name__)
+
+    pro_jobs: list[NormalizedJob] = []
+    pro_source = ""
+    if allow_pro and request.tier == "pro":
+        try:
+            pro_jobs, pro_source = search_pro(
+                query_text or "jobs",
+                location=request.location or "",
+                country=request.country or "",
+                limit=min(request.limit, 25),
+                tier=request.tier,
+                budget=budget,
+            )
+        except Exception as exc:  # noqa: BLE001 - paid tier degrades to free results
+            logger.warning("pro_search_failed error=%s", type(exc).__name__)
+            pro_jobs, pro_source = [], ""
+        if pro_jobs:
+            try:
+                index.upsert(pro_jobs)
+            except Exception as exc:  # noqa: BLE001 - a cache write must not fail search
+                logger.warning("job_index_upsert_failed error=%s", type(exc).__name__)
+
+    if pro_jobs:
+        candidates = dedupe_jobs([*candidates, *pro_jobs])
+
+    ranked = ranking.rank_search_results(
+        query=query_text,
+        roles=[] if all_jobs else request.roles,
+        skills=[] if all_jobs else request.skills,
+        jobs=[job.model_dump(mode="json") for job in candidates],
+        work_modes=request.work_modes,
+        employment_types=request.employment_types,
+        country=request.country,
+        location=request.location,
+        limit=None,
+    )
+
+    total = len(ranked)
+    page = ranked[request.offset : request.offset + request.limit]
+    has_more = (request.offset + request.limit) < total
+    next_cursor = (request.offset + request.limit) if has_more else None
+
+    sources = sorted({str(item.get("source")) for item in ranked if item.get("source")})
+    if pro_source and pro_source not in sources:
+        sources.append(pro_source)
+
+    result = {
+        "total": total,
+        "total_count": total,
+        "tier": request.tier,
+        "listings": (_page_listings := [_listing(item) for item in page]),
+        "items": _page_listings,
+        "sources_used": sources,
+        "index_size": index.count() if hasattr(index, "count") else len(candidates),
+        "needs_refresh": len(candidates) < MIN_LOCAL_MATCHES,
+        "offset": request.offset,
+        "limit": request.limit,
+        "has_more": has_more,
+        "next_cursor": next_cursor,
+    }
+    cache.set(cache_key, result, ttl=60)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Background refresh
+# ---------------------------------------------------------------------------
+
+
+def refresh_index(
+    request: JobSearchRequest,
+    *,
+    index: Any | None = None,
+    public_engine: Any = fetch_public_feeds,
+    board_engine: Any = search_boards,
+    ats_engine: Any = sync_ats,
+    include_ats: bool = False,
+) -> dict[str, Any]:
+    """Fetch public feeds + best-effort boards and upsert into the catalog."""
+    index = index if index is not None else get_job_index()
+    query = request.search_text()
+    jobs: list[NormalizedJob] = []
+    sources: list[str] = []
+
+    seed_queries = [query] if query.strip() else [
+        "data analyst", "business intelligence", "bi engineer",
+        "analytics engineer", "data engineer",
+    ]
+    for seed in seed_queries:
+        try:
+            feed_jobs, feed_sources = public_engine(seed, limit_per_feed=40)
+            jobs.extend(feed_jobs)
+            sources.extend(feed_sources)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("refresh_feeds_failed error=%s", type(exc).__name__)
+
+    try:
+        board_jobs = board_engine(
+            query or "software engineer",
+            request.location or "",
+            work_mode=(request.work_modes or [None])[0],
+            employment_type=(request.employment_types or [None])[0],
+        )
+        jobs.extend(board_jobs)
+        sources.extend(sorted({job.source for job in board_jobs}))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("refresh_boards_failed error=%s", type(exc).__name__)
+
+    if include_ats:
+        try:
+            ats_jobs, _failures = ats_engine()
+            jobs.extend(ats_jobs)
+            sources.extend(sorted({job.source for job in ats_jobs}))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("refresh_ats_failed error=%s", type(exc).__name__)
+
+    added = index.upsert(jobs) if jobs else 0
+    return {"fetched": len(jobs), "added": added, "sources": sorted(set(sources))}
+
+
+def refresh_in_background(request: JobSearchRequest, *, index: Any | None = None) -> bool:
+    """Schedule a refresh without blocking; returns whether one was started."""
+    global _LAST_REFRESH
+    if os.environ.get("JOB_SEARCH_LIVE_REFRESH", "1").strip() == "0":
+        return False
+    now = time.monotonic()
+    with _REFRESH_LOCK:
+        if now - _LAST_REFRESH < REFRESH_COOLDOWN_SECONDS:
+            return False
+        _LAST_REFRESH = now
+
+    def _run() -> None:
+        try:
+            refresh_index(request, index=index)
+        except Exception as exc:  # noqa: BLE001 - background best-effort
+            logger.warning("background_refresh_failed error=%s", type(exc).__name__)
+
+    threading.Thread(target=_run, name="job-search-refresh", daemon=True).start()
+    return True

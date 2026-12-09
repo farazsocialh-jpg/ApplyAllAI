@@ -1,0 +1,23 @@
+name: Build seed packs
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install httpx beautifulsoup4 lxml
+      - run: python scripts/build_seed_packs.py
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: seed-packs
+          path: app/src/main/assets/seeds/*.json.gz

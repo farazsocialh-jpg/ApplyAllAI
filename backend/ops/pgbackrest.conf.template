@@ -1,0 +1,29 @@
+# pgBackRest stanza configuration — rendered at deploy time from
+# secrets.sops.yaml.  Do not commit a rendered copy.
+#
+#   sops exec-env backend/ops/secrets.sops.yaml -- \
+#       envsubst < backend/ops/pgbackrest.conf.template > /etc/pgbackrest/pgbackrest.conf
+#
+[global]
+repo1-type=s3
+repo1-s3-bucket=${PGBACKREST_REPO1_S3_BUCKET}
+repo1-s3-endpoint=${PGBACKREST_REPO1_S3_ENDPOINT}
+repo1-s3-region=${PGBACKREST_REPO1_S3_REGION}
+repo1-s3-key=${PGBACKREST_REPO1_S3_KEY}
+repo1-s3-key-secret=${PGBACKREST_REPO1_S3_KEY_SECRET}
+repo1-cipher-type=${PGBACKREST_REPO1_CIPHER_TYPE}
+repo1-cipher-pass=${PGBACKREST_REPO1_CIPHER_PASS}
+repo1-retention-full=14
+repo1-retention-full-type=time
+repo1-retention-incr=96
+archive-async=y
+archive-push-queue-max=256
+start-fast=y
+process-max=4
+log-level-console=info
+log-level-file=detail
+
+[applyallai]
+pg1-path=/var/lib/postgresql/data
+pg1-port=5432
+pg1-user=postgres
