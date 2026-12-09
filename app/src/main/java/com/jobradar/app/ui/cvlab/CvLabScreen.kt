@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     val profile = state.profile
     val extras = LocalRadarColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(profile, state.selectedTemplate) {
+        if (state.previewPdfPath == null) vm.renderCvPreview(state.selectedTemplate)
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val resolver = context.contentResolver
@@ -268,7 +272,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
         validation.findings.forEach { finding ->
             Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
         }
-        PdfPagePreview(path = state.lastExportedPdfPath)
+        PdfPagePreview(path = state.previewPdfPath ?: state.lastExportedPdfPath)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.exportCv(template.id) }, modifier = Modifier.weight(1f)) {
                 Text("Download PDF")
@@ -370,7 +374,7 @@ private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
     validation.findings.forEach { finding ->
         Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
     }
-    PdfPagePreview(path = state.lastExportedPdfPath)
+    PdfPagePreview(path = state.previewPdfPath ?: state.lastExportedPdfPath)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { vm.exportCv(template.id) }, modifier = Modifier.weight(1f)) {
             Text("Download PDF")

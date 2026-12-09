@@ -309,7 +309,7 @@ private object OnboardingStore {
 data class RadarUiState(
     val stage: Stage = Stage.ONBOARDING,
     val tab: RadarTab = RadarTab.RADAR,
-    val theme: ThemeChoice = ThemeChoice.SWISS_LIGHT,
+    val theme: ThemeChoice = ThemeChoice.SYSTEM,
     val fontScale: Float = 1f,
     val apiBaseUrl: String = CvImportClient.DEFAULT_BASE_URL,
     val apiAuthToken: String = "",
@@ -376,6 +376,7 @@ data class RadarUiState(
     val selectedTemplate: String = AtsTemplate.SWISS_CLASSIC.id,
     val exports: List<ExportSummary> = emptyList(),
     val lastExportedPdfPath: String? = null,
+    val previewPdfPath: String? = null,
     val drafts: Map<String, CvDraftInfo> = emptyMap(),
     val sniper: SniperState? = null,
     // Phase 3: War Room pipeline, outreach, interview prep and offers.
@@ -469,10 +470,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     private val shared = RadarSharedState(
         RadarUiState(
-            theme = if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK
-            else ThemeChoice.SWISS_LIGHT,
+            theme = preferences.getString("theme_choice", null)?.let { saved ->
+                ThemeChoice.entries.firstOrNull { it.name == saved }
+            } ?: if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK else ThemeChoice.SYSTEM,
             fontScale = preferences.getFloat("font_scale", 1f),
-            apiBaseUrl = CvImportClient.baseUrl(preferences),
+            apiBaseUrl = run {
+                val stored = preferences.getString(CvImportClient.PREFS_KEY, null)?.trim()?.trimEnd('/')
+                if (stored == "https://applyallai-83421.containers.snapdeploy.app") {
+                    preferences.edit().putString(CvImportClient.PREFS_KEY, CvImportClient.DEFAULT_BASE_URL).apply()
+                }
+                CvImportClient.baseUrl(preferences)
+            },
             apiAuthToken = CvImportClient.authToken(preferences),
             timezone = preferences.getString("timezone", null)?.takeIf { it.isNotBlank() }
                 ?: TimeZone.getDefault().id,
@@ -492,6 +500,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     private val screens by lazy {
         com.jobradar.app.viewmodels.RadarViewModelGraph(shared, ::refreshFeed, this)
+    }
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val connection = (java.net.URL("${CvImportClient.baseUrl(preferences)}/health").openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5_000
+                    readTimeout = 5_000
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 prewarm")
+                }
+                connection.responseCode
+                connection.disconnect()
+            }
+        }
     }
 
     init {
@@ -1190,6 +1213,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 fixStates = queue.associate { issue -> issue.id to FixCardState() },
             )
         }
+        renderCvPreview(state.selectedTemplate)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 store.saveMaster(
@@ -1456,7 +1480,33 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     // ------------------------------------------------------------ templates/PDF
 
-    fun selectTemplate(templateId: String) = screens.cvLab.selectTemplate(templateId)
+    fun selectTemplate(templateId: String) {
+        screens.cvLab.selectTemplate(templateId)
+        renderCvPreview(templateId)
+    }
+
+    fun renderCvPreview(templateId: String = state.selectedTemplate) {
+        val profile = state.profile ?: return
+        val audit = state.audit
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                PdfExport.pendingCv(
+                    context = context,
+                    profile = profile,
+                    audit = audit,
+                    templateId = templateId,
+                    summary = profile.summary,
+                    bullets = profile.bullets,
+                    skills = profile.skills,
+                    fileName = "pending-$templateId.pdf",
+                )
+            }
+            update { it.copy(previewPdfPath = file.absolutePath) }
+        }
+    }
+
+    override fun renderCvPreviewPublic(templateId: String) = renderCvPreview(templateId)
 
     fun exportCv(templateId: String = state.selectedTemplate) {
         val profile = state.profile ?: return
@@ -2398,7 +2448,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 ?.trim()?.takeIf { it.isNotBlank() }
             preferences.edit().clear().apply()
             val restoredBaseUrl = preservedBaseUrl?.let { current ->
-                if (current == "http://10.0.2.2:8000") com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL else current
+                if (current == "http://10.0.2.2:8000" ||
+                    current == "https://applyallai-83421.containers.snapdeploy.app"
+                ) com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL else current
             } ?: com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL
             preferences.edit()
                 .putString(com.jobradar.app.data.CvImportClient.PREFS_KEY, restoredBaseUrl)
@@ -2409,7 +2461,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     apiAuthToken = "",
                     // Deletion must reset appearance too, otherwise this session
                     // keeps the old theme while the next launch reverts.
-                    theme = ThemeChoice.SWISS_LIGHT,
+                    theme = ThemeChoice.SYSTEM,
                     fontScale = 1f,
                     timezone = TimeZone.getDefault().id,
                     message = "All local data deleted · profile versions, drafts and exports included",

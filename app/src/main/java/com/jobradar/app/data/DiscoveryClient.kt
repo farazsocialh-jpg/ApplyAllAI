@@ -184,52 +184,68 @@ object DiscoveryClient {
             if (closingSoon) put("closing_soon", true)
             query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("query", it) }
         }
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 25_000
-                doInput = true
-                doOutput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 jobs-search")
-                val token = CvImportClient.authToken(preferences)
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-            }
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            if (code !in 200..299) {
+        val backoffs = longArrayOf(4_000L, 8_000L, 12_000L)
+        var lastError = "Could not reach the job search service."
+        for (attempt in 0..3) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 45_000
+                    doInput = true
+                    doOutput = true
+                    useCaches = false
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 jobs-search")
+                    val token = CvImportClient.authToken(preferences)
+                    if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+                }
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+                    val root = Json.parseToJsonElement(body).jsonObject
+                    val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                        val obj = el as? JsonObject ?: return@mapNotNull null
+                        parseSearchListing(obj)
+                    }
+                    val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull()
+                        ?: (root["total_count"] as? JsonPrimitive)?.content?.toIntOrNull()
+                        ?: items.size
+                    val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+                    val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
+                    val crawlInProgress = (root["crawl_in_progress"] as? JsonPrimitive)
+                        ?.content?.toBooleanStrictOrNull() ?: false
+                    return@withContext DiscoveryResult.Success(
+                        items,
+                        total = total,
+                        hasMore = hasMore,
+                        nextCursor = nextCursor,
+                        crawlInProgress = crawlInProgress,
+                    )
+                }
+                if (code in setOf(502, 503, 504) && attempt < 3) {
+                    lastError = "Job search failed (HTTP $code)."
+                    Thread.sleep(backoffs[attempt])
+                    continue
+                }
                 return@withContext DiscoveryResult.Failure("Job search failed (HTTP $code).")
+            } catch (e: Exception) {
+                val retryable = e is java.net.SocketTimeoutException
+                lastError = e.message ?: "Could not reach the job search service."
+                if (retryable && attempt < 3) {
+                    Thread.sleep(backoffs[attempt])
+                    continue
+                }
+                return@withContext DiscoveryResult.Failure("Could not reach the job search service.")
+            } finally {
+                connection?.disconnect()
             }
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            val root = Json.parseToJsonElement(body).jsonObject
-            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                parseSearchListing(obj)
-            }
-            val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull()
-                ?: (root["total_count"] as? JsonPrimitive)?.content?.toIntOrNull()
-                ?: items.size
-            val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-            val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
-            val crawlInProgress = (root["crawl_in_progress"] as? JsonPrimitive)
-                ?.content?.toBooleanStrictOrNull() ?: false
-            DiscoveryResult.Success(
-                items,
-                total = total,
-                hasMore = hasMore,
-                nextCursor = nextCursor,
-                crawlInProgress = crawlInProgress,
-            )
-        } catch (_: Exception) {
-            DiscoveryResult.Failure("Could not reach the job search service.")
-        } finally {
-            connection?.disconnect()
         }
+        return@withContext DiscoveryResult.Failure(lastError)
     }
 
     /** Dynamic country list from the backend (GeoNames + live catalog). */
