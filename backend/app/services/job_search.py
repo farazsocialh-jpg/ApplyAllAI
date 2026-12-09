@@ -12,6 +12,11 @@ Execution flow:
 
 from __future__ import annotations
 
+try:  # optional dependency for HF Parquet access
+    import duckdb
+except Exception:  # noqa: BLE001 - keep module importable without duckdb
+    duckdb = None  # type: ignore[assignment]
+
 import logging
 import os
 import threading
@@ -391,3 +396,125 @@ def refresh_in_background(request: JobSearchRequest, *, index: Any | None = None
 
     threading.Thread(target=_run, name="job-search-refresh", daemon=True).start()
     return True
+
+
+# ---------------------------------------------------------------------------
+# Hugging Face Parquet (DuckDB over httpfs) helpers
+# ---------------------------------------------------------------------------
+
+
+def _hf_duckdb():
+    """Return the duckdb module, importing it lazily if needed."""
+    global duckdb
+    if duckdb is None:
+        try:
+            import duckdb as _duckdb
+
+            duckdb = _duckdb
+        except Exception as exc:  # noqa: BLE001 - surface a clear error to callers
+            raise ImportError("duckdb is required for HF parquet search") from exc
+    return duckdb
+
+
+def search_hf_jobs(country, category, query=None, last_posted_at=None, limit=50):
+    """Search a country/category partition of the HF Parquet job index via DuckDB.
+
+    Uses keyset pagination (``posted_at < $last_posted_at``) instead of OFFSET
+    and filters out expired postings.
+    """
+    import os
+
+    os.environ["HOME"] = "/tmp"
+
+    duckdb_mod = _hf_duckdb()
+
+    for value, name in ((country, "country"), (category, "category")):
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"invalid {name}: {value!r}")
+        if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in value):
+            raise ValueError(f"invalid {name}: {value!r}")
+
+    con = duckdb_mod.connect()
+    try:
+        con.execute("SET home_directory='/tmp'")
+        con.execute("SET temp_directory='/tmp'")
+        con.execute("SET extension_directory='/tmp'")
+        con.execute("INSTALL httpfs; LOAD httpfs;")
+        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+        if token:
+            try:
+                con.execute("CREATE SECRET hf_applyallai (TYPE huggingface, TOKEN ?)", [token])
+            except Exception:  # noqa: BLE001 - secret may already exist
+                pass
+
+        path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/index.parquet"
+        conditions = [
+            "(closing_date >= CURRENT_DATE OR (closing_date IS NULL AND posted_at >= CURRENT_DATE - INTERVAL '30 days'))"
+        ]
+        params = {"limit": int(limit) if limit is not None else 50}
+        if last_posted_at is not None:
+            conditions.append("posted_at < $last_posted_at")
+            params["last_posted_at"] = last_posted_at
+        if query:
+            conditions.append(
+                "(title ILIKE '%' || $query || '%' OR company ILIKE '%' || $query || '%' "
+                "OR COALESCE(location, '') ILIKE '%' || $query || '%')"
+            )
+            params["query"] = str(query)
+
+        where_sql = " AND ".join(conditions)
+        sql = (
+            f"SELECT * FROM read_parquet('{path}') "
+            f"WHERE {where_sql} "
+            f"ORDER BY posted_at DESC LIMIT $limit"
+        )
+        result = con.execute(sql, params)
+        columns = [desc[0] for desc in result.description]
+        rows = result.fetchall()
+        return [dict(zip(columns, row)) for row in rows]
+    finally:
+        try:
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def get_hf_job_description(country, category, job_id):
+    """Return the full description row for one job from descriptions.parquet."""
+    import os
+
+    os.environ["HOME"] = "/tmp"
+
+    duckdb_mod = _hf_duckdb()
+
+    for value, name in ((country, "country"), (category, "category")):
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"invalid {name}: {value!r}")
+        if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in value):
+            raise ValueError(f"invalid {name}: {value!r}")
+
+    con = duckdb_mod.connect()
+    try:
+        con.execute("SET home_directory='/tmp'")
+        con.execute("SET temp_directory='/tmp'")
+        con.execute("SET extension_directory='/tmp'")
+        con.execute("INSTALL httpfs; LOAD httpfs;")
+        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+        if token:
+            try:
+                con.execute("CREATE SECRET hf_applyallai (TYPE huggingface, TOKEN ?)", [token])
+            except Exception:  # noqa: BLE001 - secret may already exist
+                pass
+
+        path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/descriptions.parquet"
+        sql = f"SELECT job_id, description_text FROM read_parquet('{path}') WHERE job_id = $job_id"
+        result = con.execute(sql, {"job_id": str(job_id)})
+        row = result.fetchone()
+        if not row:
+            return None
+        return {"job_id": row[0], "description_text": row[1], "description": row[1]}
+    finally:
+        try:
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass

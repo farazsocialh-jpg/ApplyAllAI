@@ -1,4 +1,6 @@
+fastapi
 duckdb
+upstash-redis
 huggingface_hub
 httpx
 beautifulsoup4

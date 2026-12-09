@@ -399,9 +399,13 @@ def create_app() -> Any:
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
 
+    @app.get("/", include_in_schema=False)
+    async def root() -> dict[str, Any]:
+        return {"status": "ok"}
+
     @app.get("/health", include_in_schema=False)
     async def health_root() -> dict[str, Any]:
-        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+        return {"status": "ok"}
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, Any]:

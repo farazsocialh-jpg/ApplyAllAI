@@ -15,7 +15,7 @@ from huggingface_hub import HfApi
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-REPO_ID = "farazsocialh-jpg/applyallai-jobs"
+REPO_ID = "Ferax12/applyallai-jobs"
 
 
 def load_records(path):
