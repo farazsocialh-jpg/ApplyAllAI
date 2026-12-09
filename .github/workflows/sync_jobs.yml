@@ -14,14 +14,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        region: [global_snapshot, americas, europe, mena, apac, africa_remote]
+        region: [americas, europe, mena, apac, africa_remote]
+        chunk: [0]
+        chunks: [1]
+        include:
+          - region: global_snapshot
+            chunk: 0
+            chunks: 4
+          - region: global_snapshot
+            chunk: 1
+            chunks: 4
+          - region: global_snapshot
+            chunk: 2
+            chunks: 4
+          - region: global_snapshot
+            chunk: 3
+            chunks: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python scripts/sync_hf_jobs.py --region ${{ matrix.region }}
+      - run: python scripts/sync_hf_jobs.py --region ${{ matrix.region }} --chunk ${{ matrix.chunk }} --chunks ${{ matrix.chunks }}
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}

@@ -132,7 +132,7 @@ def load_slugs():
 
 
 # ---------- Stapply ----------
-def fetch_stapply(region_countries=None):
+def fetch_stapply(region_countries=None, chunk=0, chunks=1):
     out = []
     try:
         import duckdb
@@ -143,13 +143,13 @@ def fetch_stapply(region_countries=None):
         if region_countries:
             placeholders = ",".join(["?"] * len(region_countries))
             where = f" WHERE country_iso IN ({placeholders})"
-            params = region_countries
-        query = f"""
-            SELECT global_id, title, company, location, country_iso, is_remote,
-                   salary_min, salary_max, description, posted_at, application_deadline,
-                   apply_url, url
-            FROM read_parquet('https://storage.stapply.ai/jobs/v1/all.parquet'){where}
-        """
+            params = list(region_countries)
+        base = f"SELECT global_id, title, company, location, country_iso, is_remote, salary_min, salary_max, description, posted_at, application_deadline, apply_url, url FROM read_parquet('https://storage.stapply.ai/jobs/v1/all.parquet'){where}"
+        if chunks and chunks > 1:
+            query = f"SELECT * FROM ({base}) WHERE (row_number() OVER () - 1) % ? = ?"
+            params = params + [chunks, chunk]
+        else:
+            query = base
         # stream via fetchmany to reduce memory
         res = con.execute(query, params)
         cols = [d[0] for d in res.description]
@@ -605,7 +605,7 @@ async def fetch_portals(region_cfg):
     return out
 
 
-async def fetch_region_async(region_name):
+async def fetch_region_async(region_name, chunk=0, chunks=1):
     regions = load_regions()
     region_cfg = regions["regions"].get(region_name, {})
     countries = region_cfg.get("countries", [])
@@ -614,7 +614,7 @@ async def fetch_region_async(region_name):
 
     # Layer a: stapply global snapshot only for global_snapshot region
     if region_name == "global_snapshot":
-        out.extend(fetch_stapply(None))
+        out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks))
     else:
         # optional: filter stapply by region countries (can be heavy; skip by default for non-global)
         pass
@@ -644,8 +644,8 @@ async def fetch_region_async(region_name):
     return out
 
 
-def fetch_region(region_name):
-    return asyncio.run(fetch_region_async(region_name))
+def fetch_region(region_name, chunk=0, chunks=1):
+    return asyncio.run(fetch_region_async(region_name, chunk=chunk, chunks=chunks))
 
 
 def write_jsonl(records, path):

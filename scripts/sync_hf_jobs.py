@@ -96,6 +96,8 @@ def generate_stub_records():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default=None)
+    parser.add_argument("--chunk", type=int, default=0)
+    parser.add_argument("--chunks", type=int, default=1)
     parser.add_argument("--input", default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--dry-run", action="store_true")
@@ -106,7 +108,7 @@ def main():
     elif args.region:
         import fetch_sources
         import classify_jobs
-        records = fetch_sources.fetch_region(args.region)
+        records = fetch_sources.fetch_region(args.region, chunk=args.chunk, chunks=args.chunks)
         records = classify_jobs.classify_records(records)
     else:
         records = generate_stub_records()
