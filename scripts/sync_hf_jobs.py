@@ -195,32 +195,90 @@ def main():
 
     INDEX_COLS = "job_id, title, company, country, category, location, remote, salary_min, salary_max, posted_at, closing_date, apply_url"
 
+    token = os.environ.get("HF_TOKEN") if not args.dry_run else None
+
+    def try_download(rel):
+        if not token:
+            return None
+        try:
+            from huggingface_hub import hf_hub_download
+            return hf_hub_download(repo_id=REPO_ID, filename=rel, repo_type="dataset", token=token)
+        except Exception:
+            return None
+
     for country, category in partitions:
         folder = out_root / str(country) / str(category)
         folder.mkdir(parents=True, exist_ok=True)
         index_path = folder / "index.parquet"
         desc_path = folder / "descriptions.parquet"
+
+        # Merge with existing partition on HF (if any) to avoid overwriting jobs from other runs/chunks.
+        existing_index = try_download(f"{country}/{category}/index.parquet")
+        existing_desc = try_download(f"{country}/{category}/descriptions.parquet")
+
+        if existing_index:
+            try:
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS} FROM read_parquet(?)", [existing_index])
+            except Exception:
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS} FROM active WHERE 1=0")
+        else:
+            con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS} FROM active WHERE 1=0")
+        con.execute(
+            f"INSERT INTO merged_index ({INDEX_COLS}) SELECT {INDEX_COLS} FROM active WHERE country = ? AND category = ?",
+            [country, category],
+        )
+        # dedup by job_id, keep latest posted_at
+        con.execute(
+            f"""
+            CREATE OR REPLACE TABLE merged_index_dedup AS
+            SELECT {INDEX_COLS} FROM (
+                SELECT *, ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY posted_at DESC) AS _rn
+                FROM merged_index
+            ) WHERE _rn = 1
+            """
+        )
         con.execute(
             f"""
             COPY (
                 SELECT {INDEX_COLS}
-                FROM active
-                WHERE country = ? AND category = ?
+                FROM merged_index_dedup
                 ORDER BY category, posted_at DESC
             ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
             """,
-            [country, category, str(index_path)],
+            [str(index_path)],
+        )
+
+        # descriptions merge
+        if existing_desc:
+            try:
+                con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text FROM read_parquet(?)", [existing_desc])
+            except Exception:
+                con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text FROM active WHERE 1=0")
+        else:
+            con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text FROM active WHERE 1=0")
+        con.execute(
+            "INSERT INTO merged_desc (job_id, description_text) SELECT job_id, description_text FROM active WHERE country = ? AND category = ?",
+            [country, category],
+        )
+        # dedup descriptions by job_id, keep last inserted (new) -> use row_number preferring new rows
+        con.execute(
+            """
+            CREATE OR REPLACE TABLE merged_desc_dedup AS
+            SELECT job_id, description_text FROM (
+                SELECT job_id, description_text,
+                       ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY (description_text IS NULL) ASC) AS _rn
+                FROM merged_desc
+            ) WHERE _rn = 1
+            """
         )
         con.execute(
             """
             COPY (
                 SELECT job_id, description_text
-                FROM active
-                WHERE country = ? AND category = ?
-                ORDER BY posted_at DESC
+                FROM merged_desc_dedup
             ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
             """,
-            [country, category, str(desc_path)],
+            [str(desc_path)],
         )
 
     try:
