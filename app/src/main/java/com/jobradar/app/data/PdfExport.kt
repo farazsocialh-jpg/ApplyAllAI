@@ -268,66 +268,64 @@ object PdfExport {
         skills: List<String>? = null,
     ) {
         val writer = PageWriter(template)
-        writer.heading(profile.fullName, template.headingSize * 1.8f)
-        writer.body(profile.contactEmail)
-        writer.space(template.sectionSpacing / 2f)
+        writer.name(profile.fullName)
+        val headline = profile.persona.targetTitles.firstOrNull().orEmpty()
+        if (headline.isNotBlank()) writer.headline(headline)
+        val contact = listOf(profile.contactEmail, profile.phone, profile.location, profile.linkedinUrl)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (contact.isNotEmpty()) writer.contact(contact.joinToString(" · "))
+        writer.divider()
 
         if (summary.isNotBlank()) {
-            writer.heading("Summary", template.headingSize)
+            writer.sectionHeading("Summary")
             writer.body(summary)
-            writer.space(template.sectionSpacing / 2f)
         }
 
         if (profile.experiences.isNotEmpty()) {
-            writer.heading("Experience", template.headingSize)
+            writer.sectionHeading("Experience")
             profile.experiences.forEach { experience ->
-                val titleLine = listOf(experience.title, experience.employer)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
                 val period = experiencePeriod(experience.startYm, experience.endYm)
-                if (titleLine.isNotBlank()) writer.body(titleLine)
-                if (period.isNotBlank()) writer.muted(period)
+                writer.beginRole()
+                writer.roleLine(experience.title.ifBlank { "Experience" }, period)
+                if (experience.employer.isNotBlank()) writer.muted(experience.employer)
                 experience.bullets.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
-                writer.space(6f)
+                writer.space(4f)
             }
-            writer.space(template.sectionSpacing / 2f)
         } else if (bullets.isNotEmpty()) {
-            writer.heading("Experience", template.headingSize)
-            bullets.forEach { bullet ->
-                writer.bullet(bullet)
-            }
-            writer.space(template.sectionSpacing / 2f)
+            writer.sectionHeading("Experience")
+            bullets.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
         }
 
         if (profile.education.isNotEmpty()) {
-            writer.heading("Education", template.headingSize)
+            writer.sectionHeading("Education")
             profile.education.forEach { education ->
-                val line = listOf(education.credential, education.institution)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
+                val parts = education.credential.split(" | ").map { it.trim() }.filter { it.isNotBlank() }
+                val degree = parts.firstOrNull().orEmpty()
                 val period = experiencePeriod(education.startYm, education.endYm)
-                if (line.isNotBlank()) writer.body(line)
-                if (period.isNotBlank()) writer.muted(period)
+                writer.beginRole()
+                writer.roleLine(degree.ifBlank { education.institution }, period)
+                val second = listOf(education.institution).plus(parts.drop(1))
+                    .filter { it.isNotBlank() && it != degree }
+                if (second.isNotEmpty()) writer.muted(second.joinToString(" · "))
+                writer.space(4f)
             }
-            writer.space(template.sectionSpacing / 2f)
         }
 
         if (profile.certifications.isNotEmpty()) {
-            writer.heading("Certifications", template.headingSize)
+            writer.sectionHeading("Certifications")
             profile.certifications.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
-            writer.space(template.sectionSpacing / 2f)
         }
 
         if (profile.projects.isNotEmpty()) {
-            writer.heading("Projects", template.headingSize)
+            writer.sectionHeading("Projects")
             profile.projects.filter { it.isNotBlank() }.forEach { writer.bullet(it) }
-            writer.space(template.sectionSpacing / 2f)
         }
 
         val effectiveSkills = skills ?: profile.skills
         if (effectiveSkills.isNotEmpty()) {
-            writer.heading("Skills", template.headingSize)
-            writer.body(effectiveSkills.joinToString(" · "))
+            writer.sectionHeading("Skills")
+            writer.small(effectiveSkills.joinToString(", "))
         }
 
         writer.footer(AtsTemplateStudio.DISCLAIMER)
@@ -415,10 +413,16 @@ private class PageWriter(private val template: AtsTemplate) {
 
     private val bodyPaint = Paint().apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        textSize = template.bodySize * 1.25f
+        // Real body size (10–10.5pt) so a standard CV fits 1–2 ATS pages.
+        textSize = template.bodySize.coerceIn(10f, 10.5f)
         isAntiAlias = true
     }
     private val bulletPaint = Paint(bodyPaint)
+    private val rulePaint = Paint().apply {
+        color = 0xFF9A9AA0.toInt()
+        strokeWidth = 0.75f
+        isAntiAlias = true
+    }
     private val mutedPaint = Paint().apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         textSize = template.bodySize
@@ -454,6 +458,93 @@ private class PageWriter(private val template: AtsTemplate) {
         }
     }
 
+    fun name(text: String) {
+        if (text.isBlank()) return
+        val size = 19f
+        val paint = Paint().apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            textSize = size
+            isAntiAlias = true
+        }
+        ensure(size * 1.8f)
+        canvas.drawText(text, MARGIN, y + size, paint)
+        y += size + 2f
+    }
+
+    fun headline(text: String) {
+        if (text.isBlank()) return
+        val paint = Paint().apply {
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            textSize = 11f
+            color = 0xFF44444A.toInt()
+            isAntiAlias = true
+        }
+        ensure(paint.textSize * 1.6f)
+        y = drawWrapped(text, paint, lineHeight = 1.25f) + 1f
+    }
+
+    fun contact(text: String) {
+        if (text.isBlank()) return
+        ensure(bodyPaint.textSize * 1.8f)
+        y = drawWrapped(text, bodyPaint, lineHeight = 1.25f) + 3f
+    }
+
+    fun divider() {
+        ensure(8f)
+        canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 0.75f, rulePaint)
+        y += 8f
+    }
+
+    fun sectionHeading(text: String) {
+        val paint = Paint().apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            textSize = 11.5f
+            isAntiAlias = true
+        }
+        if (y > MARGIN + 4f) y += 6f
+        ensure(paint.textSize * 2.4f)
+        canvas.drawText(text.uppercase(), MARGIN, y + paint.textSize, paint)
+        y += paint.textSize + 3f
+        canvas.drawRect(MARGIN, y, MARGIN + CONTENT_WIDTH, y + 0.75f, rulePaint)
+        y += 4f
+    }
+
+    /** Keep a role header with its first bullet on the same page. */
+    fun beginRole() {
+        ensure(bodyPaint.textSize * 4f + 6f)
+    }
+
+    fun roleLine(title: String, period: String) {
+        if (title.isBlank() && period.isBlank()) return
+        val titlePaint = Paint().apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            textSize = bodyPaint.textSize + 0.5f
+            isAntiAlias = true
+        }
+        ensure(titlePaint.textSize * 1.8f)
+        if (period.isBlank()) {
+            y = drawWrapped(title, titlePaint) + 2f
+            return
+        }
+        val periodWidth = mutedPaint.measureText(period)
+        val maxTitle = CONTENT_WIDTH - periodWidth - 12f
+        if (titlePaint.measureText(title) <= maxTitle) {
+            canvas.drawText(title, MARGIN, y + titlePaint.textSize, titlePaint)
+            canvas.drawText(period, MARGIN + CONTENT_WIDTH - periodWidth, y + titlePaint.textSize, mutedPaint)
+            y += titlePaint.textSize + 2f
+        } else {
+            y = drawWrapped(title, titlePaint) + 1f
+            y = drawWrapped(period, mutedPaint) + 1f
+        }
+    }
+
+    fun small(text: String) {
+        if (text.isBlank()) return
+        val paint = Paint(bodyPaint).apply { textSize = 10f }
+        ensure(paint.textSize * 1.6f)
+        y = drawWrapped(text, paint, lineHeight = 1.25f) + 2f
+    }
+
     fun heading(text: String, size: Float) {
         val paint = Paint().apply {
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
@@ -476,9 +567,15 @@ private class PageWriter(private val template: AtsTemplate) {
     }
 
     fun bullet(text: String) {
-        ensure(bodyPaint.textSize * 1.6f)
+        ensure(bodyPaint.textSize * 2f)
         canvas.drawText("•", MARGIN, y + bodyPaint.textSize, bulletPaint)
-        y = drawWrapped(text, bodyPaint, left = MARGIN + 12f, maxWidth = CONTENT_WIDTH - 12f) + 4f
+        y = drawWrapped(
+            text,
+            bodyPaint,
+            left = MARGIN + 12f,
+            maxWidth = CONTENT_WIDTH - 12f,
+            lineHeight = 1.25f,
+        ) + 2f
     }
 
     /** Link text with URL-safe character wrapping (avoids overflow on long URLs). */
@@ -508,6 +605,7 @@ private class PageWriter(private val template: AtsTemplate) {
         paint: Paint,
         left: Float = MARGIN,
         maxWidth: Float = CONTENT_WIDTH,
+        lineHeight: Float = 1.3f,
     ): Float {
         var cursor = y + paint.textSize
         val words = text.split(Regex("""\s+"""))
@@ -516,7 +614,7 @@ private class PageWriter(private val template: AtsTemplate) {
             if (paint.measureText(word) > maxWidth) {
                 if (line.isNotEmpty()) {
                     canvas.drawText(line, left, cursor, paint)
-                    cursor += paint.textSize * 1.35f
+                    cursor += paint.textSize * lineHeight
                     y = cursor - paint.textSize
                     ensure(paint.textSize * 1.6f)
                     cursor = y + paint.textSize
@@ -528,7 +626,7 @@ private class PageWriter(private val template: AtsTemplate) {
                     val chunk = remaining.substring(0, fit)
                     canvas.drawText(chunk, left, cursor, paint)
                     remaining = remaining.substring(chunk.length)
-                    cursor += paint.textSize * 1.35f
+                    cursor += paint.textSize * lineHeight
                     y = cursor - paint.textSize
                     if (remaining.isNotEmpty()) {
                         ensure(paint.textSize * 1.6f)
@@ -540,7 +638,7 @@ private class PageWriter(private val template: AtsTemplate) {
             val candidate = if (line.isEmpty()) word else "$line $word"
             if (paint.measureText(candidate) > maxWidth && line.isNotEmpty()) {
                 canvas.drawText(line, left, cursor, paint)
-                cursor += paint.textSize * 1.35f
+                cursor += paint.textSize * lineHeight
                 y = cursor - paint.textSize
                 ensure(paint.textSize * 1.6f)
                 cursor = y + paint.textSize
@@ -551,10 +649,12 @@ private class PageWriter(private val template: AtsTemplate) {
         }
         if (line.isNotEmpty()) {
             canvas.drawText(line, left, cursor, paint)
-            cursor += paint.textSize * 1.35f
+            cursor += paint.textSize * lineHeight
         }
+        // Return the baseline, not the cursor: the cursor is already one line
+        // ahead and left a blank line behind every block.
         y = cursor - paint.textSize
-        return cursor
+        return y
     }
 
     /**

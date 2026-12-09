@@ -75,6 +75,87 @@ class GoldStandardCvParserTest {
         line("• Speaker at Doha Analytics Summit 2022"),
     )
 
+    /**
+     * Employer rows on their own line ("Qatar Airways · Doha"), a skills line in
+     * the header, a stripped bullet glyph and a separate Honors & Awards block.
+     */
+    private fun splitLineFixture(): List<StyledLine> = listOf(
+        line("Ayesha Khan", bold = true, size = 20f),
+        line("Power BI, SQL, ETL/ELT, Data Warehousing & Cloud"),
+        line("Doha, Qatar | +974 4444 5555 | ayesha.khan@example.com"),
+        line("PROFESSIONAL EXPERIENCE", bold = true),
+        line("BI Engineer", bold = true),
+        line("Qatar Airways · Doha"),
+        line("June 2025 – Present"),
+        line("• Built executive Power BI dashboards for the leadership team"),
+        line("spanning five markets."),
+        line("• Cut reporting time by 60% with a new Azure lakehouse"),
+        line("Data Engineer / BI Engineer · Roads and Transport Authority, Dubai, United Arab Emirates"),
+        line("January 2024 – June 2025"),
+        line("• Automated ETL pipelines that processed 20 million rows daily"),
+        line("Designed Power BI dashboards for the finance department"),
+        line("TECHNICAL SKILLS", bold = true),
+        line("Power BI, SQL, ETL/ELT, Apache NiFi, GCP BigQuery, SSIS, SSRS, CI/CD"),
+        line("CERTIFICATIONS", bold = true),
+        line("• Microsoft Certified: Azure Data Engineer Associate"),
+        line("• Google Cloud Professional Data Engineer • AWS Certified Data Analytics"),
+        line("HONORS & AWARDS", bold = true),
+        line("• Star of the Quarter, Q4 2024"),
+        line("Employee of the Month, March 2024"),
+        line("September 2023"),
+    )
+
+    @Test
+    fun `split employer rows keep one entry per role and separate awards`() {
+        val cv = GoldStandardCvParser.parse(splitLineFixture())
+
+        // 1. A skills line is never a location.
+        assertFalse("location was ${cv.location}", cv.location.contains("Power BI"))
+        assertFalse("location was ${cv.location}", cv.location.contains("SQL"))
+        assertEquals("Doha, Qatar", cv.location)
+
+        // 2. One entry per role; the employer row is never a title.
+        assertEquals("roles were ${cv.experiences.map { it.title }}", 2, cv.experiences.size)
+        val first = cv.experiences[0]
+        assertEquals("BI Engineer", first.title)
+        assertEquals("Qatar Airways", first.employer)
+        assertEquals("June 2025", first.startYm)
+        assertEquals("Present", first.endYm)
+        val second = cv.experiences[1]
+        assertEquals("Data Engineer / BI Engineer", second.title)
+        assertEquals("Roads and Transport Authority", second.employer)
+        assertEquals("January 2024", second.startYm)
+        assertEquals("June 2025", second.endYm)
+        assertFalse(cv.experiences.any { it.title.contains("Qatar Airways") })
+        assertFalse(cv.experiences.any { it.title.contains("Roads and Transport Authority") })
+
+        // 3. Every bullet survives, including the one PDFBox left unbulleted.
+        val bullets = cv.experiences.flatMap { it.bullets }
+        assertEquals("bullets were $bullets", 4, bullets.size)
+        assertTrue(bullets[0].contains("spanning five markets."))
+        assertTrue(bullets.any { it.contains("Cut reporting time by 60%") })
+        assertTrue(bullets.any { it.contains("Automated ETL pipelines") })
+        assertTrue(bullets.any { it.contains("Designed Power BI dashboards") })
+        assertFalse(bullets.any { it.startsWith("•") })
+
+        // 4. Honors & Awards never land in certifications.
+        assertTrue(cv.certifications.any { it.contains("Microsoft Certified") })
+        assertFalse(cv.certifications.any { it.contains("Star of the Quarter") })
+        assertFalse(cv.certifications.any { it.contains("Honors") })
+        assertFalse(cv.certifications.any { it.contains("Employee of the Month") })
+        assertEquals("certs were ${cv.certifications}", 3, cv.certifications.size)
+        assertTrue(cv.achievements.any { it.contains("Star of the Quarter") })
+        assertTrue(cv.achievements.any { it.contains("Employee of the Month") })
+
+        // Skills keep canonical casing.
+        assertTrue(cv.skills.contains("Power BI"))
+        assertTrue(cv.skills.contains("SQL"))
+        assertTrue(cv.skills.contains("ETL/ELT"))
+
+        // The headline line is not a location or a name.
+        assertEquals("Ayesha Khan", cv.fullName)
+    }
+
     @Test
     fun `parses two page BI CV name roles skills education and confidence`() {
         val result = GoldStandardCvParser.parseDetailed(cvFixture())

@@ -116,6 +116,8 @@ data class StructuredCvProfile(
     val githubUrl: String = "",
     /** Kept apart from certifications so the review screen never mixes them. */
     val achievements: List<String> = emptyList(),
+    /** Target role / tagline printed under the name in the header. */
+    val headline: String = "",
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */

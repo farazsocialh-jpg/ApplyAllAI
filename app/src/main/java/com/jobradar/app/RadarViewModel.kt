@@ -874,12 +874,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun suggestPersona() {
         val draft = state.onboarding
         val review = draft.review
-        val titles = review.experiences.map { it.title.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(3)
+        // Employer rows and location tails must never become target roles.
+        val titles = cleanRoleTitles(review)
             .ifEmpty { draft.targetTitles.split(",").map { it.trim() }.filter { it.isNotBlank() } }
-        val location = review.location.ifBlank { draft.location }
+        val location = listOf(review.location, draft.location)
+            .firstOrNull { plausibleLocation(it) }
+            .orEmpty()
         val evidence = listOf(
             review.summary,
             draft.cvText,
@@ -900,6 +900,47 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 currencyAssumed = if (current.currencyAssumed) assumed else false,
             )
         }
+    }
+
+    private val COMPANY_SUFFIX = Regex(
+        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|airways|authority|bank|limited|services|systems|group|corp|corporation|technologies)\\b",
+    )
+
+    private val SKILL_LOCATION_WORDS = Regex(
+        "(?i)\\b(sql|power\\s*bi|python|etl|elt|cloud|azure|aws|gcp|spark|tableau|excel|bi|analytics|engineering|data)\\b",
+    )
+
+    /** Role titles only: drop employer echoes, "Employer · City" tails and company names. */
+    private fun cleanRoleTitles(review: ReviewDraft): List<String> {
+        val employers = review.experiences
+            .map { it.employer.trim().lowercase() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val titles = review.experiences.map { entry ->
+            entry.title.trim()
+                .substringBefore(" · ")
+                .substringBefore(" | ")
+                .substringBefore(" • ")
+                .trim()
+        }
+        return titles
+            .filter { it.isNotBlank() }
+            .filterNot { it.lowercase() in employers }
+            .filterNot { COMPANY_SUFFIX.containsMatchIn(it) }
+            .filterNot { it.contains('·') }
+            .filterNot { it.contains('|') }
+            .filterNot { it.contains('•') }
+            .distinct()
+            .take(3)
+    }
+
+    /** Rejects a comma-separated skills row posing as a location. */
+    private fun plausibleLocation(value: String): Boolean {
+        val text = value.trim()
+        if (text.isEmpty() || text.length > 60) return false
+        if (text.count { it == ',' } >= 3) return false
+        if (SKILL_LOCATION_WORDS.containsMatchIn(text)) return false
+        return true
     }
 
     private fun inferSeniority(titles: List<String>): String {

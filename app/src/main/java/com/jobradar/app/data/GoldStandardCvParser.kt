@@ -28,7 +28,7 @@ data class GoldParseResult(
 object GoldStandardCvParser {
 
     private enum class Section {
-        HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, PROJECTS, NONE,
+        HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, AWARDS, PROJECTS, NONE,
     }
 
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
@@ -42,7 +42,7 @@ object GoldStandardCvParser {
         RegexOption.IGNORE_CASE,
     )
     private val URL = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
-    private val BULLET_PREFIX = Regex("""^\s*(?:[•▪◦‣·*+\-–—]|\d+[.)])\s+""")
+    private val BULLET_PREFIX = Regex("""^\s*(?:[•▪◦‣·>*+\-–—]|\d+[.)])\s+""")
     private val MONTH = """(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"""
     private val DATE_RANGE = Regex(
         """(?:$MONTH\s+)?\b(?:19|20)\d{2}\b\s*(?:–|—|-|to)\s*""" +
@@ -58,8 +58,23 @@ object GoldStandardCvParser {
     private val TRUNCATED_END = Regex("""(?i)(?:[,;:]|\b(?:and|for|with|using|across|to|of|in))$""")
     private val LOCATION_WORDS = Regex(
         "(?i)\\b(Pakistan|India|United Kingdom|UK|USA|United States|Canada|Germany|France|Spain|Netherlands|" +
-            "UAE|Dubai|Abu Dhabi|Saudi Arabia|Riyadh|Jeddah|Qatar|Doha|Kuwait|Bahrain|Oman|Muscat|Egypt|Cairo|" +
-            "Australia|Singapore|Lahore|Karachi|Islamabad|London|Berlin|Amsterdam|Toronto|Remote)\\b",
+            "UAE|United Arab Emirates|Emirates|Dubai|Abu Dhabi|Sharjah|Saudi Arabia|Riyadh|Jeddah|Qatar|Doha|" +
+            "Kuwait|Bahrain|Oman|Muscat|Egypt|Cairo|Jordan|Amman|Lebanon|Turkey|Türkiye|" +
+            "Australia|Singapore|Ireland|Poland|Sweden|Norway|Denmark|Switzerland|Italy|Portugal|Malaysia|" +
+            "Philippines|Bangladesh|Sri Lanka|New Zealand|South Africa|Kenya|Nigeria|Japan|China|" +
+            "Lahore|Karachi|Islamabad|Rawalpindi|Faisalabad|London|Manchester|Birmingham|Berlin|Amsterdam|" +
+            "Toronto|Vancouver|New York|Austin|Seattle|Remote|Hybrid|Onsite)\\b",
+    )
+    private val SKILL_WORDS = Regex(
+        "(?i)\\b(sql|power\\s*bi|python|etl|elt|data|cloud|azure|aws|gcp|spark|tableau|excel|bi|analytics|" +
+            "engineering|databricks|snowflake|kafka|airflow|dbt|scala|java|looker|ssis|ssrs|nifi|bigquery|" +
+            "warehousing|orchestration|programming|reporting)\\b",
+    )
+    private val CITY_COUNTRY = Regex(
+        "^[A-Z][A-Za-z.'\\-]+(?: [A-Z][A-Za-z.'\\-]+){0,3}, ?(?:[A-Z]{2}|[A-Z][A-Za-z.'\\-]+(?: [A-Z][A-Za-z.'\\-]+){0,2})$",
+    )
+    private val EMPLOYER_SUFFIX = Regex(
+        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|airways|authority|bank|limited|services|systems|group|corp|corporation|technologies|company|consulting)\\b",
     )
     private val AWARD_WORDS = Regex(
         """(?i)\b(award|winner|achievement|recognized|recognised|honou?r|scholarship|medal|dean's|top \d+)\b""",
@@ -117,6 +132,7 @@ object GoldStandardCvParser {
         val education = mutableListOf<EducationEntry>()
         val certifications = mutableListOf<String>()
         val achievements = mutableListOf<String>()
+        val awards = mutableListOf<String>()
         val projects = mutableListOf<String>()
 
         var section = Section.NONE
@@ -140,8 +156,9 @@ object GoldStandardCvParser {
             when (section) {
                 Section.SUMMARY -> summaryLines.add(cleanInline(text))
                 Section.SKILLS -> skills.addAll(splitSkills(text))
-                Section.CERTIFICATIONS -> certifications.add(cleanInline(text))
-                Section.ACHIEVEMENTS -> achievements.add(cleanInline(text))
+                Section.CERTIFICATIONS -> certifications.addAll(splitCertItems(text))
+                Section.ACHIEVEMENTS -> achievements.addAll(splitCertItems(text))
+                Section.AWARDS -> awards.addAll(splitCertItems(text))
                 Section.PROJECTS -> projects.add(cleanInline(text))
                 Section.EDUCATION -> {
                     if (text.any { it.isLetter() }) education.add(parseEducation(text))
@@ -150,8 +167,7 @@ object GoldStandardCvParser {
                     val bullet = bulletText(text)
                     if (bullet != null) {
                         if (currentIndex >= 0) {
-                            val role = experiences[currentIndex]
-                            experiences[currentIndex] = role.copy(bullets = role.bullets + bullet)
+                            experiences[currentIndex] = appendBullet(experiences[currentIndex], bullet)
                         } else {
                             experiences.add(ExperienceEntry(title = "", bullets = listOf(bullet)))
                             currentIndex = experiences.lastIndex
@@ -169,13 +185,7 @@ object GoldStandardCvParser {
                     val companyLine = parseCompanyLine(text)
                     if (companyLine != null) {
                         if (currentIndex >= 0) {
-                            val role = experiences[currentIndex]
-                            experiences[currentIndex] = role.copy(
-                                employer = if (role.employer.isBlank()) companyLine.employer else role.employer,
-                                startYm = if (role.startYm.isBlank()) companyLine.start else role.startYm,
-                                endYm = if (role.endYm.isBlank()) companyLine.end else role.endYm,
-                                title = if (role.title.isBlank()) companyLine.remainder else role.title,
-                            )
+                            experiences[currentIndex] = mergeCompanyLine(experiences[currentIndex], companyLine)
                         } else {
                             experiences.add(
                                 ExperienceEntry(
@@ -190,6 +200,37 @@ object GoldStandardCvParser {
                         continue
                     }
 
+                    // A bare "January 2024 – June 2025" row is the period of the
+                    // role above it, never a new role.
+                    val dates = dateOnlyRange(text)
+                    if (dates != null && currentIndex >= 0) {
+                        val role = experiences[currentIndex]
+                        experiences[currentIndex] = role.copy(startYm = dates.first, endYm = dates.second)
+                        awaitingCompany = false
+                        continue
+                    }
+
+                    // "Qatar Airways · Doha": an employer row for the role that is
+                    // still open (title seen, no employer or bullets yet).
+                    val employerRow = splitEmployerLine(text)
+                    val openRole = experiences.getOrNull(currentIndex)
+                    if (openRole != null && isOpenRole(openRole) && employerRow != null &&
+                        (isLocationPhrase(employerRow.second) || containsEmployerSuffix(employerRow.first))
+                    ) {
+                        experiences[currentIndex] = openRole.copy(employer = stripEmployerLocation(employerRow.first))
+                        awaitingCompany = false
+                        continue
+                    }
+
+                    // The same employer row repeated after a title that already
+                    // carries the employer: keep no duplicate, wait for the date.
+                    if (openRole != null && openRole.employer.isNotBlank() && openRole.bullets.isEmpty() &&
+                        employerRow != null && sameEmployer(openRole.employer, employerRow.first)
+                    ) {
+                        awaitingCompany = false
+                        continue
+                    }
+
                     // A "Category: item1, item2" line is a stray skills row,
                     // never a job title; and a full sentence is prose.
                     if (isCategorizedList(text)) {
@@ -197,35 +238,51 @@ object GoldStandardCvParser {
                         continue
                     }
 
-                    val next = nextContent(lines, index)
-                    val nextIsCompany = next != null &&
-                        (parseCompanyLine(next.text.trim()) != null || parseCombinedHeader(next.text.trim()) != null)
-                    val looksLikeTitle = text.length <= 80 &&
+                    val nextText = nextContent(lines, index)?.text?.trim()
+                    val nextIsCompany = nextText != null &&
+                        (parseCompanyLine(nextText) != null ||
+                            parseCombinedHeader(nextText) != null ||
+                            dateOnlyRange(nextText) != null ||
+                            splitEmployerLine(nextText)?.let {
+                                isLocationPhrase(it.second) || containsEmployerSuffix(it.first)
+                            } == true)
+                    // "Role · Employer, City" is a title row even when it is long.
+                    val titleWithEmployer = employerRow != null &&
+                        (isLocationPhrase(employerRow.second) || containsEmployerSuffix(employerRow.first))
+                    val looksLikeTitle = (text.length <= 80 || titleWithEmployer) &&
                         !text.endsWith(".") &&
-                        text.split(Regex("""\s+""")).size in 2..10 &&
-                        (nextIsCompany || (styled.isBold && currentIndex >= 0 && experiences[currentIndex].bullets.isNotEmpty()))
+                        !text.first().isLowerCase() &&
+                        !isProseLine(text) &&
+                        text.split(Regex("""\s+""")).size in 2..(if (titleWithEmployer) 20 else 10) &&
+                        (nextIsCompany ||
+                            (styled.isBold && openRole != null &&
+                                (openRole.bullets.isNotEmpty() || openRole.employer.isNotBlank())))
 
                     if (currentIndex < 0) {
                         experiences.add(ExperienceEntry(title = text))
                         currentIndex = experiences.lastIndex
                         awaitingCompany = true
                     } else if (looksLikeTitle) {
-                        experiences.add(ExperienceEntry(title = text))
-                        currentIndex = experiences.lastIndex
-                        awaitingCompany = true
-                    } else if (awaitingCompany && experiences[currentIndex].employer.isBlank()) {
-                        val role = experiences[currentIndex]
-                        experiences[currentIndex] = role.copy(employer = text)
-                        awaitingCompany = false
-                    } else {
-                        val role = experiences[currentIndex]
-                        if (role.bullets.isNotEmpty()) {
-                            val bullets = role.bullets.toMutableList()
-                            bullets[bullets.lastIndex] = (bullets.last() + " " + text).trim()
-                            experiences[currentIndex] = role.copy(bullets = bullets)
+                        val entry = if (titleWithEmployer && employerRow != null) {
+                            ExperienceEntry(
+                                title = employerRow.first.trim(),
+                                employer = stripEmployerLocation(employerRow.second),
+                            )
                         } else {
-                            experiences[currentIndex] = role.copy(title = role.title.ifBlank { text })
+                            ExperienceEntry(title = text)
                         }
+                        experiences.add(entry)
+                        currentIndex = experiences.lastIndex
+                        awaitingCompany = entry.employer.isBlank()
+                    } else if (awaitingCompany && openRole != null && openRole.employer.isBlank() && !isProseLine(text)) {
+                        experiences[currentIndex] = openRole.copy(employer = stripEmployerLocation(text))
+                        awaitingCompany = false
+                    } else if (openRole != null && openRole.title.isBlank()) {
+                        experiences[currentIndex] = openRole.copy(title = cleanInline(text))
+                    } else if (openRole != null) {
+                        // Prose after a role header is a bullet even when PDFBox
+                        // dropped the glyph. Never discard and never reset title.
+                        experiences[currentIndex] = appendBullet(openRole, text)
                     }
                 }
                 Section.HEADER, Section.NONE -> header.add(styled)
@@ -242,11 +299,12 @@ object GoldStandardCvParser {
 
         return StructuredCvProfile(
             fullName = name,
+            headline = extractHeadline(header, name),
             summary = summaryLines.joinToString(" ").trim(),
-            experiences = experiences,
+            experiences = dedupeExperiences(experiences),
             education = education,
             certifications = certifications,
-            achievements = achievements,
+            achievements = achievements + awards,
             projects = projects,
             skills = skills.distinct(),
             bullets = experiences.flatMap { it.bullets },
@@ -282,6 +340,7 @@ object GoldStandardCvParser {
         }
         return StructuredCvProfile(
             fullName = extractName(header),
+            headline = extractHeadline(header, extractName(header)),
             contactEmail = email,
             phone = phone,
             location = location,
@@ -291,9 +350,10 @@ object GoldStandardCvParser {
     }
 
     private fun merge(layout: StructuredCvProfile, patterns: StructuredCvProfile): StructuredCvProfile {
-        val experiences = layout.experiences
+        val experiences = dedupeExperiences(layout.experiences)
         return layout.copy(
             fullName = layout.fullName.ifBlank { patterns.fullName },
+            headline = layout.headline.ifBlank { patterns.headline },
             contactEmail = layout.contactEmail.ifBlank { patterns.contactEmail },
             phone = layout.phone.ifBlank { patterns.phone },
             location = layout.location.ifBlank { patterns.location },
@@ -409,9 +469,12 @@ object GoldStandardCvParser {
         if (AuditGap.MIXED_CERTIFICATIONS_ACHIEVEMENTS in gaps) {
             val certLines = extractSection(raw, Section.CERTIFICATIONS)
             val achievementLines = extractSection(raw, Section.ACHIEVEMENTS)
+            val awardLines = extractSection(raw, Section.AWARDS)
             result = result.copy(
                 certifications = certLines.filter { !AWARD_WORDS.containsMatchIn(it) },
-                achievements = achievementLines.filter { !CERT_WORDS.containsMatchIn(it) } + certLines.filter { AWARD_WORDS.containsMatchIn(it) },
+                achievements = achievementLines.filter { !CERT_WORDS.containsMatchIn(it) } +
+                    awardLines +
+                    certLines.filter { AWARD_WORDS.containsMatchIn(it) },
             )
         }
         return result.copy(bullets = result.experiences.flatMap { it.bullets })
@@ -591,11 +654,32 @@ object GoldStandardCvParser {
             body = trimmed.substring(colon + 1)
         }
         return body.split(',', ';', '|', '•')
-            .map { it.replace(Regex("""\s+"""), " ").trim().lowercase() }
+            .map { it.replace(Regex("""\s+"""), " ").trim() }
             .map { it.trim(',', '.', '-', '–', '—', '*', ' ') }
             .filter { it.isNotEmpty() && it.any { ch -> ch.isLetter() } }
             .filterNot { looksLikeProseToken(it) }
-            .distinct()
+            // Keep the CV's own casing; only fix the well-known tech labels.
+            .map { canonicalSkill(it) }
+            .distinctBy { it.lowercase() }
+    }
+
+    private val CANONICAL_SKILLS = mapOf(
+        "sql" to "SQL", "power bi" to "Power BI", "etl" to "ETL", "elt" to "ELT",
+        "etl/elt" to "ETL/ELT", "ssis" to "SSIS", "ssrs" to "SSRS", "ci/cd" to "CI/CD",
+        "aws" to "AWS", "gcp" to "GCP", "gcp bigquery" to "GCP BigQuery", "bigquery" to "BigQuery",
+        "apache nifi" to "Apache NiFi", "nifi" to "Apache NiFi", "azure" to "Azure",
+        "apache airflow" to "Apache Airflow", "airflow" to "Apache Airflow", "python" to "Python",
+        "tableau" to "Tableau", "spark" to "Spark", "excel" to "Excel", "postgresql" to "PostgreSQL",
+        "snowflake" to "Snowflake", "scala" to "Scala", "java" to "Java", "git" to "Git",
+        "github" to "GitHub", "kafka" to "Kafka", "looker" to "Looker", "databricks" to "Databricks",
+        "mysql" to "MySQL", "nosql" to "NoSQL", "javascript" to "JavaScript",
+        "typescript" to "TypeScript", "kotlin" to "Kotlin", "docker" to "Docker",
+        "kubernetes" to "Kubernetes", "terraform" to "Terraform", "pmp" to "PMP",
+    )
+
+    private fun canonicalSkill(raw: String): String {
+        val collapsed = raw.replace(Regex("""\s+"""), " ").trim()
+        return CANONICAL_SKILLS[collapsed.lowercase()] ?: collapsed
     }
 
     private fun looksLikeProseToken(token: String): Boolean {
@@ -603,7 +687,7 @@ object GoldStandardCvParser {
         if (token.count { it == '(' } != token.count { it == ')' }) return true
         val words = token.split(' ').filter { it.isNotBlank() }
         if (words.isEmpty() || words.size > 5) return true
-        if (words.first() in SKILL_PROSE_STARTERS) return true
+        if (words.first().lowercase() in SKILL_PROSE_STARTERS) return true
         if (token.count { it == '.' } > 1) return true
         return false
     }
@@ -611,6 +695,167 @@ object GoldStandardCvParser {
     private fun bulletText(text: String): String? {
         if (!BULLET_PREFIX.containsMatchIn(text)) return null
         return cleanInline(text).ifBlank { null }
+    }
+
+    /** Appends [text] as a new bullet, or continues the last one on a wrap. */
+    private fun appendBullet(entry: ExperienceEntry, text: String): ExperienceEntry {
+        val cleaned = cleanInline(text)
+        if (cleaned.isEmpty()) return entry
+        val bullets = entry.bullets.toMutableList()
+        val last = bullets.lastOrNull()
+        if (last != null && continuesLastBullet(cleaned)) {
+            bullets[bullets.lastIndex] = "$last $cleaned".trim()
+        } else {
+            bullets.add(cleaned)
+        }
+        return entry.copy(bullets = bullets)
+    }
+
+    private fun continuesLastBullet(text: String): Boolean {
+        val first = text.firstOrNull() ?: return false
+        if (first.isLowerCase()) return true
+        if (first == ',' || first == ';' || first == ')') return true
+        val word = text.takeWhile { it.isLetter() }.lowercase()
+        return word in setOf(
+            "and", "or", "with", "while", "across", "to", "for", "including", "using",
+            "of", "in", "that", "which", "plus", "delivering",
+        )
+    }
+
+    private fun mergeCompanyLine(entry: ExperienceEntry, line: CompanyLine): ExperienceEntry = entry.copy(
+        employer = if (entry.employer.isBlank()) line.employer else entry.employer,
+        startYm = if (entry.startYm.isBlank()) line.start else entry.startYm,
+        endYm = if (entry.endYm.isBlank()) line.end else entry.endYm,
+        title = if (entry.title.isBlank()) line.remainder else entry.title,
+    )
+
+    private fun isOpenRole(entry: ExperienceEntry): Boolean =
+        entry.title.isNotBlank() && entry.employer.isBlank() && entry.bullets.isEmpty()
+
+    /** A full sentence, not a role title or an employer. */
+    private fun isProseLine(text: String): Boolean {
+        val words = text.trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (text.trim().endsWith('.')) return true
+        if (words.size > 14) return true
+        return words.firstOrNull()?.lowercase() in SKILL_PROSE_STARTERS
+    }
+
+    /** "Qatar Airways · Doha" -> ("Qatar Airways", "Doha"). */
+    private fun splitEmployerLine(text: String): Pair<String, String>? {
+        for (separator in listOf(" · ", " • ", " | ")) {
+            val at = text.indexOf(separator)
+            if (at > 0) {
+                val head = text.substring(0, at).trim()
+                val tail = text.substring(at + separator.length).trim()
+                if (head.isNotEmpty() && tail.isNotEmpty()) return head to tail
+            }
+        }
+        val parts = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size in 2..3) {
+            val head = parts.first()
+            val tail = parts.drop(1).joinToString(", ")
+            if (containsEmployerSuffix(head) && isLocationPhrase(tail)) return head to tail
+        }
+        return null
+    }
+
+    private fun containsEmployerSuffix(text: String): Boolean = EMPLOYER_SUFFIX.containsMatchIn(text)
+
+    private fun isLocationPhrase(text: String): Boolean {
+        val value = text.trim().trim(',', ';', '/', '-')
+        if (value.isEmpty() || value.length > 60) return false
+        if (value.count { it == ',' } >= 3) return false
+        if (SKILL_WORDS.containsMatchIn(value)) return false
+        if (LOCATION_WORDS.containsMatchIn(value)) return true
+        return CITY_COUNTRY.matches(value)
+    }
+
+    private fun sameEmployer(a: String, b: String): Boolean {
+        val left = normalizedKey(a)
+        val right = normalizedKey(b)
+        return left.isNotEmpty() && (left == right || left.contains(right) || right.contains(left))
+    }
+
+    private fun normalizedKey(text: String): String =
+        text.lowercase().replace(Regex("""[^a-z0-9]"""), "")
+
+    /** A line that is only a date range, e.g. "January 2024 – June 2025". */
+    private fun dateOnlyRange(text: String): Pair<String, String>? {
+        val range = DATE_RANGE.find(text) ?: return null
+        val leftover = text.removeRange(range.range).replace(Regex("""[\s|,()\-–—]"""), "")
+        if (leftover.length > 3) return null
+        return splitDateRange(range.value)
+    }
+
+    /** One certification per item, never one mashed "a • b" string. */
+    private fun splitCertItems(text: String): List<String> = cleanInline(text)
+        .split('•', '|', ';')
+        .map { it.trim().trim('-', '–', '—', '*', '·') }
+        .filter { it.any { ch -> ch.isLetter() } }
+        .filterNot { it.equals("honors & awards", true) || it.equals("honors and awards", true) }
+        .distinct()
+
+    private fun dedupeExperiences(entries: List<ExperienceEntry>): List<ExperienceEntry> {
+        val out = mutableListOf<ExperienceEntry>()
+        for (entry in entries) {
+            if (entry.title.isBlank() && entry.employer.isBlank() && entry.bullets.isEmpty()) continue
+            val employer = normalizedKey(entry.employer)
+            val role = normalizedKey(entry.title)
+            val start = entry.startYm.trim().lowercase()
+            val end = entry.endYm.trim().lowercase()
+
+            val duplicate = out.indexOfFirst { existing ->
+                val sameEmployer = employer.isNotEmpty() && normalizedKey(existing.employer) == employer
+                val sameRole = role.isNotEmpty() && normalizedKey(existing.title) == role
+                val sameDates = existing.startYm.trim().lowercase() == start &&
+                    existing.endYm.trim().lowercase() == end
+                val looseDates = sameDates || existing.dateRange.isBlank() || entry.dateRange.isBlank()
+                (sameEmployer && (sameDates || looseDates)) || (sameRole && sameDates)
+            }
+            val echo = out.indexOfFirst { existing ->
+                normalizedKey(existing.employer).isNotEmpty() &&
+                    normalizedKey(existing.employer) == role &&
+                    existing.startYm.trim().lowercase() == start
+            }
+            when {
+                duplicate >= 0 -> out[duplicate] = unionExperience(out[duplicate], entry)
+                echo >= 0 && employer.isBlank() -> out[echo] = unionExperience(out[echo], entry.copy(title = out[echo].title))
+                else -> out.add(entry)
+            }
+        }
+        return out
+    }
+
+    private fun unionExperience(base: ExperienceEntry, extra: ExperienceEntry): ExperienceEntry {
+        val bullets = mutableListOf<String>()
+        (base.bullets + extra.bullets).forEach { bullet ->
+            val cleaned = bullet.trim()
+            if (cleaned.isNotEmpty() && bullets.none { normalizedKey(it) == normalizedKey(cleaned) }) bullets.add(cleaned)
+        }
+        return base.copy(
+            employer = base.employer.ifBlank { extra.employer },
+            title = base.title.ifBlank { extra.title },
+            startYm = base.startYm.ifBlank { extra.startYm },
+            endYm = base.endYm.ifBlank { extra.endYm },
+            bullets = bullets,
+        )
+    }
+
+    private fun extractHeadline(header: List<StyledLine>, name: String): String {
+        val chosen = header.firstOrNull { line ->
+            val text = line.text.trim()
+            text.isNotEmpty() &&
+                !text.equals(name, true) &&
+                !EMAIL.containsMatchIn(text) &&
+                !PHONE.containsMatchIn(text) &&
+                !URL.containsMatchIn(text) &&
+                text.none { it.isDigit() } &&
+                extractLocation(text) == null &&
+                detectSection(text, line) == null &&
+                text.length <= 80 &&
+                text.split(Regex("""\s+""")).size in 2..8
+        }
+        return chosen?.text?.trim().orEmpty()
     }
 
     private fun cleanInline(text: String): String {
@@ -647,13 +892,16 @@ object GoldStandardCvParser {
     }
 
     private fun extractLocation(text: String): String? {
-        val parts = text.split('|', '•').map { it.trim() }.filter { it.isNotEmpty() }
+        val parts = text.split('|', '•', '·').map { it.trim() }.filter { it.isNotEmpty() }
         for (part in parts) {
             if (EMAIL.containsMatchIn(part) || URL.containsMatchIn(part) || PHONE.containsMatchIn(part)) continue
             if (part.count { it.isLetter() } < 3) continue
             if (part.length > 60) continue
             if (part.any { it.isDigit() } && !part.contains(',')) continue
-            if (part.contains(',') || LOCATION_WORDS.containsMatchIn(part)) return part
+            // A skills/tag list is never a location.
+            if (part.count { it == ',' } >= 3) continue
+            if (SKILL_WORDS.containsMatchIn(part)) continue
+            if (isLocationPhrase(part)) return part.trim(' ', ',', ';', '/')
         }
         return null
     }
@@ -710,6 +958,10 @@ object GoldStandardCvParser {
             """^awards?(?: (?:and )?(?:achievements|honors|honours|recognition))?$""",
         ) to Section.ACHIEVEMENTS,
         Regex("""^(?:honors|honours|accomplishments|recognitions)$""") to Section.ACHIEVEMENTS,
+        Regex(
+            """^(?:awards?|honors?|honours?)(?: and | )?(?:awards?|honors?|honours?)?$""",
+        ) to Section.AWARDS,
+        Regex("""^(?:publications|languages|volunteer(?:ing| experience)?|community involvement)$""") to Section.AWARDS,
         Regex("""^(?:projects|selected projects|personal projects|portfolio|publications)$""") to Section.PROJECTS,
     )
 
