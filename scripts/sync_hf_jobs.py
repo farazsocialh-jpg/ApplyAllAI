@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Sync active job records into a partitioned Hugging Face dataset."""
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import duckdb
+from bs4 import BeautifulSoup
+from huggingface_hub import HfApi
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+REPO_ID = "farazsocialh-jpg/applyallai-jobs"
+
+
+def load_records(path):
+    path = Path(path)
+    records = []
+    if path.suffix.lower() == ".jsonl":
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    records.append(json.loads(line))
+    elif path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = data.get("jobs", data.get("records", []))
+        records = data
+    elif path.suffix.lower() == ".csv":
+        import csv
+        with path.open(newline="", encoding="utf-8") as f:
+            records = [r for r in csv.DictReader(f)]
+    elif path.suffix.lower() == ".parquet":
+        con = duckdb.connect()
+        rows = con.execute("SELECT * FROM read_parquet(?)", [str(path)]).fetchall()
+        cols = [d[0] for d in con.description]
+        records = [dict(zip(cols, r)) for r in rows]
+    return records
+
+
+def write_jsonl(records, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r, default=str, ensure_ascii=False) + "\n")
+
+
+def strip_html(text):
+    if not text:
+        return ""
+    return BeautifulSoup(str(text), "html.parser").get_text(" ", strip=True)
+
+
+def generate_stub_records():
+    return [
+        {
+            "job_id": "1",
+            "title": "Backend Engineer",
+            "company": "Acme Corp",
+            "country": "US",
+            "category": "engineering",
+            "location": "Remote",
+            "remote": True,
+            "salary_min": 120000,
+            "salary_max": 160000,
+            "posted_at": "2026-11-01",
+            "closing_date": "2026-12-31",
+            "apply_url": "https://example.com/jobs/1",
+            "description_text": "<p>Build APIs.</p>",
+        },
+        {
+            "job_id": "2",
+            "title": "Data Analyst",
+            "company": "Globex",
+            "country": "US",
+            "category": "data",
+            "location": "New York",
+            "remote": False,
+            "salary_min": 90000,
+            "salary_max": 110000,
+            "posted_at": "2026-10-15",
+            "closing_date": None,
+            "apply_url": "https://example.com/jobs/2",
+            "description_text": "<div>Analyze data.</div>",
+        },
+    ]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--region", default=None)
+    parser.add_argument("--input", default=None)
+    parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    if args.input:
+        records = load_records(args.input)
+    elif args.region:
+        import fetch_sources
+        import classify_jobs
+        records = fetch_sources.fetch_region(args.region)
+        records = classify_jobs.classify_records(records)
+    else:
+        records = generate_stub_records()
+        import classify_jobs
+        records = classify_jobs.classify_records(records)
+
+    if not records:
+        print("No records to sync.")
+        return
+
+    # strip html
+    for r in records:
+        r["description_text"] = strip_html(r.get("description_text"))
+
+    # ensure job_id
+    import hashlib
+    for r in records:
+        if not r.get("job_id"):
+            base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
+            r["job_id"] = hashlib.md5(base.encode()).hexdigest()
+        if not r.get("country"):
+            r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
+
+    if args.output_dir:
+        out_root = Path(args.output_dir)
+    else:
+        out_root = Path(tempfile.mkdtemp(prefix="hf_jobs_"))
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    tmp_json = Path(tempfile.mktemp(suffix=".jsonl"))
+    write_jsonl(records, tmp_json)
+
+    con = duckdb.connect()
+    con.execute(
+        """
+        CREATE TABLE raw AS
+        SELECT
+            CAST(job_id AS VARCHAR) AS job_id,
+            CAST(title AS VARCHAR) AS title,
+            CAST(company AS VARCHAR) AS company,
+            CAST(country AS VARCHAR) AS country,
+            CAST(category AS VARCHAR) AS category,
+            CAST(location AS VARCHAR) AS location,
+            CAST(remote AS BOOLEAN) AS remote,
+            CAST(salary_min AS DOUBLE) AS salary_min,
+            CAST(salary_max AS DOUBLE) AS salary_max,
+            CAST(posted_at AS DATE) AS posted_at,
+            CAST(closing_date AS DATE) AS closing_date,
+            CAST(apply_url AS VARCHAR) AS apply_url,
+            CAST(description_text AS VARCHAR) AS description_text
+        FROM read_json_auto(?)
+        """,
+        [str(tmp_json)],
+    )
+
+    con.execute(
+        """
+        CREATE TABLE deduped AS
+        SELECT * EXCLUDE (rn) FROM (
+            SELECT *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY md5(lower(company || '|' || title || '|' || country))
+                    ORDER BY posted_at DESC
+                ) AS rn
+            FROM raw
+        ) WHERE rn = 1
+        """
+    )
+
+    con.execute(
+        """
+        CREATE TABLE active AS
+        SELECT * FROM deduped
+        WHERE NOT (
+            (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
+            OR (closing_date IS NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+        )
+        """
+    )
+
+    partitions = con.execute(
+        "SELECT DISTINCT country, category FROM active ORDER BY country, category"
+    ).fetchall()
+
+    INDEX_COLS = "job_id, title, company, country, category, location, remote, salary_min, salary_max, posted_at, closing_date, apply_url"
+
+    for country, category in partitions:
+        folder = out_root / str(country) / str(category)
+        folder.mkdir(parents=True, exist_ok=True)
+        index_path = folder / "index.parquet"
+        desc_path = folder / "descriptions.parquet"
+        con.execute(
+            f"""
+            COPY (
+                SELECT {INDEX_COLS}
+                FROM active
+                WHERE country = ? AND category = ?
+                ORDER BY category, posted_at DESC
+            ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
+            """,
+            [country, category, str(index_path)],
+        )
+        con.execute(
+            """
+            COPY (
+                SELECT job_id, description_text
+                FROM active
+                WHERE country = ? AND category = ?
+                ORDER BY posted_at DESC
+            ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
+            """,
+            [country, category, str(desc_path)],
+        )
+
+    try:
+        tmp_json.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    total = con.execute("SELECT COUNT(*) FROM active").fetchone()[0]
+    print(f"Prepared {total} active jobs into {out_root} ({len(partitions)} partitions)")
+
+    if args.dry_run:
+        print("Dry run: skipping Hugging Face upload.")
+        return
+
+    token = os.environ.get("HF_TOKEN")
+    if not token:
+        raise RuntimeError("HF_TOKEN environment variable is required")
+
+    api = HfApi(token=token)
+    api.create_repo(REPO_ID, repo_type="dataset", private=False, exist_ok=True)
+    api.upload_folder(
+        folder_path=str(out_root),
+        repo_id=REPO_ID,
+        repo_type="dataset",
+        commit_message="Sync active jobs",
+    )
+    print(f"Uploaded partitioned dataset from {out_root}")
+
+
+if __name__ == "__main__":
+    main()

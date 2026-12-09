@@ -1,0 +1,66 @@
+{
+  "regions": {
+    "global_snapshot": {
+      "countries": [],
+      "jobspy_boards": [],
+      "feeds": ["stapply_parquet"]
+    },
+    "americas": {
+      "countries": ["US", "CA", "MX", "BR", "AR", "CL", "CO", "PE", "VE", "UY", "PY", "BO", "EC", "GT", "HN", "SV", "NI", "CR", "PA", "DO", "CU", "HT", "JM", "TT", "BS", "BB", "BZ", "GY", "SR", "PR"],
+      "jobspy_boards": ["indeed", "linkedin", "glassdoor", "zip_recruiter"],
+      "feeds": ["remotive", "remoteok", "arbeitnow"]
+    },
+    "europe": {
+      "countries": ["GB", "IE", "FR", "DE", "ES", "IT", "PT", "NL", "BE", "CH", "AT", "SE", "NO", "DK", "FI", "IS", "PL", "CZ", "SK", "HU", "RO", "BG", "HR", "SI", "RS", "BA", "ME", "MK", "AL", "GR", "CY", "MT", "EE", "LV", "LT", "UA", "MD", "TR"],
+      "jobspy_boards": ["indeed", "linkedin", "glassdoor", "hellowork"],
+      "feeds": ["arbeitnow", "weworkremotely"]
+    },
+    "mena": {
+      "countries": ["TR", "SA", "AE", "QA", "KW", "BH", "OM", "YE", "IR", "IQ", "SY", "LB", "JO", "IL", "PS", "EG", "LY", "TN", "DZ", "MA"],
+      "jobspy_boards": ["indeed", "linkedin", "bayt"],
+      "feeds": ["reliefweb"]
+    },
+    "apac": {
+      "countries": ["CN", "JP", "KR", "TW", "HK", "MO", "SG", "MY", "TH", "VN", "PH", "ID", "IN", "PK", "BD", "LK", "NP", "MM", "KH", "LA", "BN", "MN", "AU", "NZ", "FJ", "PG", "WS", "TO", "VU", "SB", "TL", "BT"],
+      "jobspy_boards": ["indeed", "linkedin", "seek", "naukri", "bdjobs"],
+      "feeds": ["remotive"]
+    },
+    "africa_remote": {
+      "countries": ["NG", "KE", "GH", "ZA", "ET", "TZ", "UG", "RW", "CM", "CI", "SN", "ML", "BF", "NE", "TD", "CF", "CG", "CD", "GA", "GQ", "ST", "AO", "MZ", "ZW", "ZM", "BW", "NA", "LS", "SZ", "MW", "MG", "MU", "SC", "KM", "DJ", "SO", "ER", "GM", "GW", "GN", "SL", "LR", "TG", "BJ", "SD", "SS"],
+      "jobspy_boards": ["indeed", "linkedin"],
+      "feeds": ["reliefweb", "remotive", "remoteok"]
+    }
+  },
+  "default_country_boards": ["indeed", "linkedin"],
+  "country_boards": {
+    "US": ["indeed", "linkedin", "glassdoor", "zip_recruiter"],
+    "CA": ["indeed", "linkedin", "glassdoor"],
+    "GB": ["indeed", "linkedin", "glassdoor"],
+    "AU": ["indeed", "seek", "linkedin"],
+    "NZ": ["indeed", "seek"],
+    "IN": ["naukri", "indeed", "linkedin"],
+    "BD": ["bdjobs", "linkedin"],
+    "FR": ["hellowork", "indeed", "linkedin"],
+    "DE": ["indeed", "linkedin"],
+    "AE": ["bayt", "linkedin"],
+    "SA": ["bayt", "linkedin"],
+    "EG": ["bayt", "linkedin", "indeed"],
+    "SG": ["indeed", "linkedin"],
+    "JP": ["indeed", "linkedin"],
+    "BR": ["indeed", "linkedin"],
+    "ZA": ["indeed", "linkedin"]
+  },
+  "jobspy_country_indeed": {
+    "US": "USA",
+    "GB": "UK",
+    "CA": "Canada",
+    "AU": "Australia",
+    "IN": "India",
+    "FR": "France",
+    "DE": "Germany",
+    "BR": "Brazil",
+    "SG": "Singapore",
+    "ZA": "South Africa"
+  },
+  "jobspy_delay_seconds": 2
+}
