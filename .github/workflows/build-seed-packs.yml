@@ -1,6 +1,8 @@
 name: Build seed packs
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: "0 3 * * 1"
   workflow_dispatch:
