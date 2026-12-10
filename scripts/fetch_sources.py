@@ -347,19 +347,20 @@ def fetch_jobspy(region_name, region_cfg):
     default_boards = regions.get("default_country_boards", ["indeed", "linkedin"])
     delay = regions.get("jobspy_delay_seconds", 2)
     countries = region_cfg.get("countries", [])
-    # limit countries to avoid huge runs
-    for country in countries[:8]:
+    country_names = regions.get("jobspy_country_indeed", {})
+    for country in countries:
         boards = country_boards.get(country, default_boards)
         boards = [b for b in boards if b in (region_cfg.get("jobspy_boards") or boards)]
         if not boards:
             boards = default_boards
-        indeed_country = regions.get("jobspy_country_indeed", {}).get(country)
+        indeed_country = country_names.get(country)
+        location_query = indeed_country or country
         for board in boards:
             try:
                 kwargs = dict(
                     site_name=[board],
                     search_term="jobs",
-                    location=country,
+                    location=location_query,
                     results_wanted=15,
                     country_indeed=indeed_country,
                 )
@@ -522,7 +523,8 @@ async def fetch_reliefweb():
             countries = f.get("country") or []
             country = None
             if isinstance(countries, list) and countries:
-                country = (countries[0] or {}).get("iso3") or (countries[0] or {}).get("name")
+                c0 = countries[0] or {}
+                country = c0.get("iso2") or c0.get("name") or c0.get("iso3")
             rec = {
                 "job_id": j.get("id"),
                 "title": f.get("title"),

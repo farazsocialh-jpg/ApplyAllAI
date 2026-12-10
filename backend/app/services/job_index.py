@@ -653,8 +653,15 @@ class InMemoryJobIndex:
                 continue
             if wanted_types and et not in wanted_types and et != "unknown":
                 continue
-            if wanted_country and cc and cc != wanted_country:
-                continue
+            if wanted_country:
+                if cc:
+                    if cc != wanted_country:
+                        continue
+                else:
+                    wanted_cname = country_name_for(wanted_country).lower()
+                    loc_low = str(job.location_text or "").lower()
+                    if not (wanted_cname and wanted_cname in loc_low):
+                        continue
             if wanted_city and str(job.city_name or "").lower() != wanted_city:
                 continue
             if qterms:
@@ -698,8 +705,15 @@ class InMemoryJobIndex:
                 continue
             if wanted_types and et not in wanted_types and et != "unknown":
                 continue
-            if wanted_country and cc and cc != wanted_country:
-                continue
+            if wanted_country:
+                if cc:
+                    if cc != wanted_country:
+                        continue
+                else:
+                    wanted_cname = country_name_for(wanted_country).lower()
+                    loc_low = str(job.location_text or "").lower()
+                    if not (wanted_cname and wanted_cname in loc_low):
+                        continue
             if wanted_city and str(job.city_name or "").lower() != wanted_city:
                 continue
             if qterms:
@@ -877,8 +891,15 @@ class PostgresJobIndex:
             params.append(et_list)
         cc = (country or "").strip().upper()
         if cc:
-            conditions.append("(country IS NULL OR country = '' OR country = %s)")
-            params.append(cc)
+            cname = country_name_for(cc).strip().lower()
+            if cname:
+                conditions.append(
+                    "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s OR lower(coalesce(location_text, '')) LIKE %s)"
+                )
+                params.extend([cc, cname, f"%{cname}%"])
+            else:
+                conditions.append("upper(coalesce(country, '')) = %s")
+                params.append(cc)
         city_text = (city or "").strip().lower()
         if city_text:
             conditions.append("lower(coalesce(city_name, '')) = %s")
@@ -936,8 +957,15 @@ class PostgresJobIndex:
             params.append(et_list)
         cc = (country or "").strip().upper()
         if cc:
-            conditions.append("(country IS NULL OR country = '' OR country = %s)")
-            params.append(cc)
+            cname = country_name_for(cc).strip().lower()
+            if cname:
+                conditions.append(
+                    "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s OR lower(coalesce(location_text, '')) LIKE %s)"
+                )
+                params.extend([cc, cname, f"%{cname}%"])
+            else:
+                conditions.append("upper(coalesce(country, '')) = %s")
+                params.append(cc)
         city_text = (city or "").strip().lower()
         if city_text:
             conditions.append("lower(coalesce(city_name, '')) = %s")

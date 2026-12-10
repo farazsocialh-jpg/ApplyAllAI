@@ -51,7 +51,7 @@ REFRESH_COOLDOWN_SECONDS = 600
 LIVE_REFRESH_TIMEOUT_SECONDS = 4.0
 #: HF Parquet search gets its own, larger budget: one cold httpfs query is
 #: slower than an in-memory feed fetch and must not be cut off at 4 s.
-HF_SEARCH_TIMEOUT_SECONDS = 12.0
+HF_SEARCH_TIMEOUT_SECONDS = 25.0
 
 #: Hard cap on local index rows pulled into RAM per search.  ``limit=None``
 #: used to load every row, including description/raw JSON, on a 512 MB box.
@@ -413,42 +413,47 @@ def search_jobs(
                 return None
 
         def _fetch_hf() -> list[NormalizedJob]:
+            remote_only = [m.lower() for m in (request.work_modes or [])] == ["remote"]
+            cats = ("general", "it_software", "data_ai", "operations_ngo") if request.country else HF_CATEGORIES
             partitions: list[tuple[str, str]] = [
-                ((request.country or "GLOBAL_REMOTE").upper(), cat) for cat in HF_CATEGORIES
+                ((request.country or "GLOBAL_REMOTE").upper(), cat) for cat in cats
             ]
             if request.country is None:
                 partitions.extend((c, cat) for c in ("US", "GB") for cat in HF_CATEGORIES)
-            # One partition per query: four remote parquet files in a single
-            # read_parquet() pushed C++/httpfs memory over the 512 MB limit,
-            # and one missing partition failed all the others.  Each query is
-            # isolated, and the loop stops as soon as enough rows arrive.
+            batches = (
+                [partitions[:HF_MAX_PARTITION_SCANS], partitions[HF_MAX_PARTITION_SCANS:4]]
+                if request.country
+                else [partitions[:HF_MAX_PARTITION_SCANS]]
+            )
             collected: list[NormalizedJob] = []
-            try:
-                for country, category in partitions[:HF_MAX_PARTITION_SCANS]:
-                    if len(collected) >= MIN_LOCAL_MATCHES:
-                        break
-                    try:
-                        rows = search_hf_partitions(
-                            [(country, category)],
-                            query=index_query or None,
-                            limit=MIN_LOCAL_MATCHES,
-                        )
-                    except Exception as exc:  # noqa: BLE001 - skip this partition
-                        logger.warning(
-                            "hf_search_failed partition=%s/%s error=%s",
-                            country,
-                            category,
-                            type(exc).__name__,
-                        )
-                        continue
-                    for row in rows or []:
-                        job = _convert_hf_row(row)
-                        if job is not None:
-                            collected.append(job)
-            finally:
-                # DuckDB keeps its C++ allocator pages after a query; holding
-                # them idle in a 512 MB container starves the next request.
-                _reset_hf_connection()
+            for batch in batches:
+                if len(collected) >= MIN_LOCAL_MATCHES or (collected and request.country):
+                    break
+                try:
+                    for country, category in batch:
+                        if len(collected) >= MIN_LOCAL_MATCHES:
+                            break
+                        try:
+                            rows = search_hf_partitions(
+                                [(country, category)],
+                                query=index_query or None,
+                                remote_only=remote_only,
+                                limit=MIN_LOCAL_MATCHES,
+                            )
+                        except Exception as exc:  # noqa: BLE001 - skip this partition
+                            logger.warning(
+                                "hf_search_failed partition=%s/%s error=%s",
+                                country,
+                                category,
+                                type(exc).__name__,
+                            )
+                            continue
+                        for row in rows or []:
+                            job = _convert_hf_row(row)
+                            if job is not None:
+                                collected.append(job)
+                finally:
+                    _reset_hf_connection()
             return collected
 
         hf_jobs = _run_single_flight(
@@ -702,7 +707,7 @@ def _hf_partition_path(country: Any, category: Any) -> str:
     return f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/index.parquet"
 
 
-def search_hf_partitions(partitions, query=None, last_posted_at=None, limit=50):
+def search_hf_partitions(partitions, query=None, last_posted_at=None, limit=50, remote_only=False):
     """Search several HF Parquet partitions with one DuckDB query.
 
     A single ``read_parquet([...], union_by_name=true)`` over the capped
@@ -724,6 +729,8 @@ def search_hf_partitions(partitions, query=None, last_posted_at=None, limit=50):
         "(closing_date >= CURRENT_DATE OR (closing_date IS NULL AND posted_at >= CURRENT_DATE - INTERVAL '30 days'))"
     ]
     params = {"limit": int(limit) if limit is not None else 50}
+    if remote_only:
+        conditions.append("remote = true")
     if last_posted_at is not None:
         conditions.append("posted_at < $last_posted_at")
         params["last_posted_at"] = last_posted_at

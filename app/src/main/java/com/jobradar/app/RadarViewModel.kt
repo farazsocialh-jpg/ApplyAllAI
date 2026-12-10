@@ -2136,10 +2136,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun loadNextPage() = refreshLiveFeed(append = true)
     fun loadMore() = refreshLiveFeed(append = true)
     fun loadMoreJobs() = refreshLiveFeed(append = true)
+    private var liveFeedJob: kotlinx.coroutines.Job? = null
+
     fun refreshLiveFeed(append: Boolean = false) {
-        if (state.discoveryInFlight) return
-        if (append && !state.hasMoreJobs) return
-        viewModelScope.launch { performLiveFeed(append) }
+        if (append && (state.discoveryInFlight || !state.hasMoreJobs)) return
+        if (!append) liveFeedJob?.cancel()
+        liveFeedJob = viewModelScope.launch { performLiveFeed(append) }
     }
 
     /** One pull of the live feed. The startup gate awaits this directly. */
@@ -2202,8 +2204,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     }
                     is com.jobradar.app.data.DiscoveryResult.Failure -> { failureError = result.error }
                 }
-                // Only fall back to the tenant feed when there is no explicit search.
-                if (fetched.isEmpty() && searchBlank) {
+                val noFiltersActive = searchBlank &&
+                    snapshot.selectedCountry.isBlank() &&
+                    snapshot.selectedCity.isBlank() &&
+                    snapshot.workModeFilter.isEmpty() &&
+                    snapshot.employmentTypeFilter.isEmpty() &&
+                    !snapshot.closingSoonOnly
+                // Only fall back to the tenant feed when there is no explicit search
+                // and no country/city/work-mode/employment/closing-soon filter is active.
+                if (fetched.isEmpty() && noFiltersActive) {
                     when (val feed = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
                         is com.jobradar.app.data.DiscoveryResult.Success ->
                             if (feed.listings.isNotEmpty()) {
@@ -2335,13 +2344,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     /** Country/city chosen from the dynamic backend lists; both may be blank. */
     fun setLocationFilter(country: String, city: String) {
-        update {
-            it.copy(
-                selectedCountry = country.trim().uppercase(),
-                selectedCity = city.trim(),
-                message = listOf(city, country).filter { part -> part.isNotBlank() }
-                    .joinToString(", ")
-                    .ifBlank { "Worldwide" },
+        update { current ->
+            refreshFeed(
+                current.copy(
+                    selectedCountry = country.trim().uppercase(),
+                    selectedCity = city.trim(),
+                    liveListings = emptyList(),
+                    jobOffset = 0,
+                    hasMoreJobs = false,
+                    message = listOf(city, country).filter { part -> part.isNotBlank() }
+                        .joinToString(", ")
+                        .ifBlank { "Worldwide" },
+                ),
             )
         }
         refreshLiveFeed(append = false)
@@ -2349,11 +2363,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun clearLocationFilter() {
         update { current ->
-            current.copy(
-                selectedCountry = "",
-                selectedCity = "",
-                workModeFilter = current.workModeFilter - "remote",
-                message = "Worldwide",
+            refreshFeed(
+                current.copy(
+                    selectedCountry = "",
+                    selectedCity = "",
+                    workModeFilter = current.workModeFilter - "remote",
+                    liveListings = emptyList(),
+                    jobOffset = 0,
+                    hasMoreJobs = false,
+                    message = "Worldwide",
+                ),
             )
         }
         refreshLiveFeed(append = false)
@@ -2362,9 +2381,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setRemoteOnly(enabled: Boolean) {
         update { current ->
             val updated = if (enabled) current.workModeFilter + "remote" else current.workModeFilter - "remote"
-            current.copy(
-                workModeFilter = updated,
-                message = if (enabled) "Remote" else "Worldwide",
+            refreshFeed(
+                current.copy(
+                    workModeFilter = updated,
+                    liveListings = emptyList(),
+                    jobOffset = 0,
+                    hasMoreJobs = false,
+                    message = if (enabled) "Remote" else "Worldwide",
+                ),
             )
         }
         refreshLiveFeed(append = false)

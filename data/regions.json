@@ -48,7 +48,8 @@
     "SG": ["indeed", "linkedin"],
     "JP": ["indeed", "linkedin"],
     "BR": ["indeed", "linkedin"],
-    "ZA": ["indeed", "linkedin"]
+    "ZA": ["indeed", "linkedin"],
+    "QA": ["bayt", "indeed", "linkedin"]
   },
   "jobspy_country_indeed": {
     "US": "USA",
@@ -60,7 +61,27 @@
     "DE": "Germany",
     "BR": "Brazil",
     "SG": "Singapore",
-    "ZA": "South Africa"
+    "ZA": "South Africa",
+    "QA": "Qatar",
+    "AE": "United Arab Emirates",
+    "SA": "Saudi Arabia",
+    "KW": "Kuwait",
+    "BH": "Bahrain",
+    "OM": "Oman",
+    "EG": "Egypt",
+    "JO": "Jordan",
+    "TR": "Turkey",
+    "PK": "Pakistan",
+    "JP": "Japan",
+    "MX": "Mexico",
+    "ES": "Spain",
+    "IT": "Italy",
+    "NL": "Netherlands",
+    "SE": "Sweden",
+    "CH": "Switzerland",
+    "PL": "Poland",
+    "NG": "Nigeria",
+    "KE": "Kenya"
   },
   "jobspy_delay_seconds": 2
 }

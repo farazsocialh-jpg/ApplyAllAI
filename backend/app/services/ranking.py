@@ -444,8 +444,17 @@ def rank_search_results(
             continue
         if wanted_types and employment_type not in wanted_types and employment_type != "unknown":
             continue
-        if wanted_country and job_country and job_country != wanted_country:
-            continue
+        if wanted_country:
+            from .job_index import country_name_for
+
+            wanted_cname = country_name_for(wanted_country).strip().lower()
+            job_cname = str(job.get("country_name") or "").strip().lower()
+            job_loc_low = str(job.get("location_text") or "").lower()
+            if job_country:
+                if job_country != wanted_country:
+                    continue
+            elif not (wanted_cname and (job_cname == wanted_cname or wanted_cname in job_loc_low)):
+                continue
         job_city = str(job.get("city_name") or "").strip().lower()
         job_location_text = str(job.get("location_text") or "").lower()
         if wanted_city:
