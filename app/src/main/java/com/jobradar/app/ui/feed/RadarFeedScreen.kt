@@ -281,10 +281,15 @@ fun RadarFeedScreen(
                     Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val isRemote = "remote" in state.workModeFilter
                     val place = when {
+                        state.selectedCity.isNotBlank() && state.selectedCountry.isNotBlank() && isRemote ->
+                            "Remote · ${state.selectedCity}, ${state.selectedCountry}"
                         state.selectedCity.isNotBlank() && state.selectedCountry.isNotBlank() ->
                             "${state.selectedCity}, ${state.selectedCountry}"
+                        state.selectedCountry.isNotBlank() && isRemote -> "Remote · ${state.selectedCountry}"
                         state.selectedCountry.isNotBlank() -> state.selectedCountry
+                        isRemote -> "Remote"
                         else -> "Worldwide"
                     }
                     Text(
@@ -497,10 +502,9 @@ fun RadarFeedScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Location", style = MaterialTheme.typography.titleLarge)
-                LaunchedEffect(showLocation, countryQuery) {
-                    if (showLocation) {
-                        kotlinx.coroutines.delay(250L)
-                        vm.loadGeoCountries(countryQuery)
+                LaunchedEffect(showLocation) {
+                    if (showLocation && state.geoCountries.isEmpty()) {
+                        vm.loadGeoCountries("")
                     }
                 }
                 LaunchedEffect(showLocation, state.selectedCountry, cityQuery) {
@@ -511,12 +515,20 @@ fun RadarFeedScreen(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = state.selectedCountry.isBlank() && state.selectedCity.isBlank(),
+                        selected = state.selectedCountry.isBlank() && state.selectedCity.isBlank() && "remote" !in state.workModeFilter,
                         onClick = {
                             vm.clearLocationFilter()
                             showLocation = false
                         },
-                        label = { Text("Worldwide / Remote") },
+                        label = { Text("Worldwide") },
+                    )
+                    FilterChip(
+                        selected = "remote" in state.workModeFilter,
+                        onClick = {
+                            vm.setRemoteOnly("remote" !in state.workModeFilter)
+                            showLocation = false
+                        },
+                        label = { Text("Remote") },
                     )
                 }
                 Text("Country", style = MaterialTheme.typography.titleSmall)

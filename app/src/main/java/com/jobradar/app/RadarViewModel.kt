@@ -2219,12 +2219,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
             }
             update { current ->
-                val merged = if (fetched.isEmpty()) {
-                    if (append) current.liveListings else emptyList()
-                } else if (append) {
-                    (current.liveListings + fetched).distinctBy { it.id }
-                } else {
-                    fetched.distinctBy { it.id }
+                val merged = when {
+                    fetched.isEmpty() && (append || failureError != null) -> current.liveListings
+                    fetched.isEmpty() -> emptyList()
+                    append -> (current.liveListings + fetched).distinctBy { it.id }
+                    else -> fetched.distinctBy { it.id }
                 }
                 val newOffset = if (fetched.isEmpty()) current.jobOffset else if (append) current.jobOffset + fetched.size else fetched.size
                 refreshFeed(
@@ -2349,7 +2348,25 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun clearLocationFilter() {
-        update { it.copy(selectedCountry = "", selectedCity = "", message = "Worldwide") }
+        update { current ->
+            current.copy(
+                selectedCountry = "",
+                selectedCity = "",
+                workModeFilter = current.workModeFilter - "remote",
+                message = "Worldwide",
+            )
+        }
+        refreshLiveFeed(append = false)
+    }
+
+    fun setRemoteOnly(enabled: Boolean) {
+        update { current ->
+            val updated = if (enabled) current.workModeFilter + "remote" else current.workModeFilter - "remote"
+            current.copy(
+                workModeFilter = updated,
+                message = if (enabled) "Remote" else "Worldwide",
+            )
+        }
         refreshLiveFeed(append = false)
     }
 
@@ -2359,11 +2376,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     /** Load the dynamic country list (GeoNames + live catalog). */
     fun loadGeoCountries(query: String = "") {
         geoCountriesJob?.cancel()
-        update { it.copy(geoLoading = true) }
+        if (state.geoCountries.isEmpty()) {
+            update { it.copy(geoLoading = true) }
+        }
         geoCountriesJob = viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             val rows = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, query, allowHttp)
-            update { it.copy(geoCountries = rows, geoLoading = false) }
+            update { current ->
+                current.copy(
+                    geoCountries = if (rows.isNotEmpty()) rows else current.geoCountries,
+                    geoLoading = false,
+                )
+            }
         }
     }
 

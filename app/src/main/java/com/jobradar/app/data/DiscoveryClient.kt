@@ -333,26 +333,47 @@ object DiscoveryClient {
         } ?: emptyList()
     }
 
-    private fun getJson(url: URL, preferences: SharedPreferences): JsonObject? = runCatching {
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 12_000
-            useCaches = false
-            instanceFollowRedirects = false
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "APPLYALLAI/0.3 geo")
-            val token = CvImportClient.authToken(preferences)
-            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+    private suspend fun getJson(url: URL, preferences: SharedPreferences): JsonObject? {
+        val token = CvImportClient.authToken(preferences)
+        var attempt = 0
+        while (true) {
+            attempt++
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 25_000
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 geo")
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+                    return Json.parseToJsonElement(body).jsonObject
+                }
+                if (code in listOf(502, 503, 504) && attempt == 1) {
+                    connection.disconnect()
+                    kotlinx.coroutines.delay(2_000L)
+                    continue
+                }
+                return null
+            } catch (e: java.net.SocketTimeoutException) {
+                if (attempt == 1) {
+                    connection.disconnect()
+                    kotlinx.coroutines.delay(2_000L)
+                    continue
+                }
+                return null
+            } catch (_: Exception) {
+                return null
+            } finally {
+                connection.disconnect()
+            }
         }
-        try {
-            if (connection.responseCode !in 200..299) return@runCatching null
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            Json.parseToJsonElement(body).jsonObject
-        } finally {
-            connection.disconnect()
-        }
-    }.getOrNull()
+    }
 
     /**
      * On-device fallback used when the backend is unreachable: the zero-key

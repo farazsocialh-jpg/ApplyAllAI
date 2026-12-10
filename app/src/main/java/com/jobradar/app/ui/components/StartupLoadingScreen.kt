@@ -152,7 +152,12 @@ private fun StartupChecklistCard(
                 offlineFallback = startup.hasOfflineFallback,
             )
             StartupStepRow("Loading filters & locations...", "Filters & locations loaded", startup.filtersStatus)
-            StartupStepRow("Fetching job listings...", "Job listings ready", startup.listingsStatus)
+            StartupStepRow(
+                "Fetching job listings...",
+                "Job listings ready",
+                startup.listingsStatus,
+                offlineFallback = startup.hasOfflineFallback,
+            )
 
             if (startup.errorMessage != null && !startup.hasOfflineFallback) {
                 Text(
