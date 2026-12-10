@@ -64,6 +64,8 @@ data class ListingCacheEntity(
     val employer: String,
     val location: String,
     val remote: Boolean,
+    /** Parsed work mode, kept so hybrid/onsite filters survive a cold start. */
+    val workMode: String = "unknown",
     val employmentType: String,
     val salaryMin: Int? = null,
     val salaryMax: Int? = null,
@@ -89,6 +91,7 @@ data class ListingCacheEntity(
         employer = employer,
         location = location,
         remote = remote,
+        workMode = workMode,
         employmentType = employmentType,
         salaryMin = salaryMin,
         salaryMax = salaryMax,
@@ -118,6 +121,7 @@ data class ListingCacheEntity(
             employer = l.employer,
             location = l.location,
             remote = l.remote,
+            workMode = l.workMode,
             employmentType = l.employmentType,
             salaryMin = l.salaryMin,
             salaryMax = l.salaryMax,
@@ -166,7 +170,7 @@ interface ListingCacheDao {
         InboxSignalEntity::class,
         ListingCacheEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -385,13 +389,26 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        /** v7 stores the parsed work mode on cached listings. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN workMode TEXT NOT NULL DEFAULT 'unknown'"
+                )
+                // Recover what the old rows can still tell us.
+                database.execSQL(
+                    "UPDATE listing_cache SET workMode = 'remote' WHERE remote = 1"
+                )
+            }
+        }
+
         fun build(context: Context): RadarDatabase {
             val app = context.applicationContext
             System.loadLibrary("sqlcipher")
             val passphrase = DbKeyStore.passphrase(app)
             val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
             val builder = Room.databaseBuilder(app, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             if (encryptionReady) {
                 builder.openHelperFactory(
                     SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)),
