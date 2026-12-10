@@ -57,8 +57,10 @@ HF_SEARCH_TIMEOUT_SECONDS = 12.0
 #: used to load every row, including description/raw JSON, on a 512 MB box.
 INDEX_QUERY_LIMIT = 200
 
-#: Maximum HF partition scans per request (4 categories x countries, capped).
-HF_MAX_PARTITION_SCANS = 4
+#: Maximum HF partition scans per request.  Each partition is one httpfs
+#: query that buffers its own parquet pages, so two is the safe ceiling for a
+#: 512 MB box; the loop stops early once enough rows are collected.
+HF_MAX_PARTITION_SCANS = 2
 HF_CATEGORIES = ("it_software", "data_ai", "operations_ngo", "general")
 #: Only these indexed columns are read; never ``SELECT *`` from the parquet.
 HF_INDEX_COLUMNS = (
@@ -192,6 +194,9 @@ class JobSearchRequest(BaseModel):
 
 def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
     data = dict(job)
+    # ``raw`` holds the full source payload (HTML, duplicated text) and no
+    # client reads it; sending it on every listing dominates the response.
+    data.pop("raw", None)
     description = data.get("description")
     if isinstance(description, str) and len(description) > 12_000:
         data["description"] = description[:12_000]
@@ -244,6 +249,11 @@ def search_jobs(
     """Run the full multi-engine search and return the API payload."""
     index = index if index is not None else get_job_index()
     query_text = request.effective_search_text()
+    # Only the typed query goes to the lexical index filter.  ``query_text``
+    # also holds roles + skills, and ``plainto_tsquery`` needs every one of
+    # those words in one posting, which emptied the local index in Matched
+    # mode.  Roles and skills are scored by ``ranking`` instead.
+    index_query = (request.query or "").strip()
     all_jobs = request.all_jobs_mode()
 
     # Redis/in-memory cache keyed on filters + pagination cursor.
@@ -274,7 +284,7 @@ def search_jobs(
 
     candidates = _query_index(
         index,
-        query_text,
+        index_query,
         work_modes=request.work_modes,
         employment_types=request.employment_types,
         country=request.country,
@@ -327,7 +337,7 @@ def search_jobs(
                 logger.warning("live_upsert_failed error=%s", type(exc).__name__)
             candidates = _query_index(
                 index,
-                query_text,
+                index_query,
                 work_modes=request.work_modes,
                 employment_types=request.employment_types,
                 country=request.country,
@@ -408,25 +418,37 @@ def search_jobs(
             ]
             if request.country is None:
                 partitions.extend((c, cat) for c in ("US", "GB") for cat in HF_CATEGORIES)
-            # One query for the capped partition set: no per-partition parquet
-            # setup, no repeated httpfs handshakes, one bounded result batch.
-            partitions = partitions[:HF_MAX_PARTITION_SCANS]
-            try:
-                rows = search_hf_partitions(
-                    partitions, query=query_text or None, limit=50
-                )
-            except Exception as exc:  # noqa: BLE001 - HF search degrades to local
-                logger.warning(
-                    "hf_search_failed partitions=%s error=%s",
-                    len(partitions),
-                    type(exc).__name__,
-                )
-                return []
+            # One partition per query: four remote parquet files in a single
+            # read_parquet() pushed C++/httpfs memory over the 512 MB limit,
+            # and one missing partition failed all the others.  Each query is
+            # isolated, and the loop stops as soon as enough rows arrive.
             collected: list[NormalizedJob] = []
-            for row in rows or []:
-                job = _convert_hf_row(row)
-                if job is not None:
-                    collected.append(job)
+            try:
+                for country, category in partitions[:HF_MAX_PARTITION_SCANS]:
+                    if len(collected) >= MIN_LOCAL_MATCHES:
+                        break
+                    try:
+                        rows = search_hf_partitions(
+                            [(country, category)],
+                            query=index_query or None,
+                            limit=MIN_LOCAL_MATCHES,
+                        )
+                    except Exception as exc:  # noqa: BLE001 - skip this partition
+                        logger.warning(
+                            "hf_search_failed partition=%s/%s error=%s",
+                            country,
+                            category,
+                            type(exc).__name__,
+                        )
+                        continue
+                    for row in rows or []:
+                        job = _convert_hf_row(row)
+                        if job is not None:
+                            collected.append(job)
+            finally:
+                # DuckDB keeps its C++ allocator pages after a query; holding
+                # them idle in a 512 MB container starves the next request.
+                _reset_hf_connection()
             return collected
 
         hf_jobs = _run_single_flight(
@@ -444,7 +466,7 @@ def search_jobs(
             candidates = dedupe_jobs([*candidates, *hf_jobs])
 
     ranked = ranking.rank_search_results(
-        query=query_text,
+        query=index_query,
         roles=[] if all_jobs else request.roles,
         skills=[] if all_jobs else request.skills,
         jobs=[job.model_dump(mode="json") for job in candidates],
@@ -624,7 +646,7 @@ def _hf_connection(duckdb_mod: Any):
                 con.execute("SET home_directory='/tmp'")
                 con.execute("SET temp_directory='/tmp'")
                 con.execute(f"SET extension_directory='{_hf_extension_directory()}'")
-                con.execute("SET memory_limit = '96MB'")
+                con.execute("SET memory_limit = '64MB'")
                 con.execute("SET threads = 1")
                 con.execute("SET preserve_insertion_order = false")
             except Exception:

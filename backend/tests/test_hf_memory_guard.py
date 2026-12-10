@@ -71,7 +71,7 @@ def test_search_hf_jobs_caps_duckdb_memory_and_threads(fake_duckdb):
     job_search.search_hf_jobs("US", "data_ai", query="python", limit=5)
 
     statements = _statements(fake_duckdb)
-    assert "SET memory_limit = '96MB'" in statements
+    assert "SET memory_limit = '64MB'" in statements
     assert "SET threads = 1" in statements
     assert "SET preserve_insertion_order = false" in statements
     assert any("INSTALL httpfs" in sql for sql in statements)
@@ -103,7 +103,7 @@ def test_get_hf_job_description_uses_the_capped_connection(fake_duckdb):
 
     assert row == {"job_id": "j1", "description_text": "Full description", "description": "Full description"}
     statements = _statements(fake_duckdb)
-    assert "SET memory_limit = '96MB'" in statements
+    assert "SET memory_limit = '64MB'" in statements
     assert "SET threads = 1" in statements
     select = next(sql for sql in statements if sql.startswith("SELECT job_id, description_text"))
     assert "SELECT *" not in select
@@ -175,7 +175,7 @@ def test_live_refresh_env_disables_synchronous_feeds(monkeypatch):
     assert calls == []
 
 
-def test_hf_fan_out_is_capped_and_single_query(monkeypatch):
+def test_hf_fan_out_scans_one_partition_per_query(monkeypatch):
     calls: list[list[tuple[str, str]]] = []
 
     def fake_hf(partitions, **kwargs):
@@ -189,11 +189,50 @@ def test_hf_fan_out_is_capped_and_single_query(monkeypatch):
 
     job_search.search_jobs(_request(query=None), index=InMemoryJobIndex())
 
-    assert len(calls) == 1
-    assert 0 < len(calls[0]) <= job_search.HF_MAX_PARTITION_SCANS
+    assert 0 < len(calls) <= job_search.HF_MAX_PARTITION_SCANS
+    # One parquet file per query: never four remote files in one read_parquet.
+    assert all(len(partitions) == 1 for partitions in calls)
+
+
+def test_hf_fallback_survives_a_failing_partition_and_resets_duckdb(monkeypatch):
+    calls: list[tuple[str, str]] = []
+
+    def fake_hf(partitions, **kwargs):
+        country, category = list(partitions)[0]
+        calls.append((country, category))
+        if len(calls) == 1:
+            raise RuntimeError("HTTP 404")
+        return [
+            {
+                "job_id": "hf-1",
+                "title": "Data Engineer",
+                "company": "Acme Data",
+                "apply_url": "https://example.com/jobs/hf-1",
+                "posted_at": "2026-12-01T00:00:00+00:00",
+            }
+        ]
+
+    monkeypatch.setattr(job_search, "search_hf_partitions", fake_hf)
+    monkeypatch.setattr(job_search, "fetch_public_feeds", lambda *a, **k: ([], []))
+    monkeypatch.setattr(job_search, "sync_ats", lambda *a, **k: ([], []))
+    monkeypatch.setenv("JOB_SEARCH_LIVE_REFRESH", "0")
+    leaked = _FakeConnection()
+    monkeypatch.setattr(job_search, "_HF_CONN", leaked)
+
+    result = job_search.search_jobs(
+        _request(roles=[], skills=[], query="data engineer"), index=InMemoryJobIndex()
+    )
+
+    assert len(calls) == 2  # first partition failed, second one answered
+    assert len(calls) <= job_search.HF_MAX_PARTITION_SCANS
+    assert [item["title"] for item in result["listings"]] == ["Data Engineer"]
+    # The idle DuckDB connection is closed so its C++ pages leave the process.
+    assert leaked.closed is True
+    assert job_search._HF_CONN is None
 
 
 def test_multi_partition_search_is_one_union_query(fake_duckdb):
+    # search_hf_partitions() still accepts a list; the caller now passes one.
     job_search.search_hf_partitions(
         [("GLOBAL_REMOTE", "it_software"), ("US", "data_ai")], limit=50
     )

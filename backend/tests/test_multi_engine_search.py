@@ -375,7 +375,13 @@ def test_search_endpoint_get_form(client):
         headers=_headers(),
     )
     assert response.status_code == 200, response.text
-    assert response.json()["total"] == 12
+    body = response.json()
+    # The GET form maps onto the same request as the POST body.  Roles and
+    # skills now rank the catalog instead of filtering it with plainto_tsquery,
+    # so the page is ranked rather than reduced to the old AND-matched subset.
+    assert body["total"] > 0
+    assert len(body["listings"]) == 5
+    assert body["limit"] == 5
 
 
 def test_search_requires_auth(client, monkeypatch):
