@@ -1,0 +1,56 @@
+package com.jobradar.core.jobs
+
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class JobDescriptionFormatterTest {
+
+    private val greenhouse = """
+        &lt;p&gt;We are looking for a Senior Data Engineer to build our next-generation analytics platform.&lt;/p&gt;
+        &lt;p&gt;What you'll do:&lt;/p&gt;
+        &lt;ul&gt;
+          &lt;li&gt;Design and maintain ETL pipelines in Python and SQL.&lt;/li&gt;
+          &lt;li&gt;Partner with analysts on Power BI dashboards.&lt;/li&gt;
+        &lt;/ul&gt;
+        &lt;p&gt;What we look for:&lt;/p&gt;
+        &lt;ul&gt;
+          &lt;li&gt;5+ years experience with Spark and Databricks.&lt;/li&gt;
+          &lt;li&gt;Familiarity with NetSuite and Salesforce.&lt;/li&gt;
+        &lt;/ul&gt;
+        &lt;div class="pay-range"&gt;Salary: $165,000 – $210,000 / yr&lt;/div&gt;
+        &lt;p&gt;About Acme: We build tools for modern finance teams.&lt;/p&gt;
+        &lt;p&gt;Equal Employment Opportunity: Acme is an equal opportunity employer.&lt;/p&gt;
+    """.trimIndent()
+
+    @Test
+    fun `decodes double escaped html with no raw tags`() {
+        val parsed = JobDescriptionFormatter.parse(greenhouse)
+        val all = listOf(parsed.roleSummary) + parsed.responsibilities + parsed.requirements +
+            parsed.companyInfo + parsed.legalAndEeo + parsed.additionalSections.flatMap { it.paragraphs + it.bullets }
+        val joined = all.joinToString(" ")
+        assertTrue("raw tags remain: $joined", !Regex("<[^>]+>").containsMatchIn(joined))
+        assertTrue(parsed.responsibilities.any { it.contains("ETL") })
+        assertTrue(parsed.requirements.any { it.contains("Spark") || it.contains("Databricks") })
+        assertTrue("comp=${parsed.compensation}", parsed.compensation != null && parsed.compensation!!.contains("165,000"))
+        assertTrue(parsed.companyInfo.any { it.contains("finance") || it.contains("tools") })
+        assertTrue(parsed.legalAndEeo.any { it.contains("Equal") || it.contains("equal") })
+    }
+
+    @Test
+    fun `skill gap finds matched and missing skills`() {
+        val jobSkills = JobSkillExtractor.extractJobSkills("Senior Data Engineer", greenhouse, emptyList())
+        val profile = listOf("Python", "SQL", "Power BI")
+        val gap = SkillGapAnalyzer.analyze(greenhouse, jobSkills, profile, true)
+        assertTrue(gap.matchedSkills.any { it.equals("Python", ignoreCase = true) })
+        assertTrue(gap.gapSkills.any { it.equals("Spark", ignoreCase = true) || it.equals("Databricks", ignoreCase = true) })
+        assertTrue(gap.recommendation.isNotBlank())
+    }
+
+    @Test
+    fun `no profile shows upload prompt`() {
+        val jobSkills = JobSkillExtractor.extractJobSkills("Senior Data Engineer", greenhouse, emptyList())
+        val gap = SkillGapAnalyzer.analyze(greenhouse, jobSkills, emptyList(), false)
+        assertTrue(gap.recommendation.contains("Upload your CV"))
+        assertTrue(!gap.hasUserProfile)
+    }
+}

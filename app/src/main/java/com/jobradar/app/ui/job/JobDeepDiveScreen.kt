@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
@@ -66,15 +68,22 @@ import com.jobradar.app.ui.feed.MatchScoreBadge
 import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.TrustPill
 import com.jobradar.app.ui.feed.postedLabel
+import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.core.insidetrack.OrgChart
 import com.jobradar.core.jobs.DescriptionBlock
 import com.jobradar.core.jobs.JobDescription
+import com.jobradar.core.jobs.JobDescriptionFormatter
+import com.jobradar.core.jobs.JobGapAnalysis
+import com.jobradar.core.jobs.JobSkillExtractor
+import com.jobradar.core.jobs.SkillGapAnalyzer
 import com.jobradar.core.match.MatchBreakdown
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JobDeepDiveScreen(
     ranked: RankedListing,
@@ -202,20 +211,52 @@ fun JobDeepDiveScreen(
                     MatchDnaStrip(ranked.dna)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Your fit breakdown", style = MaterialTheme.typography.titleSmall)
-                    val matchedSkills = ranked.skillHits.ifEmpty { listing.skills.take(6) }
-                    val gapSkills = listing.skills.filter { skill ->
-                        matchedSkills.none { it.equals(skill, ignoreCase = true) }
-                    }.take(6)
+                    val hasProfile = state.profile != null
+                    val profileSkills = (state.profile?.skills.orEmpty()) +
+                        (state.review.skills.split(',').map { it.trim() }.filter { it.isNotBlank() }) +
+                        (state.review.extraSkills.split(',').map { it.trim() }.filter { it.isNotBlank() })
+                    val jobSkills = JobSkillExtractor.extractJobSkills(listing.title, listing.description, listing.skills)
+                    val gapAnalysis = SkillGapAnalyzer.analyze(listing.description, jobSkills, profileSkills, hasProfile)
                     Text("Matched", style = MaterialTheme.typography.labelSmall, color = extras.success)
-                    Text(
-                        matchedSkills.take(8).joinToString(" · ").ifBlank { "No skill overlap recorded yet." },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    if (gapAnalysis.matchedSkills.isEmpty()) {
+                        Text(
+                            if (gapAnalysis.hasUserProfile) "No skill overlap recorded yet."
+                            else "Upload your CV in Tailor CV to unlock personalized skill gaps",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            gapAnalysis.matchedSkills.take(12).forEach { skill ->
+                                Box(
+                                    Modifier
+                                        .background(SignalLime.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = DeepMoss) }
+                            }
+                        }
+                    }
                     Text("Gap", style = MaterialTheme.typography.labelSmall, color = extras.warning)
-                    Text(
-                        gapSkills.joinToString(" · ").ifBlank { "No gap skills detected." },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    if (gapAnalysis.gapSkills.isEmpty()) {
+                        Text(
+                            if (gapAnalysis.hasUserProfile) "No gap skills detected."
+                            else "Upload your CV in Tailor CV to unlock personalized skill gaps",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            gapAnalysis.gapSkills.take(12).forEach { skill ->
+                                Box(
+                                    Modifier
+                                        .background(extras.warningBg, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = extras.warning) }
+                            }
+                        }
+                    }
+                    Text(gapAnalysis.recommendation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    gapAnalysis.experienceNote?.let { note ->
+                        Text(note, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     BreakdownRow("Skill overlap (ESCO labels)", ranked.score.breakdown.skill)
                     BreakdownRow("Rerank (local proxy)", ranked.score.breakdown.rerank)
@@ -261,23 +302,91 @@ fun JobDeepDiveScreen(
                     }
                 }
 
+                val parsedDescription = remember(listing.description) { JobDescriptionFormatter.parse(listing.description) }
+                var showMore by remember(listing.id) { mutableStateOf(false) }
                 SectionCard {
-                    Text("The role", style = MaterialTheme.typography.titleMedium)
-                    JobDescriptionBody(listing.description)
-                    Text(
-                        listing.skills.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        listing.salaryMin?.let { min ->
-                            val code = state.onboarding.currency.ifBlank { "USD" }.uppercase()
-                            val max = listing.salaryMax ?: min
-                            // ISO 4217 display normalization (no locale guesswork).
-                            "$code ${"%,d".format(min)}–${"%,d".format(max)}"
-                        } ?: "Salary not published",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Role Highlights", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        parsedDescription.compensation?.let { comp ->
+                            Box(
+                                Modifier
+                                    .background(SignalLime.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            ) { Text(comp, style = MaterialTheme.typography.labelSmall, color = DeepMoss) }
+                        }
+                    }
+                    if (parsedDescription.roleSummary.isNotBlank()) {
+                        Text("Overview", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            parsedDescription.roleSummary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 4,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (parsedDescription.responsibilities.isNotEmpty()) {
+                        Text("Key Responsibilities", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        parsedDescription.responsibilities.take(4).forEach { bullet ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("•", style = MaterialTheme.typography.bodyMedium)
+                                Text(bullet, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    if (parsedDescription.requirements.isNotEmpty()) {
+                        Text("Key Requirements", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        parsedDescription.requirements.take(4).forEach { bullet ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("•", style = MaterialTheme.typography.bodyMedium)
+                                Text(bullet, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    TextButton(onClick = { showMore = !showMore }) {
+                        Text(if (showMore) "Hide full breakdown ▴" else "See more (full breakdown, company & legal) ▾")
+                    }
+                    if (showMore) {
+                        if (parsedDescription.responsibilities.size > 4) {
+                            Text("More Responsibilities", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            parsedDescription.responsibilities.drop(4).forEach { bullet ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("•", style = MaterialTheme.typography.bodyMedium)
+                                    Text(bullet, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                        if (parsedDescription.requirements.size > 4) {
+                            Text("More Requirements", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            parsedDescription.requirements.drop(4).forEach { bullet ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("•", style = MaterialTheme.typography.bodyMedium)
+                                    Text(bullet, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                        if (parsedDescription.companyInfo.isNotEmpty()) {
+                            Text("About Company", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            parsedDescription.companyInfo.forEach { p ->
+                                Text(p, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        parsedDescription.additionalSections.forEach { section ->
+                            Text(section.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            section.paragraphs.forEach { p -> Text(p, style = MaterialTheme.typography.bodyMedium) }
+                            section.bullets.forEach { b ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("•", style = MaterialTheme.typography.bodyMedium)
+                                    Text(b, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                        if (parsedDescription.legalAndEeo.isNotEmpty()) {
+                            Text("Legal / EEO", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            parsedDescription.legalAndEeo.forEach { p ->
+                                Text(p, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
                 }
 
                 SectionCard {
@@ -351,64 +460,15 @@ fun JobDeepDiveScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val draft = state.drafts[listing.id]
-                    OutlinedButton(
-                        onClick = {
-                            if (draft != null) vm.reviewDraft(listing.id) else vm.openSniper()
-                        },
-                        enabled = state.profile != null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            if (draft != null) "Review Draft CV & Cover Letter"
-                            else "Tailor CV & Cover Letter for This Role",
-                        )
-                    }
+                val check = state.urlCheck
+                if (check != null) {
                     Text(
-                        "Opens the Inline Sniper Review sheet over this screen. No tab switching; " +
-                            "the Master CV is never mutated.",
+                        if (check.ok) "Link revalidated (${check.detail})" else "Pre-apply check failed: ${check.detail}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = extras.muted,
-                    )
-                    Button(
-                        onClick = { vm.checkApplyLink() },
-                        enabled = !state.applyInFlight,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            when {
-                                state.applyInFlight -> "Revalidating link…"
-                                state.urlCheck?.ok == false -> "Link unavailable · retry"
-                                else -> "Apply Direct"
-                            },
-                        )
-                    }
-                    val check = state.urlCheck
-                    if (check != null) {
-                        Text(
-                            if (check.ok) "Link revalidated (${check.detail})" else "Pre-apply check failed: ${check.detail}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (check.ok) extras.success else extras.danger,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(
-                            onClick = { vm.toggleSave(listing.id) },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (listing.id in state.saved) "Saved" else "Save") }
-                        OutlinedButton(
-                            onClick = { vm.requestDismiss(listing.id) },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Dismiss") }
-                    }
-                    Text(
-                        "Apply Direct revalidates the URL, then opens it in a Chrome Custom Tab. " +
-                            "Returning asks whether you completed the application.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extras.muted,
+                        color = if (check.ok) extras.success else extras.danger,
                     )
                 }
+
             }
 
             // Sticky bottom bar: track the role or start tailoring from any scroll position.
@@ -424,6 +484,11 @@ fun JobDeepDiveScreen(
                     onClick = { vm.toggleSave(listing.id) },
                     modifier = Modifier.weight(1f),
                 ) { Text(if (listing.id in state.saved) "Tracked" else "Track") }
+                OutlinedButton(
+                    onClick = { vm.checkApplyLink() },
+                    enabled = !state.applyInFlight,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (state.applyInFlight) "Checking…" else "Apply") }
                 Button(
                     onClick = {
                         val draft = state.drafts[listing.id]
@@ -435,7 +500,7 @@ fun JobDeepDiveScreen(
                         containerColor = com.jobradar.app.ui.theme.SignalLime,
                         contentColor = com.jobradar.app.ui.theme.MatteInk,
                     ),
-                ) { Text("Tailor CV & Cover Letter") }
+                ) { Text("Tailor CV") }
             }
         }
     }

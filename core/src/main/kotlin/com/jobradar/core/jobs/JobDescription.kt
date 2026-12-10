@@ -15,11 +15,22 @@ sealed interface DescriptionBlock {
 }
 
 data class ParsedJobDescription(
-    val body: List<DescriptionBlock>,
+    val body: List<DescriptionBlock> = emptyList(),
     /** Trailing equal-opportunity boilerplate, collapsed behind a toggle. */
     val eeo: List<DescriptionBlock>? = null,
+    // Structured sections produced by JobDescriptionFormatter.
+    val roleSummary: String = "",
+    val responsibilities: List<String> = emptyList(),
+    val requirements: List<String> = emptyList(),
+    val compensation: String? = null,
+    val companyInfo: List<String> = emptyList(),
+    val legalAndEeo: List<String> = emptyList(),
+    val additionalSections: List<NamedSection> = emptyList(),
 ) {
-    val isEmpty: Boolean get() = body.isEmpty() && eeo.isNullOrEmpty()
+    val isEmpty: Boolean get() =
+        body.isEmpty() && eeo.isNullOrEmpty() && roleSummary.isBlank() &&
+            responsibilities.isEmpty() && requirements.isEmpty() && compensation == null &&
+            companyInfo.isEmpty() && legalAndEeo.isEmpty() && additionalSections.isEmpty()
 }
 
 object JobDescription {
@@ -32,11 +43,12 @@ object JobDescription {
         "^(about( us| the (role|team|company|position|job))?|the role|role overview|" +
             "responsibilities|what you.?ll do|what you will do|key responsibilities|" +
             "requirements|qualifications|minimum qualifications|preferred qualifications|" +
-            "nice to have|who you are|what we.?re looking for|skills( and experience)?|" +
+            "nice to have|who you are|what we.?re looking for|what we look for|skills( and experience)?|" +
             "experience|benefits( and perks)?|perks|compensation|" +
             "why (join us|apply|work (with|for) us)|how to apply|about you|the team|" +
             "your impact|equal employment opportunity|equal opportunity( employer)?|" +
-            "eeo( statement| notice)?|affirmative action)\\s*:?$",
+            "eeo( statement| notice)?|affirmative action|about( [A-Za-z]+)?|" +
+            "compensation|benefits)\\s*:?$",
         RegexOption.IGNORE_CASE,
     )
 
@@ -74,12 +86,26 @@ object JobDescription {
         }
 
         for (rawLine in raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
-            val line = rawLine.replace(Regex("[\\t\\u00a0\\u200b]+"), " ")
+            var line = rawLine.replace(Regex("[\\t\\u00a0\\u200b]+"), " ")
                 .replace(Regex(" {2,}"), " ")
                 .trim()
             if (line.isEmpty()) {
                 flush()
                 continue
+            }
+            // Split inline headings such as "About Acme: We build...".
+            val colonIdx = line.indexOf(':')
+            if (colonIdx in 1..40) {
+                val head = line.substring(0, colonIdx).trim()
+                val rest = line.substring(colonIdx + 1).trim()
+                if (rest.isNotEmpty() &&
+                    (knownHeading.matches(head.trimEnd(':')) ||
+                        (head.split(' ').size <= 4 && head.length <= 32 && !head.contains('.')))) {
+                    flush()
+                    blocks += DescriptionBlock.Heading(head.trimEnd(':'))
+                    line = rest
+                    if (line.isEmpty()) continue
+                }
             }
             val mdHeading = markdownHeading.matchEntire(line)
             if (mdHeading != null) {
@@ -114,8 +140,11 @@ object JobDescription {
 
     private fun looksLikeHeading(line: String): Boolean {
         if (line.length > 72) return false
-        val trimmed = line.trimEnd(':')
+        val trimmed = line.trimEnd(':').trim()
         if (knownHeading.matches(trimmed)) return true
+        // Short lines that end with a colon are almost always sub-headings in ATS text.
+        if (line.trim().endsWith(':') && line.trim().length <= 60 &&
+            line.trim().split(' ').size <= 8) return true
         val words = trimmed.split(' ').filter { it.isNotBlank() }
         if (words.size > 8) return false
         val letters = line.filter { it.isLetter() }
