@@ -2,10 +2,9 @@
 """Rasterise the ApplyAllAI launcher mark into every Android/Play PNG.
 
 The geometry is shared with the adaptive-icon vectors in
-``app/src/main/res/drawable/ic_launcher_foreground.xml`` so every surface shows
-the same mark: a bold alabaster "A" with a signal-lime launch arrow nested in
-its lower opening and a lime AI spark beside the apex. Coordinates below are in
-the 108x108 adaptive viewport.
+``app/src/main/res/drawable/ic_launcher_foreground.xml``: a bold alabaster "A"
+with a signal-lime upward launch arrow nested in its lower opening and a
+signal-lime 4-point AI spark in the upper-right.
 
 Design tokens
   background  Matte Carbon   #111113
@@ -32,20 +31,42 @@ SIGNAL_LIME = (0xA3, 0xE6, 0x35, 255)
 VIEWPORT = 108.0
 SUPERSAMPLE = 8
 
-# "A": apex at top, two legs to the baseline.
-A_LEGS = [(37.0, 78.0), (54.0, 30.0), (71.0, 78.0)]
-A_LEGS_STROKE = 8.0
-A_CROSSBAR = [(46.0, 62.0), (62.0, 62.0)]
-A_CROSSBAR_STROKE = 6.5
-# Launch arrow nested in the lower opening of the "A".
-ARROW_STEM = [(54.0, 77.0), (54.0, 67.0)]
-ARROW_HEAD = [(49.5, 72.0), (54.0, 67.0), (58.5, 72.0)]
-ARROW_STROKE = 3.4
-# Four-point AI spark in the upper-right negative space.
-SPARK = [
-    (80.0, 27.0), (81.8, 32.2), (87.0, 34.0), (81.8, 35.8),
-    (80.0, 41.0), (78.2, 35.8), (73.0, 34.0), (78.2, 32.2),
+# Bold geometric "A" (fill).
+A_PATH = [(50.0, 26.0), (58.0, 26.0), (78.0, 80.0), (68.0, 80.0),
+          (54.0, 41.0), (40.0, 80.0), (30.0, 80.0)]
+# Upward launch arrow inside lower opening (fill).
+ARROW_PATH = [(54.0, 56.0), (61.0, 67.0), (56.5, 67.0), (56.5, 78.0),
+              (51.5, 78.0), (51.5, 67.0), (47.0, 67.0)]
+# 4-point AI spark (quadratic beziers).
+SPARK_SEGMENTS = [
+    ((73.0, 25.0), (73.0, 33.0), (81.0, 33.0)),
+    ((81.0, 33.0), (73.0, 33.0), (73.0, 41.0)),
+    ((73.0, 41.0), (73.0, 33.0), (65.0, 33.0)),
+    ((65.0, 33.0), (73.0, 33.0), (73.0, 25.0)),
 ]
+
+
+def _quad(p0, ctrl, end, n=16):
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        x = (1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * ctrl[0] + t ** 2 * end[0]
+        y = (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * ctrl[1] + t ** 2 * end[1]
+        pts.append((x, y))
+    return pts
+
+
+def _spark_points():
+    pts = []
+    for p0, ctrl, end in SPARK_SEGMENTS:
+        seg = _quad(p0, ctrl, end, 16)
+        if pts:
+            seg = seg[1:]
+        pts.extend(seg)
+    return pts
+
+
+SPARK_PATH = _spark_points()
 
 
 def _scale(points, size: int):
@@ -53,21 +74,14 @@ def _scale(points, size: int):
     return [(x * factor, y * factor) for x, y in points]
 
 
-def _stroke(draw: ImageDraw.ImageDraw, points, width: float, size: int, color) -> None:
-    scaled = _scale(points, size)
-    w = max(1, round(width * size * SUPERSAMPLE / VIEWPORT))
-    draw.line(scaled, fill=color, width=w, joint="curve")
-    radius = w / 2.0
-    for x, y in (scaled[0], scaled[-1]):
-        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
+def _polygon(draw: ImageDraw.ImageDraw, points, size: int, color) -> None:
+    draw.polygon(_scale(points, size), fill=color)
 
 
 def _mark(draw: ImageDraw.ImageDraw, size: int) -> None:
-    _stroke(draw, A_LEGS, A_LEGS_STROKE, size, ALABASTER)
-    _stroke(draw, A_CROSSBAR, A_CROSSBAR_STROKE, size, ALABASTER)
-    _stroke(draw, ARROW_STEM, ARROW_STROKE, size, SIGNAL_LIME)
-    _stroke(draw, ARROW_HEAD, ARROW_STROKE, size, SIGNAL_LIME)
-    draw.polygon(_scale(SPARK, size), fill=SIGNAL_LIME)
+    _polygon(draw, A_PATH, size, ALABASTER)
+    _polygon(draw, ARROW_PATH, size, SIGNAL_LIME)
+    _polygon(draw, SPARK_PATH, size, SIGNAL_LIME)
 
 
 def render(size: int, round_icon: bool = False) -> Image.Image:

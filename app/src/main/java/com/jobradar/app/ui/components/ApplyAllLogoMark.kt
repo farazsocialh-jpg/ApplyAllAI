@@ -41,7 +41,7 @@ fun ApplyAllLogoMark(
             painter = painterResource(R.drawable.ic_launcher_foreground),
             contentDescription = "ApplyAllAI",
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize().padding(2.dp),
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }

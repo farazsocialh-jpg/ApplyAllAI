@@ -156,66 +156,66 @@ fun RadarApp(vm: RadarViewModel) {
         }
         BackHandler(enabled = state.stage == Stage.RADAR) { handlePredictiveBack() }
 
-        Surface(color = MaterialTheme.colorScheme.background) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // Material 3 predictive-back transform: scale down and
-                        // slide left as the gesture progresses.
-                        val p = backProgress
-                        scaleX = 1f - 0.08f * p
-                        scaleY = 1f - 0.08f * p
-                        translationX = -24.dp.toPx() * p
-                        alpha = 1f - 0.10f * p
-                    },
-            ) {
-                when (state.stage) {
-                    Stage.ONBOARDING -> OnboardingScreen(state, vm)
-                    Stage.RADAR -> Column(Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f)) {
-                            when (state.tab) {
-                                RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
-                                RadarTab.CV_LAB -> CvLabScreen(state, vm)
-                                RadarTab.WAR_ROOM -> com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
-                                RadarTab.INTEL -> com.jobradar.app.ui.intel.IntelScreen(state, vm)
+        // Option 2 startup gate: render the loading screen on frame 1 while
+        // bootstrapping; crossfade out to the main scaffold when it finishes.
+        Crossfade(
+            targetState = state.startup.isBootstrapping,
+            label = "startup-gate",
+        ) { bootstrapping ->
+            if (bootstrapping) {
+                StartupLoadingScreen(
+                    state = state,
+                    onRetry = vm::retryBootstrap,
+                    onContinueOffline = vm::continueOfflineFromBootstrap,
+                )
+            } else {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                // Material 3 predictive-back transform: scale down and
+                                // slide left as the gesture progresses.
+                                val p = backProgress
+                                scaleX = 1f - 0.08f * p
+                                scaleY = 1f - 0.08f * p
+                                translationX = -24.dp.toPx() * p
+                                alpha = 1f - 0.10f * p
+                            },
+                    ) {
+                        when (state.stage) {
+                            Stage.ONBOARDING -> OnboardingScreen(state, vm)
+                            Stage.RADAR -> Column(Modifier.fillMaxSize()) {
+                                Box(Modifier.weight(1f)) {
+                                    when (state.tab) {
+                                        RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
+                                        RadarTab.CV_LAB -> CvLabScreen(state, vm)
+                                        RadarTab.WAR_ROOM -> com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
+                                        RadarTab.INTEL -> com.jobradar.app.ui.intel.IntelScreen(state, vm)
+                                    }
+                                }
+                                RadarTabBar(state, vm)
                             }
                         }
-                        RadarTabBar(state, vm)
-                    }
-                }
 
-                val open = state.feed.firstOrNull { it.listing.id == state.openJobId }
-                if (open != null && state.stage == Stage.RADAR) {
-                    JobDeepDiveScreen(open, state, vm)
-                    val sniper = state.sniper
-                    if (sniper != null && sniper.jobId == open.listing.id) {
-                        SniperReviewSheet(sniper, state, vm)
-                    }
-                }
+                        val open = state.feed.firstOrNull { it.listing.id == state.openJobId }
+                        if (open != null && state.stage == Stage.RADAR) {
+                            JobDeepDiveScreen(open, state, vm)
+                            val sniper = state.sniper
+                            if (sniper != null && sniper.jobId == open.listing.id) {
+                                SniperReviewSheet(sniper, state, vm)
+                            }
+                        }
 
-                if (state.showSettings) {
-                    SettingsScreen(state, vm)
-                }
+                        if (state.showSettings) {
+                            SettingsScreen(state, vm)
+                        }
 
-                EditMasterProfileSheet(state, vm)
+                        EditMasterProfileSheet(state, vm)
 
-                SnackbarHost(
-                    hostState = snackbarHostState,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp).navigationBarsPadding(),
-                )
-
-                // Option 2 startup gate: the checklist covers the feed until the
-                // service, filters and listings are ready, then crossfades away.
-                Crossfade(
-                    targetState = state.startup.isBootstrapping,
-                    label = "startup-gate",
-                ) { bootstrapping ->
-                    if (bootstrapping) {
-                        StartupLoadingScreen(
-                            state = state,
-                            onRetry = vm::retryBootstrap,
-                            onContinueOffline = vm::continueOfflineFromBootstrap,
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp).navigationBarsPadding(),
                         )
                     }
                 }

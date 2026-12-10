@@ -93,6 +93,27 @@ class StartupGateTest {
     }
 
     @Test
+    fun `startup gate state defaults to bootstrapping synchronously`() {
+        assertTrue(StartupGateState().isBootstrapping)
+        assertTrue(RadarUiState().startup.isBootstrapping)
+    }
+
+    @Test
+    fun `offline fallback completes steps two and three without stalling`() = runBlocking {
+        val emitted = mutableListOf<StartupGateState>()
+        val result = gate(online = false, cached = true, emitted = emitted).run()
+
+        assertEquals(StartupStepStatus.FAILED, result.serviceStatus)
+        assertTrue(result.hasOfflineFallback)
+        assertEquals(StartupStepStatus.DONE, result.filtersStatus)
+        assertEquals(StartupStepStatus.DONE, result.listingsStatus)
+        assertEquals(1f, result.progress)
+        // Progress moves past the 15% service-started checkpoint to completion.
+        assertTrue(emitted.map { it.progress }.maxOrNull() == 1f)
+        assertTrue(emitted.none { it.progress == 0.15f && it === emitted.last() })
+    }
+
+    @Test
     fun `startup toasts are suppressed and real messages are kept`() {
         assertTrue(isStartupToast("Radar ready · no feed yet. Broaden radius/roles or paste a Tier 3 job URL."))
         assertTrue(isStartupToast("Job search · 12 listing(s)"))

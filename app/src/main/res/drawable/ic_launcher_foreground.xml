@@ -1,39 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  ApplyAllAI mark: bold alabaster "A" (apex 54,30 / feet 37,78 and 71,78) with a
-  signal-lime launch arrow nested in the lower opening and a lime AI spark in
-  the upper-right negative space. Every point stays inside the 66x66 adaptive
-  safe zone (21..87) so no mask clips the artwork.
--->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- Letterform: two legs and the crossbar of the "A". -->
+    <!-- Bold geometric "A" -->
     <path
-        android:pathData="M37,78 L54,30 L71,78"
-        android:strokeColor="#F5F5F7"
-        android:strokeWidth="8"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <path
-        android:pathData="M46,62 L62,62"
-        android:strokeColor="#F5F5F7"
-        android:strokeWidth="6.5"
-        android:strokeLineCap="round" />
-
-    <!-- Launch arrow inside the lower opening of the "A". -->
-    <path
-        android:pathData="M54,77 L54,67 M49.5,72 L54,67 L58.5,72"
-        android:strokeColor="#A3E635"
-        android:strokeWidth="3.4"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-
-    <!-- AI spark star beside the apex. -->
+        android:fillColor="#F5F5F7"
+        android:pathData="M50,26 L58,26 L78,80 L68,80 L54,41 L40,80 L30,80 Z" />
+    <!-- Signal Lime upward launch arrow inside lower opening -->
     <path
         android:fillColor="#A3E635"
-        android:pathData="M80,27 L81.8,32.2 L87,34 L81.8,35.8 L80,41 L78.2,35.8 L73,34 L78.2,32.2 Z" />
+        android:pathData="M54,56 L61,67 L56.5,67 L56.5,78 L51.5,78 L51.5,67 L47,67 Z" />
+    <!-- Signal Lime 4-point AI spark -->
+    <path
+        android:fillColor="#A3E635"
+        android:pathData="M73,25 Q73,33 81,33 Q73,33 73,41 Q73,33 65,33 Q73,33 73,25 Z" />
 </vector>

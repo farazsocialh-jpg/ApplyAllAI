@@ -145,11 +145,16 @@ private fun StartupChecklistCard(
                 )
             }
 
-            StartupStepRow("Waking search service...", "Search service ready", startup.serviceStatus)
+            StartupStepRow(
+                "Waking search service...",
+                "Search service ready",
+                startup.serviceStatus,
+                offlineFallback = startup.hasOfflineFallback,
+            )
             StartupStepRow("Loading filters & locations...", "Filters & locations loaded", startup.filtersStatus)
             StartupStepRow("Fetching job listings...", "Job listings ready", startup.listingsStatus)
 
-            if (startup.errorMessage != null) {
+            if (startup.errorMessage != null && !startup.hasOfflineFallback) {
                 Text(
                     startup.errorMessage,
                     style = MaterialTheme.typography.bodySmall,
@@ -167,29 +172,41 @@ private fun StartupChecklistCard(
 }
 
 @Composable
-private fun StartupStepRow(pending: String, done: String, status: StartupStepStatus) {
+private fun StartupStepRow(
+    pending: String,
+    done: String,
+    status: StartupStepStatus,
+    offlineFallback: Boolean = false,
+) {
     val extras = LocalRadarColors.current
+    val offline = status == StartupStepStatus.FAILED && offlineFallback
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-            when (status) {
-                StartupStepStatus.DONE -> Icon(
+            when {
+                offline -> Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(extras.muted.copy(alpha = 0.6f)),
+                )
+                status == StartupStepStatus.DONE -> Icon(
                     Icons.Filled.Check,
                     contentDescription = null,
                     tint = SignalLime,
                     modifier = Modifier.size(18.dp),
                 )
-                StartupStepStatus.IN_PROGRESS -> CircularProgressIndicator(
+                status == StartupStepStatus.IN_PROGRESS -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
                     color = SignalLime,
                 )
-                StartupStepStatus.FAILED -> Icon(
+                status == StartupStepStatus.FAILED -> Icon(
                     Icons.Filled.Warning,
                     contentDescription = null,
                     tint = extras.warning,
                     modifier = Modifier.size(18.dp),
                 )
-                StartupStepStatus.PENDING -> Box(
+                else -> Box(
                     Modifier
                         .size(8.dp)
                         .clip(RoundedCornerShape(999.dp))
@@ -198,9 +215,13 @@ private fun StartupStepRow(pending: String, done: String, status: StartupStepSta
             }
         }
         Text(
-            text = if (status == StartupStepStatus.DONE) done else pending,
+            text = when {
+                offline -> "Offline mode · Using saved jobs"
+                status == StartupStepStatus.DONE -> done
+                else -> pending
+            },
             style = MaterialTheme.typography.bodyMedium,
-            color = if (status == StartupStepStatus.PENDING) extras.muted else MaterialTheme.colorScheme.onSurface,
+            color = if (status == StartupStepStatus.PENDING || offline) extras.muted else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(start = 12.dp),
         )
     }

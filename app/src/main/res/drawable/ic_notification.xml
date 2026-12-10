@@ -1,32 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Status-bar small icon: pure white silhouette on a transparent background.
-  Android keeps only the alpha channel, so this stays legible in both themes.
--->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-
-    <path
-        android:pathData="M7.2,19.4 L12,4.6 L16.8,19.4"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <path
-        android:pathData="M9.2,15 L14.8,15"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.8"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M12,18.8 L12,16.4 M10.3,17.6 L12,16 L13.7,17.6"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="1.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M18.4,4.6 L19,6.4 L20.8,7 L19,7.6 L18.4,9.4 L17.8,7.6 L16,7 L17.8,6.4 Z" />
+        android:pathData="M11.111,5.778 L12.889,5.778 L17.333,17.778 L15.111,17.778 L12.0,9.111 L8.889,17.778 L6.667,17.778 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12.0,12.444 L13.556,14.889 L12.556,14.889 L12.556,17.333 L11.444,17.333 L11.444,14.889 L10.444,14.889 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M16.222,5.556 Q16.222,7.333 18.0,7.333 Q16.222,7.333 16.222,9.111 Q16.222,7.333 14.444,7.333 Q16.222,7.333 16.222,5.556 Z" />
 </vector>

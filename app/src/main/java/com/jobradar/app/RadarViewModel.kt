@@ -401,7 +401,7 @@ data class RadarUiState(
     val emailIntelEnabled: Boolean = false,
     val contactRoleFilter: String = "All",
     /** Option 2 startup gate: service, filters and first listings. */
-    val startup: StartupGateState = StartupGateState(isBootstrapping = false),
+    val startup: StartupGateState = StartupGateState(isBootstrapping = true),
 ) {
     val activePersona: Persona
         get() = personas.firstOrNull { it.id == activePersonaId }
