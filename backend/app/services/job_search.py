@@ -17,6 +17,7 @@ try:  # optional dependency for HF Parquet access
 except Exception:  # noqa: BLE001 - keep module importable without duckdb
     duckdb = None  # type: ignore[assignment]
 
+import concurrent.futures
 import logging
 import os
 import threading
@@ -46,8 +47,82 @@ logger = logging.getLogger(__name__)
 MIN_LOCAL_MATCHES = 15
 REFRESH_COOLDOWN_SECONDS = 600
 
+#: Live-refresh time budget per request; the request never waits longer.
+LIVE_REFRESH_TIMEOUT_SECONDS = 4.0
+
+#: Maximum HF partition scans per request (4 categories x countries, capped).
+HF_MAX_PARTITION_SCANS = 4
+HF_CATEGORIES = ("it_software", "data_ai", "operations_ngo", "general")
+#: Only these indexed columns are read; never ``SELECT *`` from the parquet.
+HF_INDEX_COLUMNS = (
+    "job_id",
+    "title",
+    "company",
+    "country",
+    "location",
+    "remote",
+    "posted_at",
+    "closing_date",
+    "salary_min",
+    "salary_max",
+    "apply_url",
+)
+
 _LAST_REFRESH = 0.0
 _REFRESH_LOCK = threading.Lock()
+
+# Non-blocking single-flight flags: a timed-out worker keeps its flag until it
+# really exits, so retries never stack another feed / DuckDB thread in RAM.
+_LIVE_QUERY_IN_FLIGHT = threading.Lock()
+_HF_FETCH_IN_FLIGHT = threading.Lock()
+
+# One shared DuckDB connection for the whole process.
+_HF_CONNECTION_LOCK = threading.RLock()
+_HF_QUERY_LOCK = threading.RLock()
+_HF_CONN: Any | None = None
+_HF_HTTPFS_LOADED = False
+_HF_SECRET_TOKEN: str | None = None
+
+
+def live_refresh_enabled() -> bool:
+    return os.environ.get("JOB_SEARCH_LIVE_REFRESH", "1").strip() != "0"
+
+
+def _run_single_flight(
+    flag: threading.Lock,
+    fn: Any,
+    *,
+    timeout: float,
+    name: str,
+) -> Any | None:
+    """Run ``fn`` once at a time; skip when a previous run is still in flight.
+
+    On timeout the worker thread is *not* waited for (``shutdown(wait=False)``)
+    and keeps the flag until it finishes, so client retries can never pile up
+    concurrent workers.
+    """
+    if not flag.acquire(blocking=False):
+        logger.info("job_search_in_flight task=%s", name)
+        return None
+
+    def _worker() -> Any:
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - live sources degrade to local
+            logger.warning("%s_failed error=%s", name, type(exc).__name__)
+            return None
+        finally:
+            flag.release()
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix=name)
+    future = pool.submit(_worker)
+    try:
+        return future.result(timeout=timeout)
+    except concurrent.futures.TimeoutError:
+        logger.warning("%s_timeout timeout=%s", name, timeout)
+        return None
+    finally:
+        pool.shutdown(wait=False)
 
 
 class JobSearchRequest(BaseModel):
@@ -215,9 +290,7 @@ def search_jobs(
 
     # Bounded live refresh for explicit searches / thin catalogs: never sit on
     # stale index rows when the user typed a query or fewer than 15 survived.
-    if (request.query and str(request.query).strip()) or len(candidates) < 10:
-        import concurrent.futures
-
+    if ((request.query and str(request.query).strip()) or len(candidates) < 10) and live_refresh_enabled():
         def _live_query() -> list[NormalizedJob]:
             collected: list[NormalizedJob] = []
             try:
@@ -234,27 +307,25 @@ def search_jobs(
                 logger.warning("live_ats_failed error=%s", type(exc).__name__)
             return collected
 
-        try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(_live_query)
-                live_jobs = future.result(timeout=4.0)
-            if live_jobs:
-                try:
-                    index.upsert(live_jobs)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("live_upsert_failed error=%s", type(exc).__name__)
-                candidates = _query_index(
-                    index,
-                    query_text,
-                    work_modes=request.work_modes,
-                    employment_types=request.employment_types,
-                    country=request.country,
-                    city=request.city,
-                )
-        except concurrent.futures.TimeoutError:
-            logger.warning("live_query_timeout")
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("live_query_failed error=%s", type(exc).__name__)
+        live_jobs = _run_single_flight(
+            _LIVE_QUERY_IN_FLIGHT,
+            _live_query,
+            timeout=LIVE_REFRESH_TIMEOUT_SECONDS,
+            name="live_query",
+        )
+        if live_jobs:
+            try:
+                index.upsert(live_jobs)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live_upsert_failed error=%s", type(exc).__name__)
+            candidates = _query_index(
+                index,
+                query_text,
+                work_modes=request.work_modes,
+                employment_types=request.employment_types,
+                country=request.country,
+                city=request.city,
+            )
 
     pro_jobs: list[NormalizedJob] = []
     pro_source = ""
@@ -285,8 +356,6 @@ def search_jobs(
     # errors degrade gracefully.
     hf_jobs: list[NormalizedJob] = []
     if len(candidates) < MIN_LOCAL_MATCHES:
-        import concurrent.futures
-
         def _convert_hf_row(row: Any) -> NormalizedJob | None:
             try:
                 if not isinstance(row, Mapping):
@@ -326,38 +395,42 @@ def search_jobs(
             except Exception:  # noqa: BLE001 - skip malformed rows
                 return None
 
-        def _fetch_country(country_code: str) -> list[NormalizedJob]:
-            out: list[NormalizedJob] = []
-            for cat in ("it_software", "data_ai", "operations_ngo", "general"):
+        def _fetch_hf() -> list[NormalizedJob]:
+            collected: list[NormalizedJob] = []
+            partitions: list[tuple[str, str]] = [
+                ((request.country or "GLOBAL_REMOTE").upper(), cat) for cat in HF_CATEGORIES
+            ]
+            if request.country is None:
+                partitions.extend((c, cat) for c in ("US", "GB") for cat in HF_CATEGORIES)
+            scanned = 0
+            for country, category in partitions:
+                if scanned >= HF_MAX_PARTITION_SCANS:
+                    break
+                if len(collected) + len(candidates) >= MIN_LOCAL_MATCHES:
+                    break
+                scanned += 1
                 try:
-                    rows = search_hf_jobs(country_code, cat, query=query_text or None, limit=50)
+                    rows = search_hf_jobs(country, category, query=query_text or None, limit=50)
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("hf_search_failed country=%s category=%s error=%s", country_code, cat, type(exc).__name__)
-                    rows = []
+                    logger.warning(
+                        "hf_search_failed country=%s category=%s error=%s",
+                        country,
+                        category,
+                        type(exc).__name__,
+                    )
+                    continue
                 for row in rows or []:
                     job = _convert_hf_row(row)
                     if job is not None:
-                        out.append(job)
-            return out
-
-        def _fetch_hf() -> list[NormalizedJob]:
-            collected: list[NormalizedJob] = []
-            countries: list[str] = [(request.country or "GLOBAL_REMOTE").upper()]
-            for c in countries:
-                collected.extend(_fetch_country(c))
-            if request.country is None and len(collected) + len(candidates) < MIN_LOCAL_MATCHES:
-                for c in ("US", "GB"):
-                    collected.extend(_fetch_country(c))
+                        collected.append(job)
             return collected
 
-        try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(_fetch_hf)
-                hf_jobs = future.result(timeout=4.0)
-        except concurrent.futures.TimeoutError:
-            logger.warning("hf_search_timeout")
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("hf_search_failed error=%s", type(exc).__name__)
+        hf_jobs = _run_single_flight(
+            _HF_FETCH_IN_FLIGHT,
+            _fetch_hf,
+            timeout=LIVE_REFRESH_TIMEOUT_SECONDS,
+            name="hf_search",
+        ) or []
 
         if hf_jobs:
             try:
@@ -503,6 +576,78 @@ def _hf_duckdb():
     return duckdb
 
 
+def _reset_hf_connection() -> None:
+    """Drop the shared connection so the next query starts clean."""
+    global _HF_CONN, _HF_HTTPFS_LOADED, _HF_SECRET_TOKEN
+    with _HF_CONNECTION_LOCK:
+        con = _HF_CONN
+        _HF_CONN = None
+        _HF_HTTPFS_LOADED = False
+        _HF_SECRET_TOKEN = None
+    if con is not None:
+        try:
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _hf_connection(duckdb_mod: Any):
+    """Return the process-wide DuckDB connection, capped for a 512 MB box.
+
+    The memory limit and single thread are set right after ``connect()`` and
+    ``httpfs`` is loaded once per process instead of on every partition query.
+    """
+    global _HF_CONN, _HF_HTTPFS_LOADED, _HF_SECRET_TOKEN
+    with _HF_CONNECTION_LOCK:
+        if _HF_CONN is None:
+            con = duckdb_mod.connect()
+            try:
+                con.execute("SET home_directory='/tmp'")
+                con.execute("SET temp_directory='/tmp'")
+                con.execute("SET extension_directory='/tmp'")
+                con.execute("SET memory_limit = '128MB'")
+                con.execute("SET threads = 1")
+                con.execute("SET preserve_insertion_order = false")
+            except Exception:
+                try:
+                    con.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                raise
+            _HF_CONN = con
+            _HF_HTTPFS_LOADED = False
+            _HF_SECRET_TOKEN = None
+
+        con = _HF_CONN
+        if not _HF_HTTPFS_LOADED:
+            con.execute("INSTALL httpfs; LOAD httpfs;")
+            _HF_HTTPFS_LOADED = True
+
+        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+        if token and token != _HF_SECRET_TOKEN:
+            try:
+                con.execute("CREATE SECRET hf_applyallai (TYPE huggingface, TOKEN ?)", [token])
+            except Exception:  # noqa: BLE001 - secret may already exist
+                pass
+            _HF_SECRET_TOKEN = token
+        return con
+
+
+def _hf_execute(duckdb_mod: Any, sql: str, params: Any) -> tuple[list[str], list[tuple]]:
+    """Run one query on the shared connection, serialized across threads."""
+    with _HF_QUERY_LOCK:
+        con = _hf_connection(duckdb_mod)
+        try:
+            result = con.execute(sql, params)
+            columns = [desc[0] for desc in result.description]
+            rows = result.fetchall()
+        except Exception:
+            # A broken connection/extension must not poison every later search.
+            _reset_hf_connection()
+            raise
+    return columns, rows
+
+
 def search_hf_jobs(country, category, query=None, last_posted_at=None, limit=50):
     """Search a country/category partition of the HF Parquet job index via DuckDB.
 
@@ -521,49 +666,30 @@ def search_hf_jobs(country, category, query=None, last_posted_at=None, limit=50)
         if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in value):
             raise ValueError(f"invalid {name}: {value!r}")
 
-    con = duckdb_mod.connect()
-    try:
-        con.execute("SET home_directory='/tmp'")
-        con.execute("SET temp_directory='/tmp'")
-        con.execute("SET extension_directory='/tmp'")
-        con.execute("INSTALL httpfs; LOAD httpfs;")
-        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-        if token:
-            try:
-                con.execute("CREATE SECRET hf_applyallai (TYPE huggingface, TOKEN ?)", [token])
-            except Exception:  # noqa: BLE001 - secret may already exist
-                pass
-
-        path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/index.parquet"
-        conditions = [
-            "(closing_date >= CURRENT_DATE OR (closing_date IS NULL AND posted_at >= CURRENT_DATE - INTERVAL '30 days'))"
-        ]
-        params = {"limit": int(limit) if limit is not None else 50}
-        if last_posted_at is not None:
-            conditions.append("posted_at < $last_posted_at")
-            params["last_posted_at"] = last_posted_at
-        if query:
-            conditions.append(
-                "(title ILIKE '%' || $query || '%' OR company ILIKE '%' || $query || '%' "
-                "OR COALESCE(location, '') ILIKE '%' || $query || '%')"
-            )
-            params["query"] = str(query)
-
-        where_sql = " AND ".join(conditions)
-        sql = (
-            f"SELECT * FROM read_parquet('{path}') "
-            f"WHERE {where_sql} "
-            f"ORDER BY posted_at DESC LIMIT $limit"
+    path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/index.parquet"
+    conditions = [
+        "(closing_date >= CURRENT_DATE OR (closing_date IS NULL AND posted_at >= CURRENT_DATE - INTERVAL '30 days'))"
+    ]
+    params = {"limit": int(limit) if limit is not None else 50}
+    if last_posted_at is not None:
+        conditions.append("posted_at < $last_posted_at")
+        params["last_posted_at"] = last_posted_at
+    if query:
+        conditions.append(
+            "(title ILIKE '%' || $query || '%' OR company ILIKE '%' || $query || '%' "
+            "OR COALESCE(location, '') ILIKE '%' || $query || '%')"
         )
-        result = con.execute(sql, params)
-        columns = [desc[0] for desc in result.description]
-        rows = result.fetchall()
-        return [dict(zip(columns, row)) for row in rows]
-    finally:
-        try:
-            con.close()
-        except Exception:  # noqa: BLE001
-            pass
+        params["query"] = str(query)
+
+    where_sql = " AND ".join(conditions)
+    projection = ", ".join(HF_INDEX_COLUMNS)
+    sql = (
+        f"SELECT {projection} FROM read_parquet('{path}') "
+        f"WHERE {where_sql} "
+        f"ORDER BY posted_at DESC LIMIT $limit"
+    )
+    columns, rows = _hf_execute(duckdb_mod, sql, params)
+    return [dict(zip(columns, row)) for row in rows]
 
 
 def get_hf_job_description(country, category, job_id):
@@ -580,28 +706,10 @@ def get_hf_job_description(country, category, job_id):
         if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in value):
             raise ValueError(f"invalid {name}: {value!r}")
 
-    con = duckdb_mod.connect()
-    try:
-        con.execute("SET home_directory='/tmp'")
-        con.execute("SET temp_directory='/tmp'")
-        con.execute("SET extension_directory='/tmp'")
-        con.execute("INSTALL httpfs; LOAD httpfs;")
-        token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-        if token:
-            try:
-                con.execute("CREATE SECRET hf_applyallai (TYPE huggingface, TOKEN ?)", [token])
-            except Exception:  # noqa: BLE001 - secret may already exist
-                pass
-
-        path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/descriptions.parquet"
-        sql = f"SELECT job_id, description_text FROM read_parquet('{path}') WHERE job_id = $job_id"
-        result = con.execute(sql, {"job_id": str(job_id)})
-        row = result.fetchone()
-        if not row:
-            return None
-        return {"job_id": row[0], "description_text": row[1], "description": row[1]}
-    finally:
-        try:
-            con.close()
-        except Exception:  # noqa: BLE001
-            pass
+    path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/descriptions.parquet"
+    sql = f"SELECT job_id, description_text FROM read_parquet('{path}') WHERE job_id = $job_id"
+    _columns, rows = _hf_execute(duckdb_mod, sql, {"job_id": str(job_id)})
+    if not rows:
+        return None
+    row = rows[0]
+    return {"job_id": row[0], "description_text": row[1], "description": row[1]}

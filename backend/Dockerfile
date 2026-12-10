@@ -24,7 +24,9 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
 
 WORKDIR /app
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir --break-system-packages ".[prod,embeddings]" \
+# Render Free has 512 MB RAM; fastembed/onnxruntime do not fit, so the image
+# installs only the production extra.  ranking.py falls back to hashed vectors.
+RUN pip install --no-cache-dir --break-system-packages ".[prod]" \
     && rm -rf /root/.cache/pip
 
 COPY app/ ./app/
