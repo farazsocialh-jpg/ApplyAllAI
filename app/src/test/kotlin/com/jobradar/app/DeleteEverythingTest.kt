@@ -141,6 +141,6 @@ class DeleteEverythingTest {
 
         assertEquals(Stage.ONBOARDING, vm.state.stage)
         assertEquals("", vm.state.apiAuthToken)
-        assertEquals(ThemeChoice.SWISS_LIGHT, vm.state.theme)
+        assertEquals(ThemeChoice.SYSTEM, vm.state.theme)
     }
 }
