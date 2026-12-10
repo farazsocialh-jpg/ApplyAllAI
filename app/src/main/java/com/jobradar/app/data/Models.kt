@@ -26,6 +26,8 @@ data class Listing(
     val employer: String,
     val location: String,
     val remote: Boolean,
+    /** Parsed work mode: `remote`, `hybrid`, `onsite` or `unknown`. */
+    val workMode: String = if (remote) "remote" else "unknown",
     val employmentType: String,
     val salaryMin: Int?,
     val salaryMax: Int?,

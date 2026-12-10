@@ -280,7 +280,6 @@ def _optional_auth(request: Request) -> str | None:
         return "token:" + _caller_scope(token)
     return None
 
-
 def _enforce_rate_limit(caller_id: str) -> None:
     """Reject a caller that exceeded the in-process sliding window."""
     allowed, retry_after = rate_limiter.check(
@@ -838,9 +837,12 @@ def create_app() -> Any:
         return {"kind": validated.kind, **result.as_dict()}
 
     @app.get("/api/v1/geo/countries")
-    async def geo_countries(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
+    async def geo_countries(
+        request: Request, caller: str | None = Depends(_optional_auth)
+    ) -> dict[str, Any]:
         """Dynamic country list: GeoNames data merged with the live catalog."""
-        _enforce_rate_limit(caller)
+        caller_id = caller if caller is not None else "anonymous"
+        _enforce_rate_limit(caller_id)
         from .services import geo
 
         query = (request.query_params.get("q") or "").strip()
@@ -852,9 +854,12 @@ def create_app() -> Any:
         return {"countries": items, "count": len(items), "query": query}
 
     @app.get("/api/v1/geo/cities")
-    async def geo_cities(request: Request, caller: str = Depends(_require_auth)) -> dict[str, Any]:
+    async def geo_cities(
+        request: Request, caller: str | None = Depends(_optional_auth)
+    ) -> dict[str, Any]:
         """Dynamic city list for a country code, merged with catalog cities."""
-        _enforce_rate_limit(caller)
+        caller_id = caller if caller is not None else "anonymous"
+        _enforce_rate_limit(caller_id)
         from .services import geo
 
         country = (request.query_params.get("country") or "").strip()

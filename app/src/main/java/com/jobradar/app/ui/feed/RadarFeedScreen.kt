@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -38,6 +39,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -128,7 +130,8 @@ fun RadarFeedScreen(
     val persona = state.activePersona
     val listState = listStates.getOrPut(persona.id) { LazyListState() }
     val extras = LocalRadarColors.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val filtersSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val locationSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     androidx.activity.compose.BackHandler(enabled = state.mode == FeedMode.FOCUS_DECK) {
         vm.setMode(FeedMode.COMPACT_LIST)
@@ -138,17 +141,27 @@ fun RadarFeedScreen(
     LaunchedEffect(state.search) { query = state.search }
     var showFilters by remember { mutableStateOf(false) }
     var showLocation by remember { mutableStateOf(false) }
-    var minMatch by remember { mutableStateOf(0) }
-    var workMode by remember { mutableStateOf<String?>(null) }
-    var employmentType by remember { mutableStateOf<String?>(null) }
+    // Draft filter values: applied to the ViewModel only on Apply.
+    var workModes by remember { mutableStateOf(state.workModeFilter) }
+    var employmentTypes by remember { mutableStateOf(state.employmentTypeFilter) }
+    var minMatch by remember { mutableStateOf(state.minMatchPercent) }
+    var closingSoonDraft by remember { mutableStateOf(state.closingSoonOnly) }
     var customCity by remember { mutableStateOf("") }
+    var countryQuery by remember { mutableStateOf("") }
+    var cityQuery by remember { mutableStateOf("") }
 
-    val activeFilters = listOfNotNull(
-        workMode,
-        employmentType,
-        if (minMatch > 0) "$minMatch%+" else null,
-        if (state.closingSoonOnly) "Closing soon" else null,
-    ).size
+    LaunchedEffect(showFilters) {
+        if (showFilters) {
+            workModes = state.workModeFilter
+            employmentTypes = state.employmentTypeFilter
+            minMatch = state.minMatchPercent
+            closingSoonDraft = state.closingSoonOnly
+        }
+    }
+
+    val activeFilters = state.workModeFilter.size + state.employmentTypeFilter.size +
+        (if (state.minMatchPercent > 0) 1 else 0) +
+        (if (state.closingSoonOnly) 1 else 0)
     val isUrl = query.trim().startsWith("http://") || query.trim().startsWith("https://")
     val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
 
@@ -308,9 +321,13 @@ fun RadarFeedScreen(
         }
 
         val visibleFeed = state.feed.filter { ranked ->
-            (workMode == null || ranked.listing.remote == (workMode == "Remote")) &&
-                (employmentType == null || ranked.listing.employmentType.equals(employmentType, true)) &&
-                ranked.percent >= minMatch
+            val mode = ranked.listing.workMode.trim().lowercase()
+            (state.workModeFilter.isEmpty() || mode in state.workModeFilter) &&
+                (
+                    state.employmentTypeFilter.isEmpty() ||
+                        state.employmentTypeFilter.any { it.equals(ranked.listing.employmentType, ignoreCase = true) }
+                    ) &&
+                ranked.percent >= state.minMatchPercent
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
@@ -374,7 +391,7 @@ fun RadarFeedScreen(
     }
 
     if (showFilters) {
-        ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
+        ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = filtersSheetState) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -385,13 +402,20 @@ fun RadarFeedScreen(
                 Text("Filters", style = MaterialTheme.typography.titleLarge)
                 Text("Work mode", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(null to "Any", "Remote" to "Remote", "Hybrid" to "Hybrid", "Onsite" to "Onsite").forEach { (value, label) ->
+                    FilterChip(
+                        selected = workModes.isEmpty(),
+                        onClick = { workModes = emptySet() },
+                        label = { Text("Any") },
+                    )
+                    listOf(
+                        "remote" to "Remote",
+                        "hybrid" to "Hybrid",
+                        "onsite" to "Onsite",
+                    ).forEach { (value, label) ->
                         FilterChip(
-                            selected = workMode == value,
+                            selected = value in workModes,
                             onClick = {
-                                workMode = value
-                                vm.setWorkModeFilter(value?.lowercase())
-                                vm.refreshLiveFeedPublic()
+                                workModes = if (value in workModes) workModes - value else workModes + value
                             },
                             label = { Text(label) },
                         )
@@ -399,28 +423,32 @@ fun RadarFeedScreen(
                 }
                 Text("Employment type", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(null to "Any", "Full-Time" to "Full-time", "Contract" to "Contract", "Fractional" to "Fractional").forEach { (value, label) ->
+                    FilterChip(
+                        selected = employmentTypes.isEmpty(),
+                        onClick = { employmentTypes = emptySet() },
+                        label = { Text("Any") },
+                    )
+                    listOf("Full-time", "Part-time", "Contract", "Fractional", "Internship").forEach { value ->
                         FilterChip(
-                            selected = employmentType == value,
+                            selected = value in employmentTypes,
                             onClick = {
-                                employmentType = value
-                                vm.setEmploymentTypeFilter(value?.let { setOf(it) })
-                                vm.refreshLiveFeedPublic()
+                                employmentTypes =
+                                    if (value in employmentTypes) employmentTypes - value else employmentTypes + value
                             },
-                            label = { Text(label) },
+                            label = { Text(value) },
                         )
                     }
                 }
-                Text("Minimum match", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0, 60, 75, 85).forEach { value ->
-                        FilterChip(
-                            selected = minMatch == value,
-                            onClick = { minMatch = value },
-                            label = { Text(if (value == 0) "Any" else "$value%+") },
-                        )
-                    }
-                }
+                Text(
+                    if (minMatch == 0) "Minimum match · Any" else "Minimum match · $minMatch%+",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Slider(
+                    value = minMatch.toFloat(),
+                    onValueChange = { raw -> minMatch = ((raw / 5f).roundToInt() * 5).coerceIn(0, 90) },
+                    valueRange = 0f..90f,
+                    steps = 17,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Closing soon", style = MaterialTheme.typography.titleSmall)
@@ -431,29 +459,31 @@ fun RadarFeedScreen(
                         )
                     }
                     Switch(
-                        checked = state.closingSoonOnly,
-                        onCheckedChange = { vm.setClosingSoon(it) },
+                        checked = closingSoonDraft,
+                        onCheckedChange = { closingSoonDraft = it },
                     )
                 }
                 HorizontalDivider()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = {
-                        workMode = null
-                        employmentType = null
+                        workModes = emptySet()
+                        employmentTypes = emptySet()
                         minMatch = 0
-                        vm.setWorkModeFilter(null)
-                        vm.setEmploymentTypeFilter(null)
-                        if (state.closingSoonOnly) vm.setClosingSoon(false)
+                        closingSoonDraft = false
+                        vm.resetFilters()
                         showFilters = false
                     }) { Text("Reset") }
-                    Button(onClick = { showFilters = false }) { Text("Apply") }
+                    Button(onClick = {
+                        vm.applyFilters(workModes, employmentTypes, minMatch, closingSoonDraft)
+                        showFilters = false
+                    }) { Text("Apply") }
                 }
             }
         }
     }
 
     if (showLocation) {
-        ModalBottomSheet(onDismissRequest = { showLocation = false }, sheetState = sheetState) {
+        ModalBottomSheet(onDismissRequest = { showLocation = false }, sheetState = locationSheetState) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -462,7 +492,18 @@ fun RadarFeedScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Location", style = MaterialTheme.typography.titleLarge)
-                LaunchedEffect(Unit) { vm.loadGeoCountries() }
+                LaunchedEffect(showLocation, countryQuery) {
+                    if (showLocation) {
+                        kotlinx.coroutines.delay(250L)
+                        vm.loadGeoCountries(countryQuery)
+                    }
+                }
+                LaunchedEffect(showLocation, state.selectedCountry, cityQuery) {
+                    if (showLocation && state.selectedCountry.isNotBlank()) {
+                        kotlinx.coroutines.delay(250L)
+                        vm.loadGeoCities(state.selectedCountry, cityQuery)
+                    }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = state.selectedCountry.isBlank() && state.selectedCity.isBlank(),
@@ -474,13 +515,48 @@ fun RadarFeedScreen(
                     )
                 }
                 Text("Country", style = MaterialTheme.typography.titleSmall)
-                state.geoCountries.take(40).forEach { country ->
+                OutlinedTextField(
+                    value = countryQuery,
+                    onValueChange = { countryQuery = it },
+                    label = { Text("Search country") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (state.geoLoading) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Loading locations…", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                    }
+                } else if (state.geoCountries.isEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Country list is empty.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { vm.loadGeoCountries(countryQuery) }) { Text("Retry") }
+                    }
+                }
+                val visibleCountries = state.geoCountries.filter { country ->
+                    countryQuery.isBlank() ||
+                        country.name.contains(countryQuery.trim(), ignoreCase = true) ||
+                        country.code.contains(countryQuery.trim(), ignoreCase = true)
+                }
+                visibleCountries.forEach { country ->
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clickable {
-                                vm.loadGeoCities(country.code)
                                 vm.setLocationFilter(country.code, "")
+                                cityQuery = ""
                             }
                             .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -495,8 +571,40 @@ fun RadarFeedScreen(
                 }
                 if (state.selectedCountry.isNotBlank()) {
                     HorizontalDivider()
-                    Text("City in ${state.selectedCountry}", style = MaterialTheme.typography.titleSmall)
-                    state.geoCities.take(40).forEach { city ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Cities in ${state.selectedCountry}",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            vm.setLocationFilter(state.selectedCountry, "")
+                            showLocation = false
+                        }) { Text("Apply country only") }
+                        if (state.selectedCity.isNotBlank()) {
+                            TextButton(onClick = {
+                                vm.setLocationFilter(state.selectedCountry, "")
+                            }) { Text("Clear city") }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = cityQuery,
+                        onValueChange = { cityQuery = it },
+                        label = { Text("Search city") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    val visibleCities = state.geoCities.filter { city ->
+                        cityQuery.isBlank() || city.name.contains(cityQuery.trim(), ignoreCase = true)
+                    }
+                    if (!state.geoLoading && state.geoCities.isEmpty()) {
+                        Text(
+                            "No cities listed for this country.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                        )
+                    }
+                    visibleCities.forEach { city ->
                         Row(
                             Modifier
                                 .fillMaxWidth()

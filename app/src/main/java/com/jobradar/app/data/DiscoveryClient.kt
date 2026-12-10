@@ -406,12 +406,14 @@ object DiscoveryClient {
         val cleanUrl = url?.trim().orEmpty()
         if (cleanTitle.isEmpty() || cleanUrl.isEmpty()) return null
         val cleanLocation = location?.trim()?.takeIf { it.isNotEmpty() } ?: "Remote"
+        val isRemote = remote || cleanLocation.contains("remote", ignoreCase = true)
         return Listing(
             id = "public-$label-${externalId ?: cleanUrl}",
             title = cleanTitle,
             employer = employer?.trim()?.takeIf { it.isNotEmpty() } ?: "Unspecified employer",
             location = cleanLocation,
-            remote = remote || cleanLocation.contains("remote", ignoreCase = true),
+            remote = isRemote,
+            workMode = if (isRemote) "remote" else "unknown",
             employmentType = displayEmploymentType(employmentType),
             salaryMin = null,
             salaryMax = null,
@@ -437,7 +439,7 @@ object DiscoveryClient {
         val source = obj.str("source") ?: "catalog"
         val company = obj.str("company") ?: "Unspecified employer"
         val location = obj.str("location_text") ?: "Unspecified"
-        val workMode = obj.str("work_mode") ?: "unknown"
+        val workMode = normalizeWorkMode(obj.str("work_mode"), location)
         val direct = source.startsWith("ats_") || source == "schema_jsonld"
         val description = obj.str("description") ?: "$title at $company"
         val reasons = (obj["match_reasons"] as? JsonArray)
@@ -449,6 +451,7 @@ object DiscoveryClient {
             employer = company,
             location = location,
             remote = workMode == "remote" || location.contains("remote", ignoreCase = true),
+            workMode = workMode,
             employmentType = displayEmploymentType(obj.str("employment_type")),
             salaryMin = obj.num("salary_min")?.toInt(),
             salaryMax = obj.num("salary_max")?.toInt(),
@@ -472,6 +475,17 @@ object DiscoveryClient {
                 },
             ),
         )
+    }
+
+    /** Normalize a backend work-mode string to `remote`/`hybrid`/`onsite`/`unknown`. */
+    private fun normalizeWorkMode(value: String?, location: String?): String = when (value?.trim()?.lowercase()) {
+        "remote" -> "remote"
+        "hybrid" -> "hybrid"
+        "onsite", "on-site", "office" -> "onsite"
+        else -> when {
+            location.orEmpty().contains("remote", ignoreCase = true) -> "remote"
+            else -> "unknown"
+        }
     }
 
     private fun displayEmploymentType(value: String?): String = when (value?.lowercase()) {
@@ -531,12 +545,14 @@ object DiscoveryClient {
         val title = obj.str("title") ?: return null
         val url = obj.str("url") ?: return null
         val location = obj.str("location") ?: "Unspecified"
+        val isRemote = location.contains("remote", ignoreCase = true)
         return Listing(
             id = "live-$connector-$board-$extId",
             title = title,
             employer = board.replaceFirstChar { it.uppercase() },
             location = location,
-            remote = location.contains("remote", ignoreCase = true),
+            remote = isRemote,
+            workMode = if (isRemote) "remote" else "unknown",
             employmentType = "Full-Time",
             salaryMin = null,
             salaryMax = null,

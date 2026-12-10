@@ -334,6 +334,12 @@ data class RadarUiState(
     val selectedCountry: String = "",
     val selectedCity: String = "",
     val closingSoonOnly: Boolean = false,
+    /** Active work-mode chips: `remote`, `hybrid`, `onsite`. Empty means any. */
+    val workModeFilter: Set<String> = emptySet(),
+    /** Active employment-type chips (display labels). Empty means any. */
+    val employmentTypeFilter: Set<String> = emptySet(),
+    /** Minimum match percent (0-90) applied to the ranked feed. */
+    val minMatchPercent: Int = 0,
     /** Dynamic country/city options loaded from the backend. */
     val geoCountries: List<com.jobradar.app.data.GeoCountry> = emptyList(),
     val geoCities: List<com.jobradar.app.data.GeoCity> = emptyList(),
@@ -2147,13 +2153,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             // Authorization header only when one is configured.
             if (state.apiAuthToken.isNotBlank() || state.profile != null) {
                 val snapshot = state
-            val allJobs = snapshot.allJobsMode || snapshot.jobBrowseMode == JobBrowseMode.ALL_JOBS
-            val wantedMode = snapshot.activePersona.workMode.trim().lowercase()
-            val workModes = if (allJobs) emptyList() else listOf("remote", "hybrid", "onsite").filter { it == wantedMode }
-            val employmentTypes = if (allJobs) emptyList() else snapshot.activePersona.employmentTypes
-                .map { it.trim().lowercase().replace(" ", "-") }
-                .filter { it.isNotEmpty() }
-            when (
+                val allJobs = snapshot.allJobsMode || snapshot.jobBrowseMode == JobBrowseMode.ALL_JOBS
+                // Chip filters always apply, in Matched and in Explore mode.
+                val workModes = snapshot.workModeFilter.toList()
+                val employmentTypes = snapshot.employmentTypeFilter
+                    .map { it.trim().lowercase().replace(" ", "-") }
+                    .filter { it.isNotEmpty() }
+                when (
                 val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
                     preferences = preferences,
                     roles = if (allJobs) emptyList() else snapshot.activePersona.targetTitles,
@@ -2176,7 +2182,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         fetchedHasMore = result.hasMore
                         fetchedTotal = result.total
                         crawlInProgress = result.crawlInProgress
-                        if (fetched.isNotEmpty()) message = "Job search · ${fetched.size} listing(s)"
+                        if (fetched.isNotEmpty() && !append) {
+                            message = "Job search · ${fetched.size} listing(s)"
+                        }
                     }
                     is com.jobradar.app.data.DiscoveryResult.Failure -> { failureError = result.error }
                 }
@@ -2186,7 +2194,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         is com.jobradar.app.data.DiscoveryResult.Success ->
                             if (feed.listings.isNotEmpty()) {
                                 fetched = feed.listings
-                                message = "Live feed · ${feed.listings.size} listing(s)"
+                                if (!append) message = "Live feed · ${feed.listings.size} listing(s)"
                             }
                         is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
                     }
@@ -2214,7 +2222,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
                         message = message ?: when {
                             merged.isNotEmpty() -> current.message
-                            else -> failureError ?: if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL." else "No jobs match your search."
+                            else -> failureError ?: if (append) current.message
+                            else if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
+                            else "No jobs match your search."
                         },
                     ),
                 )
@@ -2251,11 +2261,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         refreshLiveFeed(append = false)
     }
 
+    private var geoCountriesJob: kotlinx.coroutines.Job? = null
+    private var geoCitiesJob: kotlinx.coroutines.Job? = null
+
     /** Load the dynamic country list (GeoNames + live catalog). */
     fun loadGeoCountries(query: String = "") {
-        if (state.geoLoading) return
+        geoCountriesJob?.cancel()
         update { it.copy(geoLoading = true) }
-        viewModelScope.launch {
+        geoCountriesJob = viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             val rows = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, query, allowHttp)
             update { it.copy(geoCountries = rows, geoLoading = false) }
@@ -2264,12 +2277,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     /** Load cities for one country code; the list is never hardcoded. */
     fun loadGeoCities(country: String, query: String = "") {
+        geoCitiesJob?.cancel()
         if (country.isBlank()) {
-            update { it.copy(geoCities = emptyList()) }
+            update { it.copy(geoCities = emptyList(), geoLoading = false) }
             return
         }
         update { it.copy(geoLoading = true) }
-        viewModelScope.launch {
+        geoCitiesJob = viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             val rows = com.jobradar.app.data.DiscoveryClient.fetchCities(preferences, country, query, allowHttp)
             update { it.copy(geoCities = rows, geoLoading = false) }
@@ -2278,6 +2292,43 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun setClosingSoon(enabled: Boolean) {
         update { it.copy(closingSoonOnly = enabled) }
+        refreshLiveFeed(append = false)
+    }
+
+    /**
+     * Apply the chip filters once, on the sheet's Apply tap, and run a single search.
+     */
+    fun applyFilters(
+        workModes: Set<String> = emptySet(),
+        employmentTypes: Set<String> = emptySet(),
+        minMatchPercent: Int = 0,
+        closingSoon: Boolean = false,
+    ) {
+        update {
+            it.copy(
+                workModeFilter = workModes.map { mode -> mode.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
+                employmentTypeFilter = employmentTypes,
+                minMatchPercent = minMatchPercent.coerceIn(0, 90),
+                closingSoonOnly = closingSoon,
+                jobOffset = 0,
+                hasMoreJobs = false,
+            )
+        }
+        refreshLiveFeed(append = false)
+    }
+
+    /** Clear every chip filter and run a single fresh search. */
+    fun resetFilters() {
+        update {
+            it.copy(
+                workModeFilter = emptySet(),
+                employmentTypeFilter = emptySet(),
+                minMatchPercent = 0,
+                closingSoonOnly = false,
+                jobOffset = 0,
+                hasMoreJobs = false,
+            )
+        }
         refreshLiveFeed(append = false)
     }
 
