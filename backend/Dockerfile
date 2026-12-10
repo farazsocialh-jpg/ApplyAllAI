@@ -29,6 +29,12 @@ COPY pyproject.toml ./
 RUN pip install --no-cache-dir --break-system-packages ".[prod]" \
     && rm -rf /root/.cache/pip
 
+# Cache the httpfs extension in the same directory job_search.py uses, so the
+# first Hugging Face search does not spend time on INSTALL httpfs.
+RUN python3 -c "import duckdb; con = duckdb.connect(); \
+    con.execute(\"SET extension_directory='/tmp'\"); \
+    con.execute('INSTALL httpfs;'); con.close()"
+
 COPY app/ ./app/
 EXPOSE 8000
 
