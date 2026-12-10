@@ -29,11 +29,10 @@ COPY pyproject.toml ./
 RUN pip install --no-cache-dir --break-system-packages ".[prod]" \
     && rm -rf /root/.cache/pip
 
-# Cache the httpfs extension in the same directory job_search.py uses, so the
-# first Hugging Face search does not spend time on INSTALL httpfs.
-RUN python3 -c "import duckdb; con = duckdb.connect(); \
-    con.execute(\"SET extension_directory='/tmp'\"); \
-    con.execute('INSTALL httpfs;'); con.close()"
+# Cache the httpfs extension in /app/.duckdb_extensions, the directory
+# job_search.py prefers.  /tmp can be shadowed by an empty runtime mount.
+RUN mkdir -p /app/.duckdb_extensions \
+    && python3 -c "import duckdb; c = duckdb.connect(); c.execute(\"SET extension_directory='/app/.duckdb_extensions'; INSTALL httpfs;")"
 
 COPY app/ ./app/
 EXPOSE 8000

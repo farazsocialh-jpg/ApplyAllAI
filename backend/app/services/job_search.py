@@ -49,6 +49,13 @@ REFRESH_COOLDOWN_SECONDS = 600
 
 #: Live-refresh time budget per request; the request never waits longer.
 LIVE_REFRESH_TIMEOUT_SECONDS = 4.0
+#: HF Parquet search gets its own, larger budget: one cold httpfs query is
+#: slower than an in-memory feed fetch and must not be cut off at 4 s.
+HF_SEARCH_TIMEOUT_SECONDS = 12.0
+
+#: Hard cap on local index rows pulled into RAM per search.  ``limit=None``
+#: used to load every row, including description/raw JSON, on a 512 MB box.
+INDEX_QUERY_LIMIT = 200
 
 #: Maximum HF partition scans per request (4 categories x countries, capped).
 HF_MAX_PARTITION_SCANS = 4
@@ -218,12 +225,12 @@ def _query_index(
         city=city,
     )
     try:
-        return index.query(limit=None, offset=0, **kwargs)
+        return index.query(limit=INDEX_QUERY_LIMIT, offset=0, **kwargs)
     except TypeError:  # older index has no filter parameters
         try:
-            return index.query(limit=None, offset=0, query=query_text)
+            return index.query(limit=INDEX_QUERY_LIMIT, offset=0, query=query_text)
         except TypeError:
-            return index.query(limit=None, offset=0)
+            return index.query(limit=INDEX_QUERY_LIMIT, offset=0)
 
 
 def search_jobs(
@@ -396,39 +403,36 @@ def search_jobs(
                 return None
 
         def _fetch_hf() -> list[NormalizedJob]:
-            collected: list[NormalizedJob] = []
             partitions: list[tuple[str, str]] = [
                 ((request.country or "GLOBAL_REMOTE").upper(), cat) for cat in HF_CATEGORIES
             ]
             if request.country is None:
                 partitions.extend((c, cat) for c in ("US", "GB") for cat in HF_CATEGORIES)
-            scanned = 0
-            for country, category in partitions:
-                if scanned >= HF_MAX_PARTITION_SCANS:
-                    break
-                if len(collected) + len(candidates) >= MIN_LOCAL_MATCHES:
-                    break
-                scanned += 1
-                try:
-                    rows = search_hf_jobs(country, category, query=query_text or None, limit=50)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning(
-                        "hf_search_failed country=%s category=%s error=%s",
-                        country,
-                        category,
-                        type(exc).__name__,
-                    )
-                    continue
-                for row in rows or []:
-                    job = _convert_hf_row(row)
-                    if job is not None:
-                        collected.append(job)
+            # One query for the capped partition set: no per-partition parquet
+            # setup, no repeated httpfs handshakes, one bounded result batch.
+            partitions = partitions[:HF_MAX_PARTITION_SCANS]
+            try:
+                rows = search_hf_partitions(
+                    partitions, query=query_text or None, limit=50
+                )
+            except Exception as exc:  # noqa: BLE001 - HF search degrades to local
+                logger.warning(
+                    "hf_search_failed partitions=%s error=%s",
+                    len(partitions),
+                    type(exc).__name__,
+                )
+                return []
+            collected: list[NormalizedJob] = []
+            for row in rows or []:
+                job = _convert_hf_row(row)
+                if job is not None:
+                    collected.append(job)
             return collected
 
         hf_jobs = _run_single_flight(
             _HF_FETCH_IN_FLIGHT,
             _fetch_hf,
-            timeout=LIVE_REFRESH_TIMEOUT_SECONDS,
+            timeout=HF_SEARCH_TIMEOUT_SECONDS,
             name="hf_search",
         ) or []
 
@@ -540,7 +544,7 @@ def refresh_index(
 def refresh_in_background(request: JobSearchRequest, *, index: Any | None = None) -> bool:
     """Schedule a refresh without blocking; returns whether one was started."""
     global _LAST_REFRESH
-    if os.environ.get("JOB_SEARCH_LIVE_REFRESH", "1").strip() == "0":
+    if not live_refresh_enabled():
         return False
     now = time.monotonic()
     with _REFRESH_LOCK:
@@ -591,6 +595,21 @@ def _reset_hf_connection() -> None:
             pass
 
 
+#: Extension cache baked into the image.  Some container runtimes mount an
+#: empty /tmp, which would hide a copy cached there.
+_HF_EXTENSION_DIR = "/app/.duckdb_extensions"
+
+
+def _hf_extension_directory() -> str:
+    """Return a writable extension cache, preferring the image's prebuilt one."""
+    try:
+        if os.path.isdir(_HF_EXTENSION_DIR) and os.access(_HF_EXTENSION_DIR, os.W_OK):
+            return _HF_EXTENSION_DIR
+    except Exception:  # noqa: BLE001 - fall back to /tmp on any stat error
+        pass
+    return "/tmp"
+
+
 def _hf_connection(duckdb_mod: Any):
     """Return the process-wide DuckDB connection, capped for a 512 MB box.
 
@@ -604,8 +623,8 @@ def _hf_connection(duckdb_mod: Any):
             try:
                 con.execute("SET home_directory='/tmp'")
                 con.execute("SET temp_directory='/tmp'")
-                con.execute("SET extension_directory='/tmp'")
-                con.execute("SET memory_limit = '128MB'")
+                con.execute(f"SET extension_directory='{_hf_extension_directory()}'")
+                con.execute("SET memory_limit = '96MB'")
                 con.execute("SET threads = 1")
                 con.execute("SET preserve_insertion_order = false")
             except Exception:
@@ -648,25 +667,37 @@ def _hf_execute(duckdb_mod: Any, sql: str, params: Any) -> tuple[list[str], list
     return columns, rows
 
 
-def search_hf_jobs(country, category, query=None, last_posted_at=None, limit=50):
-    """Search a country/category partition of the HF Parquet job index via DuckDB.
+_HF_PATH_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-."
 
-    Uses keyset pagination (``posted_at < $last_posted_at``) instead of OFFSET
-    and filters out expired postings.
-    """
-    import os
 
-    os.environ["HOME"] = "/tmp"
-
-    duckdb_mod = _hf_duckdb()
-
+def _hf_partition_path(country: Any, category: Any) -> str:
+    """Validate one partition name and return its index parquet URL."""
     for value, name in ((country, "country"), (category, "category")):
         if not isinstance(value, str) or not value:
             raise ValueError(f"invalid {name}: {value!r}")
-        if any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-." for ch in value):
+        if any(ch not in _HF_PATH_CHARS for ch in value):
             raise ValueError(f"invalid {name}: {value!r}")
+    return f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/index.parquet"
 
-    path = f"hf://datasets/Ferax12/applyallai-jobs/{country}/{category}/index.parquet"
+
+def search_hf_partitions(partitions, query=None, last_posted_at=None, limit=50):
+    """Search several HF Parquet partitions with one DuckDB query.
+
+    A single ``read_parquet([...], union_by_name=true)`` over the capped
+    partition list replaces the per-partition loop, and only
+    :data:`HF_INDEX_COLUMNS` are projected.  Uses keyset pagination
+    (``posted_at < $last_posted_at``) instead of OFFSET and filters out
+    expired postings.
+    """
+    os.environ["HOME"] = "/tmp"
+
+    capped = list(partitions or [])[:HF_MAX_PARTITION_SCANS]
+    if not capped:
+        return []
+
+    duckdb_mod = _hf_duckdb()
+    paths = [_hf_partition_path(country, category) for country, category in capped]
+
     conditions = [
         "(closing_date >= CURRENT_DATE OR (closing_date IS NULL AND posted_at >= CURRENT_DATE - INTERVAL '30 days'))"
     ]
@@ -683,13 +714,21 @@ def search_hf_jobs(country, category, query=None, last_posted_at=None, limit=50)
 
     where_sql = " AND ".join(conditions)
     projection = ", ".join(HF_INDEX_COLUMNS)
+    path_sql = ", ".join(f"'{path}'" for path in paths)
     sql = (
-        f"SELECT {projection} FROM read_parquet('{path}') "
+        f"SELECT {projection} FROM read_parquet([{path_sql}], union_by_name=true) "
         f"WHERE {where_sql} "
         f"ORDER BY posted_at DESC LIMIT $limit"
     )
     columns, rows = _hf_execute(duckdb_mod, sql, params)
     return [dict(zip(columns, row)) for row in rows]
+
+
+def search_hf_jobs(country, category, query=None, last_posted_at=None, limit=50):
+    """Search one country/category partition of the HF Parquet job index."""
+    return search_hf_partitions(
+        [(country, category)], query=query, last_posted_at=last_posted_at, limit=limit
+    )
 
 
 def get_hf_job_description(country, category, job_id):

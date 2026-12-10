@@ -71,7 +71,7 @@ def test_search_hf_jobs_caps_duckdb_memory_and_threads(fake_duckdb):
     job_search.search_hf_jobs("US", "data_ai", query="python", limit=5)
 
     statements = _statements(fake_duckdb)
-    assert "SET memory_limit = '128MB'" in statements
+    assert "SET memory_limit = '96MB'" in statements
     assert "SET threads = 1" in statements
     assert "SET preserve_insertion_order = false" in statements
     assert any("INSTALL httpfs" in sql for sql in statements)
@@ -103,7 +103,7 @@ def test_get_hf_job_description_uses_the_capped_connection(fake_duckdb):
 
     assert row == {"job_id": "j1", "description_text": "Full description", "description": "Full description"}
     statements = _statements(fake_duckdb)
-    assert "SET memory_limit = '128MB'" in statements
+    assert "SET memory_limit = '96MB'" in statements
     assert "SET threads = 1" in statements
     select = next(sql for sql in statements if sql.startswith("SELECT job_id, description_text"))
     assert "SELECT *" not in select
@@ -124,7 +124,7 @@ def test_live_query_is_single_flight(monkeypatch):
 
     monkeypatch.setattr(job_search, "fetch_public_feeds", fake_feeds)
     monkeypatch.setattr(job_search, "sync_ats", lambda *a, **k: ([], []))
-    monkeypatch.setattr(job_search, "search_hf_jobs", lambda *a, **k: [])
+    monkeypatch.setattr(job_search, "search_hf_partitions", lambda *a, **k: [])
     monkeypatch.setenv("JOB_SEARCH_LIVE_REFRESH", "1")
 
     assert job_search._LIVE_QUERY_IN_FLIGHT.acquire(blocking=False)
@@ -144,7 +144,7 @@ def test_hf_fetch_is_single_flight(monkeypatch):
         calls.append("hf")
         return []
 
-    monkeypatch.setattr(job_search, "search_hf_jobs", fake_hf)
+    monkeypatch.setattr(job_search, "search_hf_partitions", fake_hf)
     monkeypatch.setattr(job_search, "fetch_public_feeds", lambda *a, **k: ([], []))
     monkeypatch.setattr(job_search, "sync_ats", lambda *a, **k: ([], []))
     monkeypatch.setenv("JOB_SEARCH_LIVE_REFRESH", "0")
@@ -167,7 +167,7 @@ def test_live_refresh_env_disables_synchronous_feeds(monkeypatch):
 
     monkeypatch.setattr(job_search, "fetch_public_feeds", fake_feeds)
     monkeypatch.setattr(job_search, "sync_ats", lambda *a, **k: ([], []))
-    monkeypatch.setattr(job_search, "search_hf_jobs", lambda *a, **k: [])
+    monkeypatch.setattr(job_search, "search_hf_partitions", lambda *a, **k: [])
     monkeypatch.setenv("JOB_SEARCH_LIVE_REFRESH", "0")
 
     job_search.search_jobs(_request(), index=InMemoryJobIndex())
@@ -175,18 +175,79 @@ def test_live_refresh_env_disables_synchronous_feeds(monkeypatch):
     assert calls == []
 
 
-def test_hf_fan_out_is_capped(monkeypatch):
-    calls: list[tuple[str, str]] = []
+def test_hf_fan_out_is_capped_and_single_query(monkeypatch):
+    calls: list[list[tuple[str, str]]] = []
 
-    def fake_hf(country, category, **kwargs):
-        calls.append((country, category))
+    def fake_hf(partitions, **kwargs):
+        calls.append(list(partitions))
         return []
 
-    monkeypatch.setattr(job_search, "search_hf_jobs", fake_hf)
+    monkeypatch.setattr(job_search, "search_hf_partitions", fake_hf)
     monkeypatch.setattr(job_search, "fetch_public_feeds", lambda *a, **k: ([], []))
     monkeypatch.setattr(job_search, "sync_ats", lambda *a, **k: ([], []))
     monkeypatch.setenv("JOB_SEARCH_LIVE_REFRESH", "0")
 
     job_search.search_jobs(_request(query=None), index=InMemoryJobIndex())
 
-    assert 0 < len(calls) <= job_search.HF_MAX_PARTITION_SCANS
+    assert len(calls) == 1
+    assert 0 < len(calls[0]) <= job_search.HF_MAX_PARTITION_SCANS
+
+
+def test_multi_partition_search_is_one_union_query(fake_duckdb):
+    job_search.search_hf_partitions(
+        [("GLOBAL_REMOTE", "it_software"), ("US", "data_ai")], limit=50
+    )
+
+    selects = [
+        sql for sql in _statements(fake_duckdb) if sql.startswith("SELECT") and "read_parquet" in sql
+    ]
+    assert len(selects) == 1
+    assert "union_by_name=true" in selects[0]
+    assert "LIMIT $limit" in selects[0]
+    assert "SELECT *" not in selects[0]
+    assert "GLOBAL_REMOTE/it_software/index.parquet" in selects[0]
+    assert "US/data_ai/index.parquet" in selects[0]
+
+def test_query_index_passes_a_bounded_limit():
+    seen: list[dict] = []
+
+    class _Index:
+        def query(self, **kwargs):
+            seen.append(kwargs)
+            return []
+
+    job_search._query_index(_Index(), "backend engineer", country="US")
+
+    assert seen and seen[0]["limit"] == job_search.INDEX_QUERY_LIMIT
+    assert seen[0]["limit"] is not None
+
+
+def test_run_single_flight_returns_promptly_on_timeout():
+    import time as _time
+
+    flag = __import__("threading").Lock()
+    finished: list[str] = []
+
+    def slow():
+        _time.sleep(1.5)
+        finished.append("done")
+        return []
+
+    started = _time.monotonic()
+    result = job_search._run_single_flight(flag, slow, timeout=0.05, name="slow_test")
+    elapsed = _time.monotonic() - started
+
+    assert result is None
+    assert elapsed < 0.5  # never shutdown(wait=True)
+    assert not flag.acquire(blocking=False)  # worker still holds the flag
+    _time.sleep(2.0)
+    assert flag.acquire(blocking=False)  # released when the worker exits
+    flag.release()
+    assert finished == ["done"]
+
+
+def test_refresh_in_background_honours_env_switch(monkeypatch):
+    monkeypatch.setenv("JOB_SEARCH_LIVE_REFRESH", "0")
+    monkeypatch.setattr(job_search, "refresh_index", lambda *a, **k: {})
+
+    assert job_search.refresh_in_background(_request(), index=InMemoryJobIndex()) is False
