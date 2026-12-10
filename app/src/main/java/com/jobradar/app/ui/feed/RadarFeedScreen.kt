@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -166,8 +167,12 @@ fun RadarFeedScreen(
     val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
 
     Column(modifier.fillMaxSize()) {
+        // Edge-to-edge window: the header sits below the system status bar.
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp),
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 20.dp, end = 8.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Jobs", style = MaterialTheme.typography.displayMedium, modifier = Modifier.weight(1f))

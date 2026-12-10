@@ -1,6 +1,7 @@
 package com.jobradar.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import com.jobradar.app.Stage
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.FeedMode
+import com.jobradar.app.ui.components.StartupLoadingScreen
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.cvlab.EditMasterProfileSheet
 import com.jobradar.app.ui.feed.RadarFeedScreen
@@ -202,6 +204,21 @@ fun RadarApp(vm: RadarViewModel) {
                     hostState = snackbarHostState,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp).navigationBarsPadding(),
                 )
+
+                // Option 2 startup gate: the checklist covers the feed until the
+                // service, filters and listings are ready, then crossfades away.
+                Crossfade(
+                    targetState = state.startup.isBootstrapping,
+                    label = "startup-gate",
+                ) { bootstrapping ->
+                    if (bootstrapping) {
+                        StartupLoadingScreen(
+                            state = state,
+                            onRetry = vm::retryBootstrap,
+                            onContinueOffline = vm::continueOfflineFromBootstrap,
+                        )
+                    }
+                }
             }
         }
 

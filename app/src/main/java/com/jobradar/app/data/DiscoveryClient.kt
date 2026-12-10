@@ -248,6 +248,47 @@ object DiscoveryClient {
         return@withContext DiscoveryResult.Failure(lastError)
     }
 
+    /**
+     * Pre-warm the search service for the startup gate. A cold Render instance
+     * often times out on the first request, so one retry is allowed here.
+     */
+    suspend fun wakeService(
+        preferences: SharedPreferences,
+        allowHttp: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL("$base/api/v1/health") }.getOrNull()
+            ?: return@withContext false
+        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext false
+        val token = CvImportClient.authToken(preferences)
+        if (probeHealth(parsedUrl, token)) return@withContext true
+        Thread.sleep(750L)
+        probeHealth(parsedUrl, token)
+    }
+
+    /** One HEAD-style liveness probe against `/api/v1/health`. */
+    private fun probeHealth(url: URL, token: String): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4_000
+                readTimeout = 5_000
+                doInput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 startup")
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+            }
+            connection.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     /** Dynamic country list from the backend (GeoNames + live catalog). */
     suspend fun fetchCountries(
         preferences: SharedPreferences,

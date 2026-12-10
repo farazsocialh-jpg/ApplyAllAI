@@ -400,6 +400,8 @@ data class RadarUiState(
     val signalsByApp: Map<String, List<InboxSignalEntity>> = emptyMap(),
     val emailIntelEnabled: Boolean = false,
     val contactRoleFilter: String = "All",
+    /** Option 2 startup gate: service, filters and first listings. */
+    val startup: StartupGateState = StartupGateState(isBootstrapping = false),
 ) {
     val activePersona: Persona
         get() = personas.firstOrNull { it.id == activePersonaId }
@@ -523,6 +525,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                             "Export/clear app data or restore key.",
                     )
                 }
+                // The gate still closes so onboarding is reachable.
+                bootstrapApp()
                 return@launch
             }
             databaseRef = database
@@ -609,13 +613,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
                 next
             }
-            if (restored != null) refreshLiveFeed()
+            bootstrapApp()
         }
     }
 
     fun update(transform: (RadarUiState) -> RadarUiState) {
         val before = state
-        val next = transform(before)
+        var next = transform(before)
+        // Startup toasts stay quiet while the gate is open: the checklist
+        // already reports the same steps, so a snackbar would double it.
+        if (next.startup.isBootstrapping && isStartupToast(next.message)) {
+            next = next.copy(message = null)
+        }
         shared.set(next)
         // Draft answers survive process death; the account password never does.
         if (next.stage == Stage.ONBOARDING && next.onboarding !== before.onboarding) {
@@ -1705,7 +1714,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, RadarNotifications.CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("First-Mover match")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -1746,7 +1755,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, RadarNotifications.CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("4-day follow-up due")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -2130,7 +2139,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun refreshLiveFeed(append: Boolean = false) {
         if (state.discoveryInFlight) return
         if (append && !state.hasMoreJobs) return
-        viewModelScope.launch {
+        viewModelScope.launch { performLiveFeed(append) }
+    }
+
+    /** One pull of the live feed. The startup gate awaits this directly. */
+    internal suspend fun performLiveFeed(append: Boolean = false) {
+        if (append && !state.hasMoreJobs) return
+        run {
             val searchBlank = state.search.isBlank()
             // Cold start only: hydrate from Room cache when nothing is loaded yet.
             if (!append && state.liveListings.isEmpty() && searchBlank) {
@@ -2159,7 +2174,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val employmentTypes = snapshot.employmentTypeFilter
                     .map { it.trim().lowercase().replace(" ", "-") }
                     .filter { it.isNotEmpty() }
-                when (
                 val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
                     preferences = preferences,
                     roles = if (allJobs) emptyList() else snapshot.activePersona.targetTitles,
@@ -2176,7 +2190,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     mode = if (allJobs) "all" else "matched",
                     allowHttp = allowHttp,
                 )
-                ) {
+                when (result) {
                     is com.jobradar.app.data.DiscoveryResult.Success -> {
                         fetched = result.listings
                         fetchedHasMore = result.hasMore
@@ -2238,6 +2252,84 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         refreshLiveFeed(append = false)
                     }
                 }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- startup gate
+
+    private var bootstrapJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Option 2 startup: wake the search service, load the filter and location
+     * lists, then fetch the first listings. The loading screen shows the real
+     * step states and closes only when the gate finishes.
+     */
+    fun bootstrapApp() {
+        bootstrapJob?.cancel()
+        update { it.copy(startup = StartupGateState()) }
+        bootstrapJob = viewModelScope.launch {
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val gate = StartupGate(
+                wakeService = {
+                    withContext(Dispatchers.IO) {
+                        com.jobradar.app.data.DiscoveryClient.wakeService(preferences, allowHttp)
+                    }
+                },
+                cacheAvailable = {
+                    withContext(Dispatchers.IO) {
+                        runCatching { store.cachedListings() }.getOrDefault(emptyList()).isNotEmpty()
+                    }
+                },
+                loadFilters = {
+                    val countries = withContext(Dispatchers.IO) {
+                        com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", allowHttp)
+                    }
+                    update { it.copy(geoCountries = countries, geoLoading = false) }
+                    val country = state.selectedCountry
+                    if (country.isNotBlank()) {
+                        val cities = withContext(Dispatchers.IO) {
+                            com.jobradar.app.data.DiscoveryClient.fetchCities(preferences, country, "", allowHttp)
+                        }
+                        update { it.copy(geoCities = cities, geoLoading = false) }
+                    }
+                },
+                loadListings = {
+                    performLiveFeed(append = false)
+                    state.liveListings.isNotEmpty() || state.feed.isNotEmpty()
+                },
+                emit = { next -> update { it.copy(startup = next) } },
+            )
+            val result = gate.run()
+            if (result.errorMessage != null && !result.hasOfflineFallback) {
+                // Keep the loading screen up with its inline Retry.
+                return@launch
+            }
+            kotlinx.coroutines.delay(200L)
+            update { it.copy(startup = result.copy(isBootstrapping = false)) }
+        }
+    }
+
+    fun retryBootstrap() = bootstrapApp()
+
+    /** Close the gate with whatever the Room cache holds when the service is down. */
+    fun continueOfflineFromBootstrap() {
+        bootstrapJob?.cancel()
+        bootstrapJob = viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { store.cachedListings() }.getOrDefault(emptyList())
+            }
+            update { current ->
+                val withCache = if (cached.isNotEmpty()) {
+                    refreshFeed(current.copy(liveListings = cached))
+                } else current
+                withCache.copy(
+                    startup = withCache.startup.copy(
+                        isBootstrapping = false,
+                        progress = 1f,
+                        errorMessage = null,
+                    ),
+                )
             }
         }
     }

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  ApplyAllAI mark: bold alabaster "A" (apex 54,30 / feet 37,78 and 71,78) with a
+  signal-lime launch arrow nested in the lower opening and a lime AI spark in
+  the upper-right negative space. Every point stays inside the 66x66 adaptive
+  safe zone (21..87) so no mask clips the artwork.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Letterform: two legs and the crossbar of the "A". -->
+    <path
+        android:pathData="M37,78 L54,30 L71,78"
+        android:strokeColor="#F5F5F7"
+        android:strokeWidth="8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M46,62 L62,62"
+        android:strokeColor="#F5F5F7"
+        android:strokeWidth="6.5"
+        android:strokeLineCap="round" />
+
+    <!-- Launch arrow inside the lower opening of the "A". -->
+    <path
+        android:pathData="M54,77 L54,67 M49.5,72 L54,67 L58.5,72"
+        android:strokeColor="#A3E635"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- AI spark star beside the apex. -->
+    <path
+        android:fillColor="#A3E635"
+        android:pathData="M80,27 L81.8,32.2 L87,34 L81.8,35.8 L80,41 L78.2,35.8 L73,34 L78.2,32.2 Z" />
+</vector>
