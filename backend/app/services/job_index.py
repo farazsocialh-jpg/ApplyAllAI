@@ -653,6 +653,11 @@ class InMemoryJobIndex:
             wm = str(job.work_mode or "unknown").lower()
             et = str(job.employment_type or "unknown").lower()
             cc = str(job.country or "").upper()
+            # GLOBAL_REMOTE is an unscoped remote partition, not a literal
+            # country code: treat it like a missing country so the remote-scope
+            # pass in ranking.py can decide coverage.
+            if cc in {"GLOBAL_REMOTE", "WORLDWIDE"}:
+                cc = ""
             if wanted_modes and wm not in wanted_modes and wm != "unknown":
                 continue
             if wanted_types and et not in wanted_types and et != "unknown":
@@ -662,14 +667,14 @@ class InMemoryJobIndex:
                     if cc != wanted_country:
                         continue
                 else:
-                    # A remote row with no country is decided by the precise
-                    # remote-scope pass in ranking.py, never dropped here.
-                    if str(job.work_mode or "").lower() == "remote":
-                        continue
-                    wanted_cname = country_name_for(wanted_country).lower()
-                    loc_low = str(job.location_text or "").lower()
-                    if not (wanted_cname and wanted_cname in loc_low):
-                        continue
+                    # Remote rows with no country (incl. GLOBAL_REMOTE) survive
+                    # this coarse filter: ranking.py's remote-scope pass decides
+                    # them. Non-remote rows need a country-name location match.
+                    if str(job.work_mode or "").lower() != "remote":
+                        wanted_cname = country_name_for(wanted_country).lower()
+                        loc_low = str(job.location_text or "").lower()
+                        if not (wanted_cname and wanted_cname in loc_low):
+                            continue
             if wanted_city and str(job.city_name or "").lower() != wanted_city:
                 continue
             if qterms:
@@ -711,6 +716,11 @@ class InMemoryJobIndex:
             wm = str(job.work_mode or "unknown").lower()
             et = str(job.employment_type or "unknown").lower()
             cc = str(job.country or "").upper()
+            # GLOBAL_REMOTE is an unscoped remote partition, not a literal
+            # country code: treat it like a missing country so the remote-scope
+            # pass in ranking.py can decide coverage.
+            if cc in {"GLOBAL_REMOTE", "WORLDWIDE"}:
+                cc = ""
             if wanted_modes and wm not in wanted_modes and wm != "unknown":
                 continue
             if wanted_types and et not in wanted_types and et != "unknown":
@@ -720,14 +730,14 @@ class InMemoryJobIndex:
                     if cc != wanted_country:
                         continue
                 else:
-                    # A remote row with no country is decided by the precise
-                    # remote-scope pass in ranking.py, never dropped here.
-                    if str(job.work_mode or "").lower() == "remote":
-                        continue
-                    wanted_cname = country_name_for(wanted_country).lower()
-                    loc_low = str(job.location_text or "").lower()
-                    if not (wanted_cname and wanted_cname in loc_low):
-                        continue
+                    # Remote rows with no country (incl. GLOBAL_REMOTE) survive
+                    # this coarse filter: ranking.py's remote-scope pass decides
+                    # them. Non-remote rows need a country-name location match.
+                    if str(job.work_mode or "").lower() != "remote":
+                        wanted_cname = country_name_for(wanted_country).lower()
+                        loc_low = str(job.location_text or "").lower()
+                        if not (wanted_cname and wanted_cname in loc_low):
+                            continue
             if wanted_city and str(job.city_name or "").lower() != wanted_city:
                 continue
             if qterms:
@@ -980,7 +990,7 @@ class PostgresJobIndex:
                 conditions.append(
                     "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s "
                     "OR lower(coalesce(location_text, '')) LIKE %s "
-                    "OR (lower(coalesce(work_mode, '')) = 'remote' AND coalesce(country, '') = ''))"
+                    "OR (lower(coalesce(work_mode, '')) = 'remote' AND (coalesce(country, '') = '' OR upper(coalesce(country, '')) IN ('GLOBAL_REMOTE', 'WORLDWIDE'))))"
                 )
                 params.extend([cc, cname, f"%{cname}%"])
             else:
@@ -1051,7 +1061,7 @@ class PostgresJobIndex:
                 conditions.append(
                     "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s "
                     "OR lower(coalesce(location_text, '')) LIKE %s "
-                    "OR (lower(coalesce(work_mode, '')) = 'remote' AND coalesce(country, '') = ''))"
+                    "OR (lower(coalesce(work_mode, '')) = 'remote' AND (coalesce(country, '') = '' OR upper(coalesce(country, '')) IN ('GLOBAL_REMOTE', 'WORLDWIDE'))))"
                 )
                 params.extend([cc, cname, f"%{cname}%"])
             else:
