@@ -645,26 +645,34 @@ object DiscoveryClient {
         val url = obj.str("url") ?: return null
         val location = obj.str("location") ?: "Unspecified"
         val isRemote = location.contains("remote", ignoreCase = true)
+        val employer = obj.str("employer") ?: obj.str("company") ?: board.replaceFirstChar { it.uppercase() }
+        val description = obj.str("description") ?: "$title at $employer ($location)"
+        val employmentType = displayEmploymentType(obj.str("employment_type"))
+        val sourceUrl = obj.str("source_url") ?: url
+        val skills = (obj["skills"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            .orEmpty()
         return Listing(
             id = "live-$connector-$board-$extId",
             title = title,
-            employer = board.replaceFirstChar { it.uppercase() },
+            employer = employer,
             location = location,
             remote = isRemote,
             workMode = if (isRemote) "remote" else "unknown",
-            employmentType = "Full-Time",
-            salaryMin = null,
-            salaryMax = null,
-            description = "$title at $board ($location)",
-            skills = emptyList(),
+            employmentType = employmentType,
+            salaryMin = obj.num("salary_min")?.toInt(),
+            salaryMax = obj.num("salary_max")?.toInt(),
+            salaryCurrency = obj.str("salary_currency")?.uppercase(),
+            description = description,
+            skills = skills,
             postedHoursAgo = 1.0,
             sourceTier = 1,
             sourceLabel = "$connector · $board",
-            applyUrl = url,
+            applyUrl = sourceUrl,
             trust = TrustDraft(
                 employer = EmployerLegitimacy.PROBABLE,
                 listing = ListingAuthenticity.OFFICIAL_DIRECT,
-                activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
+                activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
                 evidence = listOf("Scanned live from $connector ($board)"),
             ),
         )

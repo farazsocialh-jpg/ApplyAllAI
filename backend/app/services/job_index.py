@@ -189,6 +189,8 @@ class NormalizedJob(BaseModel):
     description: Optional[str] = None
     posted_at: Optional[datetime] = None
     expires_at: Optional[datetime] = None
+    #: Set when a posting is known to be dead/expired; filtered out of queries.
+    dead_at: Optional[datetime] = None
     #: Denormalized geo/role facets added in v2 so search can filter without
     #: joining another table.  All are derived, never hand-maintained lists.
     country_name: Optional[str] = None
@@ -646,6 +648,8 @@ class InMemoryJobIndex:
             rows = list(self._by_url.values())
         filtered: list[NormalizedJob] = []
         for job in rows:
+            if getattr(job, "dead_at", None) is not None:
+                continue
             wm = str(job.work_mode or "unknown").lower()
             et = str(job.employment_type or "unknown").lower()
             cc = str(job.country or "").upper()
@@ -702,6 +706,8 @@ class InMemoryJobIndex:
             rows = list(self._by_url.values())
         total = 0
         for job in rows:
+            if getattr(job, "dead_at", None) is not None:
+                continue
             wm = str(job.work_mode or "unknown").lower()
             et = str(job.employment_type or "unknown").lower()
             cc = str(job.country or "").upper()
@@ -741,6 +747,72 @@ class InMemoryJobIndex:
             self._by_url.clear()
             self._by_fingerprint.clear()
 
+    # ------------------------------------------------------------------
+    # Expiry / dead-posting sweeps (P1-1)
+    # ------------------------------------------------------------------
+
+    def _now(self, now=None):
+        from datetime import datetime, timezone
+
+        return now or datetime.now(timezone.utc)
+
+    def sweep_expired(self, now=None) -> int:
+        cutoff = self._now(now)
+        changed = 0
+        with self._lock:
+            for job in list(self._by_url.values()):
+                deadline = getattr(job, "expires_at", None) or getattr(job, "closing_at", None)
+                if deadline is not None and deadline < cutoff and getattr(job, "dead_at", None) is None:
+                    job.dead_at = cutoff
+                    changed += 1
+        return changed
+
+    def mark_expired(self, now=None) -> int:
+        return self.sweep_expired(now=now)
+
+    def expire_stale(self, now=None, max_age_days: int = 90) -> int:
+        cutoff = self._now(now)
+        changed = 0
+        with self._lock:
+            for job in list(self._by_url.values()):
+                last_seen = getattr(job, "last_seen_at", None)
+                deadline = last_seen
+                if deadline is None:
+                    deadline = getattr(job, "posted_at", None)
+                if deadline is not None and (cutoff - deadline).days >= max_age_days and getattr(job, "dead_at", None) is None:
+                    job.dead_at = cutoff
+                    changed += 1
+        return changed
+
+    def sweep_dead(self, now=None) -> int:
+        return self.sweep_expired(now=now)
+
+    def mark_dead(self, *, canonical_url=None, fingerprint=None, job_url=None) -> bool:
+        with self._lock:
+            target = None
+            if canonical_url and canonical_url in self._by_url:
+                target = self._by_url[canonical_url]
+            elif fingerprint:
+                url = self._by_fingerprint.get(fingerprint)
+                if url and url in self._by_url:
+                    target = self._by_url[url]
+            elif job_url:
+                for job in self._by_url.values():
+                    if str(getattr(job, "job_url", "")) == str(job_url):
+                        target = job
+                        break
+            if target is None:
+                return False
+            if getattr(target, "dead_at", None) is None:
+                from datetime import datetime, timezone
+
+                target.dead_at = datetime.now(timezone.utc)
+            return True
+
+    def mark_dead_jobs(self, *args, **kwargs) -> int:
+        # Convenience: mark every job whose expires_at is in the past.
+        return self.sweep_expired()
+
 
 # ---------------------------------------------------------------------------
 # Postgres-backed index (shared catalog, no RLS)
@@ -762,6 +834,7 @@ _COLUMNS = (
     "description",
     "posted_at",
     "expires_at",
+    "dead_at",
     "country_name",
     "city_name",
     "role_family",
@@ -1015,6 +1088,58 @@ class PostgresJobIndex:
         with self._connect() as conn:
             row = conn.execute("SELECT count(*) FROM job_index WHERE dead_at IS NULL").fetchone()
         return int(row[0]) if row else 0
+
+    def sweep_expired(self, now=None) -> int:  # pragma: no cover - requires Postgres
+        self.init_schema()
+        with self._connect() as conn:
+            result = conn.execute(
+                "UPDATE job_index SET dead_at = now() "
+                "WHERE dead_at IS NULL AND (expires_at IS NOT NULL AND expires_at < now() "
+                "OR closing_at IS NOT NULL AND closing_at < now())"
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    def mark_expired(self, now=None) -> int:  # pragma: no cover
+        return self.sweep_expired(now=now)
+
+    def sweep_dead(self, now=None) -> int:  # pragma: no cover
+        return self.sweep_expired(now=now)
+
+    def expire_stale(self, now=None, max_age_days: int = 90) -> int:  # pragma: no cover
+        self.init_schema()
+        with self._connect() as conn:
+            result = conn.execute(
+                "UPDATE job_index SET dead_at = now() "
+                "WHERE dead_at IS NULL AND last_seen_at IS NOT NULL "
+                "AND last_seen_at < now() - (%s || ' days')::interval",
+                (str(int(max_age_days)),),
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    def mark_dead(self, *, canonical_url=None, fingerprint=None, job_url=None) -> bool:  # pragma: no cover
+        self.init_schema()
+        with self._connect() as conn:
+            if canonical_url:
+                result = conn.execute(
+                    "UPDATE job_index SET dead_at = now() WHERE canonical_url = %s AND dead_at IS NULL",
+                    (str(canonical_url),),
+                )
+            elif fingerprint:
+                result = conn.execute(
+                    "UPDATE job_index SET dead_at = now() WHERE fingerprint = %s AND dead_at IS NULL",
+                    (str(fingerprint),),
+                )
+            elif job_url:
+                result = conn.execute(
+                    "UPDATE job_index SET dead_at = now() WHERE job_url = %s AND dead_at IS NULL",
+                    (str(job_url),),
+                )
+            else:
+                return False
+            return bool(getattr(result, "rowcount", 0))
+
+    def mark_dead_jobs(self, *args, **kwargs) -> int:  # pragma: no cover
+        return self.sweep_expired()
 
     def clear(self) -> None:  # pragma: no cover - destructive, tests only
         self.init_schema()

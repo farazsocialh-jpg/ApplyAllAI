@@ -72,7 +72,9 @@ report and a stop for approval.
 - Golden ranking tests: score order equals display order; mandatory gap lowers
   the tier; Spark does not claim PySpark as exact experience.
 
-### Phase 4 — CV parsing and profile intelligence — complete, awaiting approval
+### Phase 4 — CV parsing and profile intelligence — complete
+
+### Phase 5 — Global job discovery — complete
 - Audited in `docs/CV_PARSING.md`. `LayoutCvExtractor` positional reading and
   the 3-pass repair are kept.
 - `CvFileParser` now routes PDF/DOCX through `LayoutCvExtractor`, so there is

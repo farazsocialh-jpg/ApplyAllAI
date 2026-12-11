@@ -210,6 +210,45 @@ def _robots_sitemaps(text: str) -> list[str]:
     ]
 
 
+def parse_robots_disallows(text: str) -> list[str]:
+    """Return the ``Disallow`` paths declared in a robots.txt document."""
+    disallows: list[str] = []
+    for line in (text or "").splitlines():
+        match = re.match(r"\s*Disallow\s*:\s*(.*)$", line, re.I)
+        if not match:
+            continue
+        path = match.group(1).strip()
+        if path:
+            disallows.append(path)
+    return disallows
+
+
+def parse_robots_txt(text: str) -> dict[str, Any]:
+    """Parse sitemaps and disallow rules from a robots.txt document."""
+    return {
+        "sitemaps": _robots_sitemaps(text),
+        "disallows": parse_robots_disallows(text),
+    }
+
+
+def robots_disallowed(path: str, disallows: Iterable[str]) -> bool:
+    """Whether ``path`` matches any robots.txt ``Disallow`` rule."""
+    candidate = (path or "").strip() or "/"
+    for rule in disallows or ():
+        rule = str(rule or "").strip()
+        if not rule:
+            continue
+        if rule == "/":
+            return True
+        if candidate.startswith(rule):
+            return True
+    return False
+
+
+def is_robots_disallowed(path: str, disallows: Iterable[str]) -> bool:
+    return robots_disallowed(path, disallows)
+
+
 def crawl_site(
     site_url: str,
     *,
@@ -226,9 +265,11 @@ def crawl_site(
     origin = f"{parsed.scheme}://{parsed.netloc}"
     sitemap_candidates: list[str] = []
     failures: list[str] = []
+    disallows: list[str] = []
     try:
         robots = fetch(urljoin(origin, "/robots.txt"))
         sitemap_candidates.extend(_robots_sitemaps(robots))
+        disallows = parse_robots_disallows(robots)
     except Exception as exc:  # noqa: BLE001 - robots is optional
         logger.debug("robots_failed error=%s", type(exc).__name__)
     for fallback in ("/sitemap.xml", "/sitemap_index.xml", "/sitemap-jobs.xml"):
@@ -265,6 +306,8 @@ def crawl_site(
 
     jobs: list[NormalizedJob] = []
     for page_url in page_urls[:max_job_pages]:
+        if robots_disallowed(urlparse(page_url).path, disallows):
+            continue
         if sleep_seconds > 0:
             sleeper(sleep_seconds)
         try:
