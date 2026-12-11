@@ -146,6 +146,9 @@ class JobSearchRequest(BaseModel):
     closing_soon: bool = False
     work_modes: list[str] = Field(default_factory=list)
     employment_types: list[str] = Field(default_factory=list)
+    remote_scopes: list[str] = Field(default_factory=list)
+    seniorities: list[str] = Field(default_factory=list)
+    posted_within_days: int = 0
     query: str | None = None
     tier: str = "free"
     limit: int = Field(default=25, ge=1, le=100)
@@ -168,6 +171,7 @@ class JobSearchRequest(BaseModel):
 
     @field_validator(
         "roles", "skills", "work_modes", "employment_types", "work_authorisations",
+        "remote_scopes", "seniorities",
         mode="before",
     )
     @classmethod
@@ -185,6 +189,16 @@ class JobSearchRequest(BaseModel):
     def _tier(cls, value: Any) -> str:
         tier = str(value or "free").strip().lower()
         return tier if tier in {"free", "pro"} else "free"
+
+    @field_validator("posted_within_days", mode="before")
+    @classmethod
+    def _posted_within_days(cls, value: Any) -> int:
+        if value is None or value == "":
+            return 0
+        try:
+            return max(0, int(value))
+        except (TypeError, ValueError):
+            return 0
 
     def search_text(self) -> str:
         parts = [*(self.roles or []), self.query or "", *(self.skills or [])]
@@ -365,6 +379,9 @@ def search_jobs(
         query_text,
         request.work_modes,
         request.employment_types,
+        request.remote_scopes,
+        request.seniorities,
+        request.posted_within_days,
         request.country,
         request.city,
         request.location,
@@ -582,6 +599,9 @@ def search_jobs(
         jobs=[job.model_dump(mode="json") for job in candidates],
         work_modes=request.work_modes,
         employment_types=request.employment_types,
+        remote_scopes=request.remote_scopes,
+        seniorities=request.seniorities,
+        posted_within_days=request.posted_within_days,
         country=request.country,
         city=request.city,
         location=request.location,

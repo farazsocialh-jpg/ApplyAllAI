@@ -156,6 +156,9 @@ object DiscoveryClient {
         city: String? = null,
         workModes: List<String> = emptyList(),
         employmentTypes: List<String> = emptyList(),
+        remoteScopes: List<String> = emptyList(),
+        seniorities: List<String> = emptyList(),
+        postedWithinDays: Int = 0,
         query: String? = null,
         closingSoon: Boolean = false,
         tier: String = "free",
@@ -178,6 +181,9 @@ object DiscoveryClient {
             put("skills", buildJsonArray { skills.forEach { add(it) } })
             put("work_modes", buildJsonArray { workModes.forEach { add(it) } })
             put("employment_types", buildJsonArray { employmentTypes.forEach { add(it) } })
+            put("remote_scopes", buildJsonArray { remoteScopes.forEach { add(it) } })
+            put("seniorities", buildJsonArray { seniorities.forEach { add(it) } })
+            put("posted_within_days", postedWithinDays)
             put("tier", tier)
             put("limit", limit)
             put("offset", offset)

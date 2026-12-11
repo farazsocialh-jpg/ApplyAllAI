@@ -397,6 +397,43 @@ def _passes_query_and_role_gate(job, query, wanted_roles, mode="matched"):
     return True
 
 
+def seniority_label(title: str) -> str:
+    """Display label for the seniority implied by a job title (or 'Unspecified').
+
+    Mirrors ``com.jobradar.app.data.seniorityLabel`` in the Android client.
+    """
+    lower = (title or "").lower()
+    options = [
+        ("intern", "Intern"),
+        ("graduate", "Graduate"),
+        ("junior", "Junior"),
+        ("mid", "Mid"),
+        ("intermediate", "Mid"),
+        ("senior", "Senior"),
+        ("staff", "Staff"),
+        ("lead", "Lead"),
+        ("principal", "Principal"),
+        ("head", "Head"),
+        ("director", "Director"),
+        ("chief", "Chief"),
+        ("vp", "VP"),
+    ]
+    ranks = {
+        "intern": 0, "graduate": 1, "junior": 1, "mid": 2, "intermediate": 2,
+        "senior": 3, "staff": 4, "lead": 4, "principal": 5, "head": 6,
+        "director": 6, "chief": 7, "vp": 7,
+    }
+    best_label = "Unspecified"
+    best_rank = -1
+    for word, label in options:
+        if re.search(r"\b" + re.escape(word) + r"\b", lower):
+            rank = ranks.get(word, 0)
+            if rank > best_rank:
+                best_rank = rank
+                best_label = label
+    return best_label
+
+
 def rank_search_results(
     *,
     query: str,
@@ -405,6 +442,9 @@ def rank_search_results(
     jobs: Sequence[Mapping[str, Any]],
     work_modes: Sequence[str] = (),
     employment_types: Sequence[str] = (),
+    remote_scopes: Sequence[str] = (),
+    seniorities: Sequence[str] = (),
+    posted_within_days: int = 0,
     country: str | None = None,
     city: str | None = None,
     location: str | None = None,
@@ -424,6 +464,14 @@ def rank_search_results(
     current = now or datetime.now(timezone.utc)
     wanted_modes = {str(mode).lower() for mode in work_modes if str(mode).strip()}
     wanted_types = {str(emp).lower() for emp in employment_types if str(emp).strip()}
+    wanted_remote_scopes = {str(s).strip().upper() for s in remote_scopes if str(s).strip()}
+    wanted_seniorities = {str(s).strip() for s in seniorities if str(s).strip()}
+    try:
+        posted_days = int(posted_within_days or 0)
+    except (TypeError, ValueError):
+        posted_days = 0
+    if posted_days < 0:
+        posted_days = 0
     wanted_country = (country or "").strip().upper()
     wanted_city = (city or "").strip().lower()
     location_terms = [term for term in tokenize(location or "") if len(term) > 1]
@@ -444,6 +492,44 @@ def rank_search_results(
             continue
         if wanted_types and employment_type not in wanted_types and employment_type != "unknown":
             continue
+        if wanted_remote_scopes:
+            from .. import contracts as _contracts
+            from . import remote_scope as _remote_scope
+
+            supplied_scope = str(job.get("remote_scope") or "").strip().upper()
+            if supplied_scope:
+                job_scope = _contracts.remote_scope(supplied_scope).value
+            else:
+                reach = _remote_scope.remote_scope_from_text(
+                    location_text=str(job.get("location_text") or ""),
+                    description=str(job.get("description") or ""),
+                    work_mode=str(job.get("work_mode") or ""),
+                    remote=bool(job.get("remote")) or str(job.get("work_mode") or "").lower() == "remote",
+                )
+                job_scope = reach["scope"]
+            if job_scope not in wanted_remote_scopes:
+                continue
+        if wanted_seniorities:
+            if seniority_label(str(job.get("title") or "")) not in wanted_seniorities:
+                continue
+        if posted_days > 0:
+            hours_ago = 24.0
+            posted_at_val = job.get("posted_at")
+            if isinstance(posted_at_val, str):
+                try:
+                    dt = datetime.fromisoformat(posted_at_val.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    hours_ago = max(0.0, (current - dt).total_seconds() / 3600.0)
+                except ValueError:
+                    hours_ago = 24.0
+            elif isinstance(posted_at_val, datetime):
+                dt = posted_at_val
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                hours_ago = max(0.0, (current - dt).total_seconds() / 3600.0)
+            if hours_ago > posted_days * 24:
+                continue
         if wanted_country:
             from . import remote_scope
             from .job_index import country_name_for

@@ -350,9 +350,6 @@ fun RadarFeedScreen(
                     state.employmentTypeFilter.isEmpty() ||
                         state.employmentTypeFilter.any { it.equals(ranked.listing.employmentType, ignoreCase = true) }
                     ) &&
-                (state.remoteScopeFilter.isEmpty() || ranked.listing.remoteScope.name in state.remoteScopeFilter) &&
-                (state.seniorityFilter.isEmpty() || seniorityLabel(ranked.listing.title) in state.seniorityFilter) &&
-                (state.postedWithinDays <= 0 || ranked.listing.postedHoursAgo <= state.postedWithinDays * 24.0) &&
                 ranked.percent >= state.minMatchPercent
         }
 

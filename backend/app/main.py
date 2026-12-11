@@ -972,6 +972,8 @@ def create_app() -> Any:
             "closing_soon": str(request.query_params.get("closing_soon") or "").lower() in {"1", "true", "yes"},
             "work_modes": values("work_modes"),
             "employment_types": values("employment_types"),
+            "remote_scopes": values("remote_scopes"),
+            "seniorities": values("seniorities"),
             "query": single("query"),
             "tier": single("tier") or "free",
             "limit": limit,
@@ -979,6 +981,7 @@ def create_app() -> Any:
             "mode": single("mode") or single("view") or "matched",
             "all_jobs": str(request.query_params.get("all_jobs") or "").lower() in {"1", "true", "yes"},
             "unfiltered": str(request.query_params.get("unfiltered") or "").lower() in {"1", "true", "yes"},
+            "posted_within_days": (lambda v: int(v) if v and v.strip().isdigit() else 0)(request.query_params.get("posted_within_days")),
         }
         search_request = _job_search_request(payload)
         if caller is None and search_request.tier == "pro":
