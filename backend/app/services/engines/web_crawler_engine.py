@@ -15,6 +15,11 @@ from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import urljoin, urlparse
 
 from ..html_text import html_to_markdown
+try:
+    from ..connector_registry import get_connector_registry
+except Exception:  # pragma: no cover
+    def get_connector_registry():  # type: ignore[misc]
+        return None
 from ..job_index import (
     NormalizedJob,
     normalize_employment_type,
@@ -256,6 +261,7 @@ def crawl_site(
     max_job_pages: int = 40,
     sleep_seconds: float = 0.0,
     sleeper: Callable[[float], None] = time.sleep,
+    registry: Any = None,
 ) -> tuple[list[NormalizedJob], list[str]]:
     """Discover job URLs from robots.txt/sitemaps, then extract JSON-LD jobs."""
     fetch = fetcher or _default_fetch
@@ -325,9 +331,10 @@ def crawl_sites(
     *,
     fetcher: Fetcher | None = None,
     max_job_pages: int = 25,
+    registry: Any = None,
 ) -> list[NormalizedJob]:
     jobs: list[NormalizedJob] = []
     for site_url in site_urls:
-        found, _failures = crawl_site(site_url, fetcher=fetcher, max_job_pages=max_job_pages)
+        found, _failures = crawl_site(site_url, fetcher=fetcher, max_job_pages=max_job_pages, registry=registry)
         jobs.extend(found)
     return jobs

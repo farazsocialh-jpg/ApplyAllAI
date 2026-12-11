@@ -18,6 +18,11 @@ from typing import Any, Callable, Mapping
 from urllib.parse import quote
 
 from ..html_text import html_to_markdown
+try:
+    from ..connector_registry import get_connector_registry
+except Exception:  # pragma: no cover
+    def get_connector_registry():  # type: ignore[misc]
+        return None
 from ..job_index import (
     NormalizedJob,
     country_code,
@@ -368,8 +373,14 @@ def fetch_public_feeds(
     *,
     get_json: Getter | None = None,
     limit_per_feed: int = 40,
+    registry: Any = None,
 ) -> tuple[list[NormalizedJob], list[str]]:
     """Fetch every zero-key feed, isolating per-provider failures."""
+    if registry is None:
+        try:
+            registry = get_connector_registry()
+        except Exception:  # noqa: BLE001
+            registry = None
     jobs: list[NormalizedJob] = []
     sources: list[str] = []
     connectors = (
@@ -381,12 +392,25 @@ def fetch_public_feeds(
         ("weworkremotely", lambda: fetch_weworkremotely(limit=limit_per_feed)),
     )
     for name, connector in connectors:
+        entry = registry.get(name) if registry is not None and hasattr(registry, "get") else None
+        if entry is not None and getattr(entry, "enabled", True) is False:
+            continue
         try:
             found = connector()
         except Exception as exc:  # noqa: BLE001 - one feed down must not stop the rest
             logger.debug("public_feed_failed feed=%s error=%s", name, type(exc).__name__)
+            if registry is not None and hasattr(registry, "record_failure"):
+                try:
+                    registry.record_failure(name)
+                except Exception:  # noqa: BLE001
+                    pass
             continue
         jobs.extend(found)
         if found:
             sources.append(FEED_SOURCES[name])
+        if registry is not None and hasattr(registry, "record_success"):
+            try:
+                registry.record_success(name)
+            except Exception:  # noqa: BLE001
+                pass
     return jobs, sources

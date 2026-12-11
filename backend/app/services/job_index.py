@@ -1094,8 +1094,10 @@ class PostgresJobIndex:
         with self._connect() as conn:
             result = conn.execute(
                 "UPDATE job_index SET dead_at = now() "
-                "WHERE dead_at IS NULL AND (expires_at IS NOT NULL AND expires_at < now() "
-                "OR closing_at IS NOT NULL AND closing_at < now())"
+                "WHERE dead_at IS NULL AND ("
+                "(expires_at IS NOT NULL AND expires_at < now()) "
+                "OR (closing_at IS NOT NULL AND closing_at < now())"
+                ")"
             )
             return int(getattr(result, "rowcount", 0) or 0)
 
