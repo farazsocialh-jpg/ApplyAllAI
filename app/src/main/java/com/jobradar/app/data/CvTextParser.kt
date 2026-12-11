@@ -19,12 +19,18 @@ object CvTextParser {
         return (text.length.toDouble() / pageCount) < 50.0
     }
 
-    fun parse(text: String): StructuredCvProfile {
+    /**
+     * @param fromOcr true when [text] came from ML Kit, so the review screen can
+     * warn that the values are recognised, not printed.
+     */
+    fun parse(text: String, fromOcr: Boolean = false): StructuredCvProfile {
         if (text.isBlank()) {
             return StructuredCvProfile(
                 diagnostics = listOf("No CV text was provided. Paste text or build the profile manually."),
             )
         }
-        return GoldStandardCvParser.parse(LayoutCvExtractor.extractPlainLines(text))
+        val lines = LayoutCvExtractor.extractPlainLines(text)
+            .map { if (fromOcr) it.copy(ocr = true) else it }
+        return GoldStandardCvParser.parse(lines)
     }
 }

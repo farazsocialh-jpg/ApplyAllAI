@@ -33,6 +33,10 @@ data class StyledLine(
     val y: Float,
     val fontSize: Float,
     val isBold: Boolean,
+    /** True when the text came from ML Kit OCR, so the UI can warn about it. */
+    val ocr: Boolean = false,
+    /** ML Kit line confidence (0..1). Null for selectable text. */
+    val confidence: Float? = null,
 )
 
 /**
@@ -178,6 +182,8 @@ object LayoutCvExtractor {
                                     y = box.top.toFloat(),
                                     fontSize = box.height() * 0.75f,
                                     isBold = false,
+                                    ocr = true,
+                                    confidence = line.confidence,
                                 ),
                             )
                         }
@@ -259,42 +265,68 @@ object LayoutCvExtractor {
         } catch (_: Exception) {
             return emptyList()
         }
-        val ordered = parts.filter { it.first.startsWith("word/header") }.sortedBy { it.first } +
-            parts.filter { it.first == "word/document.xml" } +
-            parts.filter { it.first.startsWith("word/footer") }.sortedBy { it.first }
+        val headers = parts.filter { it.first.startsWith("word/header") }.sortedBy { it.first }
+        val body = parts
+            .filter { it.first == "word/document.xml" || it.first == "word/footnotes.xml" || it.first == "word/endnotes.xml" }
+            .sortedBy { if (it.first == "word/document.xml") 0 else 1 }
+        val footers = parts.filter { it.first.startsWith("word/footer") }.sortedBy { it.first }
         val out = mutableListOf<StyledLine>()
-        ordered.forEach { (_, xml) -> parseDocxXml(xml, out) }
+        headers.forEach { (_, xml) -> parseDocxXml(xml, out, startPage = 1) }
+        // The body carries the page count: an explicit page break or Word's own
+        // lastRenderedPageBreak moves every later line to the next page.
+        var lastPage = 1
+        body.forEach { (_, xml) -> lastPage = parseDocxXml(xml, out, startPage = lastPage) }
+        footers.forEach { (_, xml) -> parseDocxXml(xml, out, startPage = lastPage) }
         return out
     }
 
-    private fun parseDocxXml(xml: ByteArray, out: MutableList<StyledLine>) {
+    /** Returns the last page number this part reached. */
+    private fun parseDocxXml(xml: ByteArray, out: MutableList<StyledLine>, startPage: Int): Int {
         val parser = Xml.newPullParser()
         try {
             parser.setInput(ByteArrayInputStream(xml), null)
         } catch (_: Exception) {
-            return
+            return startPage
         }
         val buffer = StringBuilder()
         var bold = false
+        var sizePt = 0f
         var inRunProperties = false
         var inText = false
+        var page = startPage
+        var breakCounted = false
+        var inCell = false
 
         fun flush() {
-            val value = buffer.toString().replace(Regex("""\s+"""), " ").trim()
+            val value = buffer.toString()
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .trim('|')
+                .trim()
             if (value.isNotEmpty()) {
                 out.add(
                     StyledLine(
                         text = value,
-                        page = 1,
+                        page = page,
                         x = 0f,
                         y = out.size * 20f,
-                        fontSize = if (bold) 11f else 10f,
+                        fontSize = if (sizePt > 0f) sizePt else if (bold) 11f else 10f,
                         isBold = bold,
                     ),
                 )
             }
             buffer.setLength(0)
             bold = false
+            sizePt = 0f
+        }
+
+        fun pageBreak() {
+            // Word can write lastRenderedPageBreak and an explicit page break
+            // for the same break; count the pair once.
+            if (breakCounted) return
+            flush()
+            page += 1
+            breakCounted = true
         }
 
         try {
@@ -304,19 +336,41 @@ object LayoutCvExtractor {
                     XmlPullParser.START_TAG -> {
                         when (parser.name.substringAfter(':').lowercase()) {
                             "rpr" -> inRunProperties = true
-                            "b" -> if (inRunProperties) bold = true
-                            "t" -> inText = true
+                            "b" -> if (inRunProperties && !docxFlagIsOff(parser)) bold = true
+                            "sz" -> if (inRunProperties) {
+                                val halfPoints = docxAttribute(parser, "val")?.toFloatOrNull()
+                                if (halfPoints != null && halfPoints > 0f) sizePt = halfPoints / 2f
+                            }
+                            "t" -> {
+                                inText = true
+                                breakCounted = false
+                            }
                             "tab" -> buffer.append(' ')
-                            "br", "cr" -> buffer.append(' ')
+                            "br", "cr" -> {
+                                if (docxAttribute(parser, "type").equals("page", ignoreCase = true)) {
+                                    pageBreak()
+                                } else {
+                                    buffer.append(' ')
+                                }
+                            }
+                            "lastrenderedpagebreak" -> pageBreak()
+                            "tc" -> inCell = true
                         }
                     }
                     XmlPullParser.TEXT -> if (inText) buffer.append(parser.text)
-                    XmlPullParser.END_TAG -> {
-                        when (parser.name.substringAfter(':').lowercase()) {
-                            "rpr" -> inRunProperties = false
-                            "t" -> inText = false
-                            "p" -> flush()
-                            "tc" -> buffer.append(" | ")
+                    XmlPullParser.END_TAG -> when (parser.name.substringAfter(':').lowercase()) {
+                        "rpr" -> inRunProperties = false
+                        "t" -> inText = false
+                        // A table row becomes one line: cells are separated, and
+                        // the row ends at the same boundary as a paragraph.
+                        "p" -> if (inCell) buffer.append(' ') else flush()
+                        "tc" -> {
+                            inCell = false
+                            buffer.append(" | ")
+                        }
+                        "tr" -> {
+                            inCell = false
+                            flush()
                         }
                     }
                 }
@@ -326,7 +380,18 @@ object LayoutCvExtractor {
         } catch (_: Exception) {
             flush()
         }
+        return page
     }
+
+    private fun docxAttribute(parser: XmlPullParser, name: String): String? =
+        parser.getAttributeValue(null, name)
+            ?: parser.getAttributeValue(W_NAMESPACE, name)
+            ?: parser.getAttributeValue(W_NAMESPACE, "w:$name")
+
+    private fun docxFlagIsOff(parser: XmlPullParser): Boolean =
+        docxAttribute(parser, "val")?.lowercase() in setOf("0", "false", "off")
+
+    private const val W_NAMESPACE = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
     // ------------------------------------------------------------ Plain text
 

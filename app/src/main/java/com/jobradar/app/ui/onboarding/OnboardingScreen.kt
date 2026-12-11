@@ -289,6 +289,50 @@ private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
         }
     }
 
+    if (draft.ocrPages.isNotEmpty()) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(extras.warningBg, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Some text came from OCR", style = MaterialTheme.typography.titleSmall, color = extras.warning)
+            Text(
+                "Page(s) ${draft.ocrPages.joinToString(", ")}. " +
+                    "${draft.ocrLowConfidenceLines} line(s) are below 70% recognition confidence. " +
+                    "Check the name, employer and date fields below.",
+                style = MaterialTheme.typography.bodySmall,
+                color = extras.muted,
+            )
+        }
+    }
+
+    if (draft.provenance.isNotEmpty()) {
+        var showEvidence by remember(draft.provenance) { mutableStateOf(false) }
+        TextButton(onClick = { showEvidence = !showEvidence }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+            Text(if (showEvidence) "Hide parse evidence" else "Show parse evidence")
+        }
+        if (showEvidence) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                draft.provenance.take(24).forEach { entry ->
+                    val page = entry.page?.let { " · page $it" }.orEmpty()
+                    val section = entry.section.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    Text(
+                        "${entry.field} · ${entry.pass} · ${entry.origin.name.lowercase()}$page$section",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+            }
+        }
+        if (draft.diagnostics.isNotEmpty()) {
+            draft.diagnostics.take(3).forEach { line ->
+                Text(line, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+            }
+        }
+    }
+
     OutlinedTextField(
         value = review.fullName,
         onValueChange = { value -> vm.updateReview { it.copy(fullName = value) } },

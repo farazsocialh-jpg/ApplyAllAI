@@ -35,6 +35,7 @@ import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
+import com.jobradar.app.data.FieldProvenance
 import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.FixCardState
 import com.jobradar.app.data.GoogleSignIn
@@ -205,6 +206,11 @@ data class OnboardingDraft(
     val backendStatus: String = "",
     val backendStage: String = "",
     val diagnostics: List<String> = emptyList(),
+    /** Per-field parse evidence shown in Quick Review; lost on restart is fine. */
+    val provenance: List<FieldProvenance> = emptyList(),
+    /** Pages whose text came from OCR, and how many lines are low confidence. */
+    val ocrPages: List<Int> = emptyList(),
+    val ocrLowConfidenceLines: Int = 0,
     val currency: String = "USD",
     val currencyAssumed: Boolean = true,
     val review: ReviewDraft = ReviewDraft(),
@@ -806,11 +812,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 // extraction, which also runs entirely on-device.
                 cv = runCatching {
                     val context = getApplication<android.app.Application>()
-                    val text = CvFileParser.extractText(context, bytes, fileName, mimeType)
-                    if (text.isBlank()) {
+                    val parsed = CvFileParser.parse(context, bytes, fileName, mimeType)
+                    if (parsed.diagnostics.any { it.startsWith("No CV text") }) {
                         throw IllegalStateException("No text could be extracted from $fileName.")
                     }
-                    CvTextParser.parse(text)
+                    parsed
                 }.getOrNull()
                 stage = "On-device parser"
                 backendStage = "on-device"
@@ -868,6 +874,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             backendStatus = backendStatus,
             backendStage = backendStage,
             diagnostics = diagnostics,
+            provenance = cv.provenance,
+            ocrPages = cv.ocrPages,
+            ocrLowConfidenceLines = cv.ocrLowConfidenceLines,
             // A new parse replaces every structured field: keeping the previous
             // CV's values with ifBlank is what produced stale review data.
             review = review.copy(

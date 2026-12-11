@@ -1,0 +1,25 @@
+Lena Müller
+Data Analystin
+lena.mueller@example.de | +49 30 1234567 | Berlin, Deutschland
+
+ZUSAMMENFASSUNG
+Data Analystin mit sechs Jahren Erfahrung in SQL, Python und Power BI für Finanzteams.
+
+BERUFSERFAHRUNG
+Senior Data Analystin
+Nordwind GmbH, Berlin | Jan 2021 - heute
+Erstellte Power BI Dashboards für Finanz und Operations in fünf Märkten.
+Baute SQL Modelle und Airflow Pipelines für das Reporting.
+
+Data Analystin
+Blaupunkt AG, Hamburg | Mar 2018 - Dec 2020
+Automatisierte Monatsberichte mit Python und Excel.
+
+AUSBILDUNG
+Technische Universität Berlin | 2014 - 2018 | BSc Informatik
+
+KENNTNISSE
+SQL, Python, Power BI, Azure, Apache Airflow, dbt
+
+ZERTIFIKATE
+Microsoft Certified: Power BI Data Analyst Associate

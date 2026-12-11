@@ -128,6 +128,22 @@ data class Profile(
     val summary: String = "",
 )
 
+/** Whether a field was printed in the CV or derived by the parser. */
+enum class FieldOrigin { EXPLICIT, INFERRED }
+
+/**
+ * Where one extracted field came from. The review screen shows this so a user
+ * can judge a value instead of trusting it blindly.
+ */
+data class FieldProvenance(
+    val field: String,
+    /** PDF/DOCX page the source line is on; null when no source line was found. */
+    val page: Int? = null,
+    val section: String = "",
+    val pass: String = "",
+    val origin: FieldOrigin = FieldOrigin.EXPLICIT,
+)
+
 /**
  * Structured CV data shared by the local text parser and the backend import
  * client. Nothing here is a raw pasted header/contact line: every field is a
@@ -153,6 +169,12 @@ data class StructuredCvProfile(
     val achievements: List<String> = emptyList(),
     /** Target role / tagline printed under the name in the header. */
     val headline: String = "",
+    /** Per-field evidence: page, section, parser pass, explicit or inferred. */
+    val provenance: List<FieldProvenance> = emptyList(),
+    /** Pages whose text came from OCR. Empty when the file had selectable text. */
+    val ocrPages: List<Int> = emptyList(),
+    /** OCR lines below the 0.70 confidence threshold. */
+    val ocrLowConfidenceLines: Int = 0,
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */

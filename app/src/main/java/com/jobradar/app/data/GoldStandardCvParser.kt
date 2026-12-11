@@ -27,6 +27,9 @@ data class GoldParseResult(
 
 object GoldStandardCvParser {
 
+    /** ML Kit confidence below this value is shown to the user as uncertain. */
+    private const val OCR_CONFIDENCE_THRESHOLD = 0.70f
+
     private enum class Section {
         HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, AWARDS, PROJECTS, NONE,
     }
@@ -45,12 +48,12 @@ object GoldStandardCvParser {
     private val BULLET_PREFIX = Regex("""^\s*(?:[•▪◦‣·>*+\-–—]|\d+[.)])\s+""")
     private val MONTH = """(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*"""
     private val DATE_RANGE = Regex(
-        """(?:$MONTH\s+)?\b(?:19|20)\d{2}\b\s*(?:–|—|-|to)\s*""" +
-            """(?:Present|Current|Now|Ongoing|(?:$MONTH\s+)?\b(?:19|20)\d{2}\b)""",
+        """(?:$MONTH\s+)?\b(?:19|20)\d{2}\b\s*(?:–|—|-|to|bis)\s*""" +
+            """(?:Present|Current|Now|Ongoing|Heute|Aujourd'hui|Actualidad|(?:$MONTH\s+)?\b(?:19|20)\d{2}\b)""",
         RegexOption.IGNORE_CASE,
     )
     private val YEAR = Regex("""\b(?:19|20)\d{2}\b""")
-    private val DATE_SPLIT = Regex("""\s*(?:–|—|-)\s*|\s+to\s+""", RegexOption.IGNORE_CASE)
+    private val DATE_SPLIT = Regex("""\s*(?:–|—|-)\s*|\s+(?:to|bis)\s+""", RegexOption.IGNORE_CASE)
     private val SKILL_PROSE_STARTERS = setOf(
         "i", "we", "my", "our", "and", "or", "to", "with", "the", "a", "an", "for",
         "across", "delivered", "led", "built", "responsible", "using", "including",
@@ -112,12 +115,78 @@ object GoldStandardCvParser {
         finalAudit.gaps.forEach { gap ->
             if (gap.message !in diagnostics) diagnostics.add(gap.message)
         }
+        val ocrPages = content.filter { it.ocr }.map { it.page }.distinct().sorted()
+        val lowConfidence = content.count { it.ocr && (it.confidence ?: 1f) < OCR_CONFIDENCE_THRESHOLD }
+        if (ocrPages.isNotEmpty()) {
+            diagnostics.add(
+                "OCR text used on page(s) ${ocrPages.joinToString(", ")}; " +
+                    "$lowConfidence line(s) are below ${(OCR_CONFIDENCE_THRESHOLD * 100).toInt()}% confidence. " +
+                    "Check names, employers and dates in review.",
+            )
+        }
+        val withEvidence = attachProvenance(repaired, content)
         return GoldParseResult(
-            profile = repaired.copy(diagnostics = diagnostics),
+            profile = withEvidence.copy(
+                diagnostics = diagnostics,
+                ocrPages = ocrPages,
+                ocrLowConfidenceLines = lowConfidence,
+            ),
             confidence = finalAudit.confidence,
             gaps = finalAudit.gaps,
             diagnostics = diagnostics,
         )
+    }
+
+    /**
+     * Records where each extracted field came from: the page of the source
+     * line, the active section, the parser pass and whether the value was
+     * printed in the file or derived from it.
+     */
+    private fun attachProvenance(profile: StructuredCvProfile, raw: List<StyledLine>): StructuredCvProfile {
+        val sections = sectionByIndex(raw)
+        val entries = mutableListOf<FieldProvenance>()
+
+        fun add(field: String, value: String?, pass: String, origin: FieldOrigin = FieldOrigin.EXPLICIT) {
+            if (value.isNullOrBlank()) return
+            val needle = value.trim().take(48)
+            val index = raw.indexOfFirst { it.text.contains(needle, ignoreCase = true) }
+            val page = raw.getOrNull(index)?.page
+            entries += FieldProvenance(
+                field = field,
+                page = page,
+                section = sections.getOrNull(index)?.let { it.name.lowercase() }.orEmpty(),
+                pass = pass,
+                origin = if (page == null) FieldOrigin.INFERRED else origin,
+            )
+        }
+
+        add("fullName", profile.fullName, "patterns")
+        add("headline", profile.headline, "layout", FieldOrigin.INFERRED)
+        add("contactEmail", profile.contactEmail, "patterns")
+        add("phone", profile.phone, "patterns")
+        add("location", profile.location, "patterns")
+        add("linkedinUrl", profile.linkedinUrl, "patterns")
+        add("githubUrl", profile.githubUrl, "patterns")
+        add("summary", profile.summary.split(Regex("""\s+""")).take(5).joinToString(" "), "layout")
+        profile.skills.firstOrNull()?.let { add("skills", it, "layout") }
+        profile.experiences.forEachIndexed { index, entry ->
+            add("experiences[$index]", entry.title.ifBlank { entry.employer }, "layout")
+        }
+        profile.education.forEachIndexed { index, entry ->
+            add("education[$index]", entry.institution, "layout")
+        }
+        profile.certifications.firstOrNull()?.let { add("certifications", it, "layout") }
+        profile.achievements.firstOrNull()?.let { add("achievements", it, "layout") }
+        profile.projects.firstOrNull()?.let { add("projects", it, "layout") }
+        return profile.copy(provenance = entries)
+    }
+
+    private fun sectionByIndex(raw: List<StyledLine>): List<Section> {
+        var current = Section.NONE
+        return raw.map { line ->
+            detectSectionWide(line.text.trim())?.let { current = it }
+            current
+        }
     }
 
     // ------------------------------------------------------------------
@@ -963,6 +1032,24 @@ object GoldStandardCvParser {
         ) to Section.AWARDS,
         Regex("""^(?:publications|languages|volunteer(?:ing| experience)?|community involvement)$""") to Section.AWARDS,
         Regex("""^(?:projects|selected projects|personal projects|portfolio|publications)$""") to Section.PROJECTS,
+        // German, French and Spanish headings. Accents are removed by normalize().
+        Regex("""^(?:berufserfahrung|beruflicher werdegang|arbeitserfahrung|praxis)$""") to Section.EXPERIENCE,
+        Regex("""^(?:ausbildung|bildung|schulbildung|studium)$""") to Section.EDUCATION,
+        Regex("""^(?:kenntnisse|fahigkeiten|kompetenzen|fertigkeiten)$""") to Section.SKILLS,
+        Regex("""^(?:zusammenfassung|berufsprofil|profil|uber mich)$""") to Section.SUMMARY,
+        Regex("""^(?:zertifikate|zertifizierungen|weiterbildung|kurse)$""") to Section.CERTIFICATIONS,
+        Regex("""^(?:erfolge|auszeichnungen|leistungen)$""") to Section.ACHIEVEMENTS,
+        Regex("""^(?:experience professionnelle|parcours professionnel|emplois)$""") to Section.EXPERIENCE,
+        Regex("""^(?:formation|education|diplomes|etudes)$""") to Section.EDUCATION,
+        Regex("""^(?:competences|aptitudes|savoir faire)$""") to Section.SKILLS,
+        Regex("""^(?:resume|profil professionnel|a propos)$""") to Section.SUMMARY,
+        Regex("""^(?:certifications|formations complementaires)$""") to Section.CERTIFICATIONS,
+        Regex("""^(?:experiencia profesional|experiencia laboral|trayectoria)$""") to Section.EXPERIENCE,
+        Regex("""^(?:formacion academica|formacion|educacion|estudios)$""") to Section.EDUCATION,
+        Regex("""^(?:habilidades|competencias|aptitudes|conocimientos)$""") to Section.SKILLS,
+        Regex("""^(?:resumen|perfil profesional|perfil|sobre mi)$""") to Section.SUMMARY,
+        Regex("""^(?:certificaciones|certificados)$""") to Section.CERTIFICATIONS,
+        Regex("""^(?:logros|reconocimientos)$""") to Section.ACHIEVEMENTS,
     )
 
     private fun sectionAlias(normalized: String): Section? =
