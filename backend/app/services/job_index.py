@@ -1164,7 +1164,9 @@ _INDEX_LOCK = threading.Lock()
 
 
 def create_job_index() -> InMemoryJobIndex | PostgresJobIndex:
-    dsn = os.environ.get("DATABASE_URL", "").strip()
+    if os.environ.get("USE_POSTGRES_JOB_INDEX", "0").strip() != "1":
+        return InMemoryJobIndex()
+    dsn = (os.environ.get("DATABASE_URL") or os.environ.get("NEON_DATABASE_URL") or "").strip()
     if dsn.startswith(("postgres://", "postgresql://")):
         try:
             index = PostgresJobIndex(dsn)

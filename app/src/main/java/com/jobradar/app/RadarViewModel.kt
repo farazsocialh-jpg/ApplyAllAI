@@ -2181,6 +2181,23 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     /** One pull of the live feed. The startup gate awaits this directly. */
     internal suspend fun performLiveFeed(append: Boolean = false) {
         if (append && !state.hasMoreJobs) return
+        // Hydrate from the HF edge shard first so the feed is never blocked on Render.
+        if (!append) {
+            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val roleHint = state.activePersona.targetTitles.joinToString(" ")
+            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                preferences = preferences,
+                country = state.selectedCountry.takeIf { it.isNotBlank() },
+                roleText = roleHint,
+                allJobs = allJobs,
+            )) {
+                is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
+                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
+                    update { refreshFeed(it.copy(liveListings = shard.listings)) }
+                }
+                else -> Unit
+            }
+        }
         run {
             val searchBlank = state.search.isBlank()
             // Cold start only: hydrate from Room cache when nothing is loaded yet.
@@ -2190,11 +2207,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     update { refreshFeed(it.copy(liveListings = cached)) }
                 } else {
                     val roleHint = state.activePersona.targetTitles.joinToString(" ")
+                    val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
                     val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                        preferences = preferences,
                         country = state.selectedCountry.takeIf { it.isNotBlank() },
                         roleText = roleHint,
+                        allJobs = allJobs,
                     )
-                    if (shard is com.jobradar.app.data.DiscoveryResult.Success && shard.listings.isNotEmpty()) {
+                    if (shard is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated && shard.listings.isNotEmpty()) {
                         update { refreshFeed(it.copy(liveListings = shard.listings)) }
                     }
                 }
@@ -2279,8 +2299,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             }
             update { current ->
                 val merged = when {
-                    fetched.isEmpty() && (append || failureError != null) -> current.liveListings
-                    fetched.isEmpty() -> emptyList()
+                    fetched.isEmpty() -> current.liveListings
                     append -> (current.liveListings + fetched).distinctBy { it.id }
                     else -> fetched.distinctBy { it.id }
                 }
@@ -2325,46 +2344,58 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
      */
     fun bootstrapApp() {
         bootstrapJob?.cancel()
-        update { it.copy(startup = StartupGateState()) }
         bootstrapJob = viewModelScope.launch {
-            val allowHttp = CvImportClient.isDebuggable(getApplication())
-            val gate = StartupGate(
-                wakeService = {
-                    withContext(Dispatchers.IO) {
-                        com.jobradar.app.data.DiscoveryClient.wakeService(preferences, allowHttp)
-                    }
-                },
-                cacheAvailable = {
-                    withContext(Dispatchers.IO) {
-                        runCatching { store.cachedListings() }.getOrDefault(emptyList()).isNotEmpty()
-                    }
-                },
-                loadFilters = {
-                    val countries = withContext(Dispatchers.IO) {
-                        com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", allowHttp)
-                    }
-                    update { it.copy(geoCountries = countries, geoLoading = false) }
-                    val country = state.selectedCountry
-                    if (country.isNotBlank()) {
-                        val cities = withContext(Dispatchers.IO) {
-                            com.jobradar.app.data.DiscoveryClient.fetchCities(preferences, country, "", allowHttp)
-                        }
-                        update { it.copy(geoCities = cities, geoLoading = false) }
-                    }
-                },
-                loadListings = {
-                    performLiveFeed(append = false)
-                    state.liveListings.isNotEmpty() || state.feed.isNotEmpty()
-                },
-                emit = { next -> update { it.copy(startup = next) } },
-            )
-            val result = gate.run()
-            if (result.errorMessage != null && !result.hasOfflineFallback) {
-                // Keep the loading screen up with its inline Retry.
-                return@launch
+            // 1. Instant Room hydration
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { store.cachedListings() }.getOrDefault(emptyList())
             }
-            kotlinx.coroutines.delay(200L)
-            update { it.copy(startup = result.copy(isBootstrapping = false)) }
+            if (cached.isNotEmpty()) {
+                update {
+                    refreshFeed(
+                        it.copy(
+                            liveListings = cached,
+                            startup = it.startup.copy(isBootstrapping = false, progress = 1f),
+                        ),
+                    )
+                }
+            }
+
+            // 2. Fast HF Edge Shard hydration (<400ms, no Render cold start)
+            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val roleHint = state.activePersona.targetTitles.joinToString(" ")
+            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                preferences = preferences,
+                country = state.selectedCountry.takeIf { it.isNotBlank() },
+                roleText = roleHint,
+                allJobs = allJobs,
+            )) {
+                is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
+                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
+                    update {
+                        refreshFeed(
+                            it.copy(
+                                liveListings = shard.listings,
+                                startup = it.startup.copy(isBootstrapping = false, progress = 1f),
+                                message = "Loaded ${shard.listings.size} jobs",
+                            ),
+                        )
+                    }
+                }
+                else -> {
+                    update { it.copy(startup = it.startup.copy(isBootstrapping = false, progress = 1f)) }
+                }
+            }
+
+            // 3. Background Render wake + geo filters (never blocks UI)
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            launch(Dispatchers.IO) {
+                if (com.jobradar.app.data.DiscoveryClient.wakeService(preferences, allowHttp)) {
+                    val countries = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", allowHttp)
+                    withContext(Dispatchers.Main) {
+                        update { it.copy(geoCountries = countries, geoLoading = false) }
+                    }
+                }
+            }
         }
     }
 
@@ -2641,6 +2672,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun deleteEverything() {
+        bootstrapJob?.cancel()
         pendingApplyDraft = null
         val app = getApplication<Application>()
         val token = CvImportClient.authToken(preferences)

@@ -262,46 +262,72 @@ object DiscoveryClient {
         return@withContext DiscoveryResult.Failure(lastError)
     }
 
+    sealed interface EdgeShardResult {
+        data class Updated(val listings: List<Listing>) : EdgeShardResult
+        data object NotModified : EdgeShardResult
+        data class Failure(val error: String) : EdgeShardResult
+    }
+
     suspend fun fetchEdgeShard(
+        preferences: SharedPreferences,
         country: String?,
         roleText: String,
-    ): DiscoveryResult = withContext(Dispatchers.IO) {
+        allJobs: Boolean = false,
+    ): EdgeShardResult = withContext(Dispatchers.IO) {
         val cc = country?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "GLOBAL_REMOTE"
         val lower = roleText.lowercase()
-        val category = if (listOf("data", "analytics", "bi", "ml", "sql").any { it in lower }) {
-            "data_ai"
-        } else {
-            "it_software"
+        val category = when {
+            allJobs -> "all"
+            listOf("data", "analytics", "bi", "ml", "sql", "warehouse", "etl").any { it in lower } -> "data_ai"
+            else -> "it_software"
         }
-        val url = runCatching {
-            URL("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/$category.json.gz")
-        }.getOrNull() ?: return@withContext DiscoveryResult.Failure("Invalid shard URL.")
 
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5_000
-                readTimeout = 10_000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 edge-shard")
+        val candidates = listOfNotNull(
+            "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/$category.json.gz",
+            if (category != "all") "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/all.json.gz" else null,
+            if (cc != "GLOBAL_REMOTE") "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/GLOBAL_REMOTE/$category.json.gz" else null,
+        )
+
+        for (urlStr in candidates) {
+            val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
+            val etagKey = "edge_etag_${urlStr.hashCode()}"
+            val savedEtag = preferences.getString(etagKey, null)
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5_000
+                    readTimeout = 10_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 edge-shard")
+                    if (!savedEtag.isNullOrBlank()) {
+                        setRequestProperty("If-None-Match", savedEtag)
+                    }
+                }
+                val code = connection.responseCode
+                if (code == 304) return@withContext EdgeShardResult.NotModified
+                if (code !in 200..299) continue
+
+                val body = GZIPInputStream(connection.inputStream).use { gz ->
+                    String(gz.readBytes(), Charsets.UTF_8)
+                }
+                val root = Json.parseToJsonElement(body).jsonObject
+                val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                    (el as? JsonObject)?.let(::parseSearchListing)
+                }
+                if (items.isNotEmpty()) {
+                    connection.getHeaderField("ETag")?.let { etag ->
+                        preferences.edit().putString(etagKey, etag).apply()
+                    }
+                    return@withContext EdgeShardResult.Updated(items)
+                }
+            } catch (_: Exception) {
+                // try next fallback shard
+            } finally {
+                connection?.disconnect()
             }
-            if (connection.responseCode !in 200..299) {
-                return@withContext DiscoveryResult.Failure("Shard unavailable (HTTP ${connection.responseCode}).")
-            }
-            val body = GZIPInputStream(connection.inputStream).use { gz ->
-                String(gz.readBytes(), Charsets.UTF_8)
-            }
-            val root = Json.parseToJsonElement(body).jsonObject
-            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                (el as? JsonObject)?.let(::parseSearchListing)
-            }
-            DiscoveryResult.Success(items, total = items.size, hasMore = false)
-        } catch (_: Exception) {
-            DiscoveryResult.Failure("Could not load edge shard.")
-        } finally {
-            connection?.disconnect()
         }
+        EdgeShardResult.Failure("No edge shard available.")
     }
 
     /**
