@@ -100,6 +100,13 @@ data class ListingCacheEntity(
     val trustListing: String = "UNVERIFIED",
     val trustActivity: String = "STALE",
     val cachedAt: Long = System.currentTimeMillis(),
+    /**
+     * Legacy v5 column. Nothing reads it and no code sets it to true; it stays
+     * only so v9 adds its columns instead of rebuilding the table and risking
+     * the user's cached rows. Sponsorship now comes from [sponsorshipState].
+     */
+    @ColumnInfo(defaultValue = "0")
+    val visaSponsorship: Boolean = false,
 ) {
     fun toListing(): Listing = Listing(
         id = id,
@@ -469,73 +476,21 @@ abstract class RadarDatabase : RoomDatabase() {
         }
 
         /**
-         * v9 drops the legacy `visaSponsorship` boolean and adds the Phase 2
-         * fields (sponsor licence, eligibility blockers).
+         * v9 adds the Phase 2 fields (sponsor licence, eligibility blockers).
          *
-         * The defaulted boolean was never evidence: it was `true` even when no
-         * source stated sponsorship. SQLite below 3.35 has no `DROP COLUMN`,
-         * so this migration rebuilds the cache table and copies every row.
-         * No row is lost and every surviving value is preserved.
+         * Additive only: two `ALTER TABLE ADD COLUMN` statements. The legacy
+         * `visaSponsorship` column stays in the table and is never read. A
+         * rebuild would risk the user's cached rows for no gain, so no table is
+         * copied or dropped.
          */
         val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
-                    "CREATE TABLE IF NOT EXISTS listing_cache_new (" +
-                        "id TEXT NOT NULL PRIMARY KEY, " +
-                        "version INTEGER NOT NULL, " +
-                        "title TEXT NOT NULL, " +
-                        "employer TEXT NOT NULL, " +
-                        "location TEXT NOT NULL, " +
-                        "remote INTEGER NOT NULL, " +
-                        "workMode TEXT NOT NULL DEFAULT 'unknown', " +
-                        "employmentType TEXT NOT NULL, " +
-                        "salaryMin INTEGER, " +
-                        "salaryMax INTEGER, " +
-                        "salaryCurrency TEXT, " +
-                        "description TEXT NOT NULL, " +
-                        "skillsCsv TEXT NOT NULL, " +
-                        "postedHoursAgo REAL NOT NULL, " +
-                        "sourceTier INTEGER NOT NULL, " +
-                        "sourceLabel TEXT NOT NULL, " +
-                        "applyUrl TEXT NOT NULL, " +
-                        "requiresLicense INTEGER NOT NULL, " +
-                        "requiresClearance INTEGER NOT NULL, " +
-                        "languageRequirement TEXT, " +
-                        "sponsorshipState TEXT NOT NULL DEFAULT 'UNKNOWN', " +
-                        "sponsorLicence TEXT NOT NULL DEFAULT 'UNKNOWN', " +
-                        "remoteScope TEXT NOT NULL DEFAULT 'UNCLEAR', " +
-                        "remoteCountriesCsv TEXT NOT NULL DEFAULT '', " +
-                        "eligibilityState TEXT NOT NULL DEFAULT 'UNCLEAR', " +
-                        "eligibilityEvidenceCsv TEXT NOT NULL DEFAULT '', " +
-                        "eligibilityBlockersCsv TEXT NOT NULL DEFAULT '', " +
-                        "firstSeenAt TEXT, " +
-                        "lastVerifiedAt TEXT, " +
-                        "trustEmployer TEXT NOT NULL, " +
-                        "trustListing TEXT NOT NULL, " +
-                        "trustActivity TEXT NOT NULL, " +
-                        "cachedAt INTEGER NOT NULL)",
+                    "ALTER TABLE listing_cache ADD COLUMN sponsorLicence TEXT NOT NULL DEFAULT 'UNKNOWN'"
                 )
                 database.execSQL(
-                    "INSERT INTO listing_cache_new (" +
-                        "id, version, title, employer, location, remote, workMode, " +
-                        "employmentType, salaryMin, salaryMax, salaryCurrency, description, " +
-                        "skillsCsv, postedHoursAgo, sourceTier, sourceLabel, applyUrl, " +
-                        "requiresLicense, requiresClearance, languageRequirement, " +
-                        "sponsorshipState, sponsorLicence, remoteScope, remoteCountriesCsv, " +
-                        "eligibilityState, eligibilityEvidenceCsv, eligibilityBlockersCsv, " +
-                        "firstSeenAt, lastVerifiedAt, trustEmployer, trustListing, " +
-                        "trustActivity, cachedAt) " +
-                        "SELECT id, version, title, employer, location, remote, workMode, " +
-                        "employmentType, salaryMin, salaryMax, salaryCurrency, description, " +
-                        "skillsCsv, postedHoursAgo, sourceTier, sourceLabel, applyUrl, " +
-                        "requiresLicense, requiresClearance, languageRequirement, " +
-                        "sponsorshipState, 'UNKNOWN', remoteScope, remoteCountriesCsv, " +
-                        "eligibilityState, eligibilityEvidenceCsv, '', " +
-                        "firstSeenAt, lastVerifiedAt, trustEmployer, trustListing, " +
-                        "trustActivity, cachedAt FROM listing_cache",
+                    "ALTER TABLE listing_cache ADD COLUMN eligibilityBlockersCsv TEXT NOT NULL DEFAULT ''"
                 )
-                database.execSQL("DROP TABLE listing_cache")
-                database.execSQL("ALTER TABLE listing_cache_new RENAME TO listing_cache")
             }
         }
 

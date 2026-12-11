@@ -185,9 +185,12 @@ changed.
   `WORLDWIDE/REGION/COUNTRY/UNCLEAR` with explicit region country sets. The
   country filter keeps worldwide-remote rows and applies the precise rule in
   `ranking.rank_search_results`.
-- Android: the defaulted `visaSponsorship` boolean is gone (Room v8 → v9
-  rebuild), `RadarRanker` reads the backend decision, and the client parses
-  sponsorship, licence, scope and blockers.
+- Android: the defaulted `visaSponsorship` boolean no longer reaches `Listing`.
+  Room v8 → v9 is additive and keeps the old column, so no cached row is put
+  at risk for a column nothing reads. `RadarRanker` reads the backend decision,
+  the blocked badge shows the backend reason codes instead of a fixed work
+  authorisation message, and the client parses sponsorship, licence, scope and
+  blockers.
 - P2-9 (stale/closed trust states on the device) is **not** resolved; it needs
   the discovery expiry sweep in Phase 5. Provenance timestamps and evidence are
   carried now.

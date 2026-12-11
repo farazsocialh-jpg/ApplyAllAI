@@ -128,9 +128,10 @@ of one listing; a contract test runs it against a real `_listing` payload.
 `Persona` gains `salaryCurrency: String? = null` (P2-2 model part), persisted in
 `ProfileCodec` as `salary_currency`.
 
-Phase 2 removed `visaSponsorship` from `Listing` and from the cache. The
-boolean was never evidence and defaulted to `true`. `Listing` also carries
-`sponsorLicence` and `eligibilityBlockers` now.
+Phase 2 removed `visaSponsorship` from `Listing`. The boolean was never evidence
+and defaulted to `true`. The old cache column stays in the table but the entity
+never reads it and always writes `false`; `sponsorshipState` is the only source
+of truth. `Listing` carries `sponsorLicence` and `eligibilityBlockers` now.
 
 `ListingCacheEntity` stores the same fields. The eligibility evidence and
 blocker lists are joined with U+001F (unit separator) so commas inside a reason
@@ -149,12 +150,18 @@ are safe; remote countries are comma-joined ISO codes.
 
 ### Room v8 → v9 (Phase 2)
 
-- Removes `visaSponsorship`; adds `sponsorLicence` and `eligibilityBlockersCsv`.
-- SQLite below 3.35 has no `DROP COLUMN`, so the migration rebuilds
-  `listing_cache` and copies every row. No row is deleted or reset.
+- Additive only: two `ALTER TABLE listing_cache ADD COLUMN` statements
+  (`sponsorLicence`, `eligibilityBlockersCsv`).
+- The legacy `visaSponsorship` column is **kept**. Nothing reads it and the
+  entity always writes `false`, but rebuilding the table would risk the user's
+  cached rows for a column no code needs. Room still validates it, so the
+  entity declares it as a storage-only field.
+- No table is copied, dropped or renamed, and no row is deleted.
 - Schema export writes `app/schemas/com.jobradar.app.data.RadarDatabase/9.json`.
 - Test: `ListingCacheMigration89Test` runs the migration on a real v8 table,
-  checks every surviving value and confirms the column is gone.
+  checks every cached value survives, the new columns exist with their
+  defaults, the legacy column keeps its stored value and no rebuild table is
+  left behind.
 
 ### Discovery parsing
 

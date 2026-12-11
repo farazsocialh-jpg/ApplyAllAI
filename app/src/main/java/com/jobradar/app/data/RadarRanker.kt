@@ -104,7 +104,10 @@ object RadarRanker {
             // The client never re-derives it from a defaulted boolean, and an
             // UNCLEAR state is not a rejection: only NOT_ELIGIBLE blocks.
             val gates = HardGates(
-                visaRequirementMet = listing.eligibility != EligibilityState.NOT_ELIGIBLE,
+                eligibilityMet = listing.eligibility != EligibilityState.NOT_ELIGIBLE,
+                // The backend sends the reason codes; the badge shows them
+                // instead of a fixed work-authorisation message.
+                eligibilityBlockers = listing.eligibilityBlockers,
                 mandatoryLicenseMet = !listing.requiresLicense || profile.holdsLicense,
                 languageRequirementMet = listing.languageRequirement == null ||
                     profile.languages.any { it.equals(listing.languageRequirement, ignoreCase = true) },

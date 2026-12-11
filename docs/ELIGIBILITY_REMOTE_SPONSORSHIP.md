@@ -21,8 +21,11 @@ section 8.
 | Remote scope and covered countries | Backend `services/remote_scope.py` + `regions.txt` | Reads `remote_scope` and `remote_countries`; never expands a label |
 
 `RadarRanker` no longer derives a work-authorisation gate. It passes
-`listing.eligibility != NOT_ELIGIBLE` to `HardGates`, so an `UNCLEAR` job stays
-visible and a `NOT_ELIGIBLE` job is marked blocked, not hidden.
+`listing.eligibility != NOT_ELIGIBLE` and `listing.eligibilityBlockers` to
+`HardGates`, so an `UNCLEAR` job stays visible and a `NOT_ELIGIBLE` job is
+marked blocked, not hidden. The blocked badge names the backend reason code
+(for example `Blocked: No visa sponsorship`); it only falls back to
+`Eligibility rule not met` when a cached row carries no code.
 
 ## 2. Eligibility states
 

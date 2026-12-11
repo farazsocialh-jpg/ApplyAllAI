@@ -6,15 +6,61 @@ import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/**
+ * Short user-facing text for one backend eligibility reason code.
+ *
+ * The backend owns the decision and sends reason codes such as
+ * `sponsorship_not_provided`. The client only turns a code into a label; it
+ * never invents a reason. An unknown code is shown readably instead.
+ */
+fun eligibilityReasonText(code: String): String {
+    val normalized = code.trim().lowercase()
+    val known = when (normalized) {
+        "existing_work_authorisation_required" -> "Existing work authorisation required"
+        "sponsorship_not_provided" -> "No visa sponsorship"
+        "location_not_authorised" -> "Location not authorised for you"
+        "remote_scope_excludes_residence" -> "Remote scope excludes your country"
+        "location_not_in_policy" -> "Location outside your filter"
+        "remote_not_accepted" -> "Remote role not accepted"
+        "below_seniority_band" -> "Below your seniority band"
+        "above_seniority_band" -> "Above your seniority band"
+        "below_salary_floor" -> "Salary below your floor"
+        "language_missing" -> "Language requirement not met"
+        "work_authorisation_unknown" -> "Work authorisation unknown"
+        "remote_scope_unknown" -> "Remote scope unknown"
+        "remote_scope_countries_missing" -> "Remote countries unknown"
+        "job_country_unknown" -> "Job country unknown"
+        else -> null
+    }
+    if (known != null) return known
+    if (normalized.startsWith("excluded:")) {
+        return "Excluded: " + code.substringAfter(':').trim()
+    }
+    return code.trim().replace('_', ' ').replaceFirstChar { it.titlecase() }
+}
+
+/** Label for the whole eligibility decision, which can carry several codes. */
+fun eligibilityBlockerLabel(codes: List<String>): String {
+    val labels = codes
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .map(::eligibilityReasonText)
+        .distinct()
+    return if (labels.isEmpty()) "Eligibility rule not met" else labels.joinToString(", ")
+}
+
 data class HardGates(
-    val visaRequirementMet: Boolean = true,
+    /** False only when the backend says the listing is `NOT_ELIGIBLE`. */
+    val eligibilityMet: Boolean = true,
+    /** Backend reason codes for a failed eligibility decision. */
+    val eligibilityBlockers: List<String> = emptyList(),
     val mandatoryLicenseMet: Boolean = true,
     val languageRequirementMet: Boolean = true,
     val clearanceRequirementMet: Boolean = true,
 ) {
     val blockers: List<String>
         get() = buildList {
-            if (!visaRequirementMet) add("Work authorisation / visa requirement not met")
+            if (!eligibilityMet) add(eligibilityBlockerLabel(eligibilityBlockers))
             if (!mandatoryLicenseMet) add("Mandatory licence not held")
             if (!languageRequirementMet) add("Language requirement not met")
             if (!clearanceRequirementMet) add("Security clearance not held")
