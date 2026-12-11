@@ -26,6 +26,8 @@ dependencies = [
     "lxml>=5.2,<7",                      # BSD-3-Clause (BeautifulSoup parser)
     "extruct>=0.17,<1",                  # MIT (Schema.org JSON-LD)
     "geonamescache>=2.0,<3",             # MIT (dynamic country/city names)
+    # Render web image: python-jobspy (pandas + numpy) is crawl-only, see the
+    # `crawl` extra below.
 ]
 
 [project.optional-dependencies]

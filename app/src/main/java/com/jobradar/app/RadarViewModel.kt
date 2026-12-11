@@ -2190,6 +2190,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 country = state.selectedCountry.takeIf { it.isNotBlank() },
                 roleText = roleHint,
                 allJobs = allJobs,
+                cacheDir = getApplication<Application>().cacheDir,
             )) {
                 is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
                     withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
@@ -2213,6 +2214,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         country = state.selectedCountry.takeIf { it.isNotBlank() },
                         roleText = roleHint,
                         allJobs = allJobs,
+                        cacheDir = getApplication<Application>().cacheDir,
                     )
                     if (shard is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated && shard.listings.isNotEmpty()) {
                         update { refreshFeed(it.copy(liveListings = shard.listings)) }
@@ -2368,6 +2370,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 country = state.selectedCountry.takeIf { it.isNotBlank() },
                 roleText = roleHint,
                 allJobs = allJobs,
+                cacheDir = getApplication<Application>().cacheDir,
             )) {
                 is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
                     withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }

@@ -54,8 +54,8 @@ data class CvExportResult(
  * Single-column PDF export.
  *
  * [exportCv] is real PdfDocument rendering on the device. [exportCvServerFirst]
- * tries the backend Typst compile (with its ATS round-trip report) first and
- * falls back to the local render on any offline, timeout or compile failure.
+ * keeps that name for callers but renders on the device first, so an Export PDF
+ * tap never waits on the backend Typst compile or a cold Render instance.
  * The export history is recorded locally in Room.
  */
 object PdfExport {
@@ -102,8 +102,8 @@ object PdfExport {
     }
 
     /**
-     * Export through the server Typst pipeline when the caller is signed in;
-     * otherwise (or on any error) write the local PdfDocument render.
+     * Export PDF. The on-device PdfDocument render is produced first and
+     * returned; the backend Typst endpoint is not on the critical path.
      */
     suspend fun exportCvServerFirst(
         context: Context,
@@ -122,18 +122,6 @@ object PdfExport {
         val dir = File(context.filesDir, "exports").apply { mkdirs() }
         val target = File(dir, fileName)
         val effectiveSkills = skills ?: profile.skills
-
-        if (preferences != null && CvImportClient.authToken(preferences).isNotBlank()) {
-            val allowHttp = CvImportClient.isDebuggable(context.applicationContext)
-            val resume = resumeJson(profile, summary, bullets, effectiveSkills)
-            val remote = RemoteRadarClient.cvExportPdf(preferences, resume, template.id, allowHttp)
-            if (remote is RemoteOutcome.Ok) {
-                runCatching { target.writeBytes(remote.value.bytes) }
-                    .onSuccess {
-                        return@withContext CvExportResult(target, PdfSource.SERVER_TYPST, remote.value.atsScore)
-                    }
-            }
-        }
 
         writeCv(target, profile, audit, template, summary, bullets, effectiveSkills)
         CvExportResult(target, PdfSource.LOCAL, null)

@@ -341,8 +341,8 @@ class RadarFeedViewModel(
             return
         }
         val listing = com.jobradar.app.data.Listing(
-            id = "pasted-${trimmed.hashCode()}",
-            title = "Pasted role",
+            id = "url-${trimmed.hashCode()}",
+            title = "Saved Job Link",
             employer = "Pasted URL",
             location = "Unknown",
             remote = false,
@@ -362,9 +362,19 @@ class RadarFeedViewModel(
                 evidence = listOf("User pasted URL (Tier 3)"),
             ),
         )
+        // Keep the link even when the backend is asleep: the stub goes into Room
+        // so the pasted URL survives a cold restart and a later scrape.
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { o.store.saveCachedListings(listOf(listing)) } }
+        }
         update {
             val merged = (listOf(listing) + it.liveListings).distinctBy { l -> l.id }
-            o.refreshFeedPublic(it.copy(liveListings = merged, message = "Added pasted job URL to Radar"))
+            o.refreshFeedPublic(
+                it.copy(
+                    liveListings = merged,
+                    message = "Saved link locally (backend offline for full scrape)",
+                ),
+            )
         }
     }
 }

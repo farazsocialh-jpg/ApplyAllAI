@@ -273,6 +273,7 @@ object DiscoveryClient {
         country: String?,
         roleText: String,
         allJobs: Boolean = false,
+        cacheDir: java.io.File? = null,
     ): EdgeShardResult = withContext(Dispatchers.IO) {
         val cc = country?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "GLOBAL_REMOTE"
         val lower = roleText.lowercase()
@@ -288,10 +289,20 @@ object DiscoveryClient {
             if (cc != "GLOBAL_REMOTE") "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/GLOBAL_REMOTE/$category.json.gz" else null,
         )
 
+        // Keep the last downloaded shard on disk so a 304 Not Modified (or a
+        // network failure) still fills the feed after a country/mode switch.
+        val shardDir = cacheDir?.let { java.io.File(it, "edge_shards").apply { mkdirs() } }
+
         for (urlStr in candidates) {
             val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
-            val etagKey = "edge_etag_${urlStr.hashCode()}"
-            val savedEtag = preferences.getString(etagKey, null)
+            val key = urlStr.hashCode().toString()
+            val etagKey = "edge_etag_$key"
+            val cacheFile = shardDir?.let { java.io.File(it, "$key.json.gz") }
+            val savedEtag = if (cacheFile?.exists() == true) {
+                preferences.getString(etagKey, null)
+            } else {
+                null
+            }
             var connection: HttpURLConnection? = null
             try {
                 connection = (url.openConnection() as HttpURLConnection).apply {
@@ -305,29 +316,42 @@ object DiscoveryClient {
                     }
                 }
                 val code = connection.responseCode
-                if (code == 304) return@withContext EdgeShardResult.NotModified
+                if (code == 304 && cacheFile?.exists() == true) {
+                    val items = parseGzipShard(cacheFile.readBytes())
+                    if (items.isNotEmpty()) return@withContext EdgeShardResult.Updated(items)
+                    continue
+                }
                 if (code !in 200..299) continue
 
-                val body = GZIPInputStream(connection.inputStream).use { gz ->
-                    String(gz.readBytes(), Charsets.UTF_8)
-                }
-                val root = Json.parseToJsonElement(body).jsonObject
-                val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                    (el as? JsonObject)?.let(::parseSearchListing)
-                }
+                val gzBytes = connection.inputStream.use { it.readBytes() }
+                val items = parseGzipShard(gzBytes)
                 if (items.isNotEmpty()) {
+                    cacheFile?.writeBytes(gzBytes)
                     connection.getHeaderField("ETag")?.let { etag ->
                         preferences.edit().putString(etagKey, etag).apply()
                     }
                     return@withContext EdgeShardResult.Updated(items)
                 }
             } catch (_: Exception) {
-                // try next fallback shard
+                if (cacheFile?.exists() == true) {
+                    val items = runCatching { parseGzipShard(cacheFile.readBytes()) }.getOrDefault(emptyList())
+                    if (items.isNotEmpty()) return@withContext EdgeShardResult.Updated(items)
+                }
             } finally {
                 connection?.disconnect()
             }
         }
         EdgeShardResult.Failure("No edge shard available.")
+    }
+
+    private fun parseGzipShard(gzBytes: ByteArray): List<Listing> {
+        val body = GZIPInputStream(gzBytes.inputStream()).use { gz ->
+            String(gz.readBytes(), Charsets.UTF_8)
+        }
+        val root = Json.parseToJsonElement(body).jsonObject
+        return (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+            (el as? JsonObject)?.let(::parseSearchListing)
+        }
     }
 
     /**
