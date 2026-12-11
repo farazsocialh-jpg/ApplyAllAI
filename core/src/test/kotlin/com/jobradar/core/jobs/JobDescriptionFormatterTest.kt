@@ -1,5 +1,9 @@
 package com.jobradar.core.jobs
 
+import com.jobradar.core.match.CandidateFitProfile
+import com.jobradar.core.match.FitNarrative
+import com.jobradar.core.match.FitScorer
+import com.jobradar.core.match.RequirementExtractor
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,20 +41,21 @@ class JobDescriptionFormatterTest {
     }
 
     @Test
-    fun `skill gap finds matched and missing skills`() {
-        val jobSkills = JobSkillExtractor.extractJobSkills("Senior Data Engineer", greenhouse, emptyList())
-        val profile = listOf("Python", "SQL", "Power BI")
-        val gap = SkillGapAnalyzer.analyze(greenhouse, jobSkills, profile, true)
-        assertTrue(gap.matchedSkills.any { it.equals("Python", ignoreCase = true) })
-        assertTrue(gap.gapSkills.any { it.equals("Spark", ignoreCase = true) || it.equals("Databricks", ignoreCase = true) })
-        assertTrue(gap.recommendation.isNotBlank())
+    fun `fit breakdown finds matched and missing skills`() {
+        val fit = fitWith(listOf("Python", "SQL", "Power BI"))
+        assertTrue(fit.matchedSkills.any { it.equals("Python", ignoreCase = true) })
+        assertTrue(fit.gapSkills.any { it.equals("Spark", ignoreCase = true) || it.equals("Databricks", ignoreCase = true) })
+        assertTrue(FitNarrative.recommendation(fit, hasProfile = true).isNotBlank())
     }
 
     @Test
     fun `no profile shows upload prompt`() {
-        val jobSkills = JobSkillExtractor.extractJobSkills("Senior Data Engineer", greenhouse, emptyList())
-        val gap = SkillGapAnalyzer.analyze(greenhouse, jobSkills, emptyList(), false)
-        assertTrue(gap.recommendation.contains("Upload your CV"))
-        assertTrue(!gap.hasUserProfile)
+        val fit = fitWith(emptyList())
+        assertTrue(FitNarrative.recommendation(fit, hasProfile = false).contains("Upload your CV"))
     }
+
+    private fun fitWith(skills: List<String>) = FitScorer.score(
+        requirements = RequirementExtractor.fromText("Senior Data Engineer", greenhouse),
+        candidate = CandidateFitProfile(skills = skills),
+    )
 }

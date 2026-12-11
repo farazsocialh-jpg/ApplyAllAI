@@ -61,6 +61,50 @@ data class FitResult(
 
     val mandatoryGaps: List<String>
         get() = matches.filter { it.isMandatoryGap }.map { it.requirement.skill }
+
+    /** Requirements the candidate covers fully (exact name or synonym). */
+    val matchedSkills: List<String>
+        get() = matches.filter { it.link.satisfiesMandatory }.map { it.requirement.skill }
+
+    /** Requirements covered only by a related or transferable skill. */
+    val partialSkills: List<String>
+        get() = matches
+            .filter { it.link == SkillLink.RELATED || it.link == SkillLink.TRANSFERABLE }
+            .map { it.requirement.skill }
+
+    /** Requirements with no candidate skill at all. */
+    val gapSkills: List<String>
+        get() = matches.filter { !it.link.isMatch }.map { it.requirement.skill }
+}
+
+/** User-facing text derived from one [FitResult], so the app has one narrative. */
+object FitNarrative {
+
+    fun recommendation(fit: FitResult, hasProfile: Boolean): String {
+        if (!hasProfile) return "Upload your CV in Tailor CV to unlock personalized skill gaps"
+        val mandatory = fit.mandatoryGaps
+        if (mandatory.isNotEmpty()) {
+            return "Close the mandatory gaps: ${mandatory.take(3).joinToString(", ")}."
+        }
+        val gaps = fit.gapSkills
+        if (gaps.isNotEmpty()) {
+            return "Address ${gaps.take(3).joinToString(", ")} in your cover letter."
+        }
+        if (fit.matches.isEmpty()) return "No skill requirements detected for this role."
+        if (fit.partialSkills.isNotEmpty()) {
+            return "Strengthen ${fit.partialSkills.take(3).joinToString(", ")} to turn partial matches into full ones."
+        }
+        return "Every stated skill requirement is covered."
+    }
+
+    fun experienceNote(fit: FitResult): String? {
+        val years = fit.requiredYears ?: return null
+        return when (fit.experienceMet) {
+            null -> "Requires $years+ years experience; your profile states no experience length."
+            true -> "Requires $years+ years experience; your profile meets it."
+            false -> "Requires $years+ years experience; your profile is shorter."
+        }
+    }
 }
 
 /** The only ordering the feed uses: highest displayed score first. */

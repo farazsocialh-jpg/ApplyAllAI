@@ -222,4 +222,36 @@ class FitScoringTest {
         assertEquals(4, RequirementExtractor.seniorityRank("Staff Platform Engineer"))
         assertNull(RequirementExtractor.seniorityRank("Data Engineer"))
     }
+
+    @Test
+    fun `fit result lists matched, partial and missing skills`() {
+        val result = FitScorer.score(
+            listOf(
+                requirement("Python", RequirementStrength.MANDATORY),
+                requirement("SQL", RequirementStrength.MANDATORY),
+                requirement("Kubernetes", RequirementStrength.MANDATORY),
+                requirement("dbt", RequirementStrength.PREFERRED),
+            ),
+            CandidateFitProfile(skills = listOf("Python", "PostgreSQL", "Docker")),
+        )
+
+        assertEquals(listOf("Python"), result.matchedSkills)
+        assertEquals(listOf("SQL", "Kubernetes"), result.partialSkills)
+        assertEquals(listOf("dbt"), result.gapSkills)
+    }
+
+    @Test
+    fun `narrative names the mandatory gaps and the experience shortfall`() {
+        val result = FitScorer.score(
+            listOf(requirement("Kubernetes", RequirementStrength.MANDATORY)),
+            CandidateFitProfile(skills = listOf("SQL"), yearsOfExperience = 2),
+            requiredYears = 5,
+        )
+
+        val advice = FitNarrative.recommendation(result, hasProfile = true)
+        assertTrue(advice.contains("Kubernetes"))
+        assertTrue(advice.contains("mandatory"))
+        assertTrue(FitNarrative.experienceNote(result)!!.contains("shorter"))
+        assertTrue(FitNarrative.recommendation(result, hasProfile = false).contains("Upload your CV"))
+    }
 }

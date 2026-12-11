@@ -75,9 +75,7 @@ import com.jobradar.core.insidetrack.OrgChart
 import com.jobradar.core.jobs.DescriptionBlock
 import com.jobradar.core.jobs.JobDescription
 import com.jobradar.core.jobs.JobDescriptionFormatter
-import com.jobradar.core.jobs.JobGapAnalysis
-import com.jobradar.core.jobs.JobSkillExtractor
-import com.jobradar.core.jobs.SkillGapAnalyzer
+import com.jobradar.core.match.FitNarrative
 import com.jobradar.core.match.MatchBreakdown
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
@@ -225,22 +223,23 @@ fun JobDeepDiveScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Your fit breakdown", style = MaterialTheme.typography.titleSmall)
+                    // The same FitResult that sets the score, tier and feed order
+                    // also lists the matched and missing skills, so there is one
+                    // matcher in the app.
                     val hasProfile = state.profile != null
-                    val profileSkills = (state.profile?.skills.orEmpty()) +
-                        (state.review.skills.split(',').map { it.trim() }.filter { it.isNotBlank() }) +
-                        (state.review.extraSkills.split(',').map { it.trim() }.filter { it.isNotBlank() })
-                    val jobSkills = JobSkillExtractor.extractJobSkills(listing.title, listing.description, listing.skills)
-                    val gapAnalysis = SkillGapAnalyzer.analyze(listing.description, jobSkills, profileSkills, hasProfile)
+                    val fit = ranked.fit
+                    val matched = fit.matchedSkills.take(12)
+                    val gaps = (fit.partialSkills.map { "$it (partial)" } + fit.gapSkills).take(12)
                     Text("Matched", style = MaterialTheme.typography.labelSmall, color = extras.success)
-                    if (gapAnalysis.matchedSkills.isEmpty()) {
+                    if (matched.isEmpty()) {
                         Text(
-                            if (gapAnalysis.hasUserProfile) "No skill overlap recorded yet."
+                            if (hasProfile) "No skill overlap recorded yet."
                             else "Upload your CV in Tailor CV to unlock personalized skill gaps",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            gapAnalysis.matchedSkills.take(12).forEach { skill ->
+                            matched.forEach { skill ->
                                 Box(
                                     Modifier
                                         .background(SignalLime.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
@@ -250,15 +249,15 @@ fun JobDeepDiveScreen(
                         }
                     }
                     Text("Gap", style = MaterialTheme.typography.labelSmall, color = extras.warning)
-                    if (gapAnalysis.gapSkills.isEmpty()) {
+                    if (gaps.isEmpty()) {
                         Text(
-                            if (gapAnalysis.hasUserProfile) "No gap skills detected."
+                            if (hasProfile) "No gap skills detected."
                             else "Upload your CV in Tailor CV to unlock personalized skill gaps",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     } else {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            gapAnalysis.gapSkills.take(12).forEach { skill ->
+                            gaps.forEach { skill ->
                                 Box(
                                     Modifier
                                         .background(extras.warningBg, RoundedCornerShape(999.dp))
@@ -267,8 +266,8 @@ fun JobDeepDiveScreen(
                             }
                         }
                     }
-                    Text(gapAnalysis.recommendation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    gapAnalysis.experienceNote?.let { note ->
+                    Text(FitNarrative.recommendation(fit, hasProfile), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FitNarrative.experienceNote(fit)?.let { note ->
                         Text(note, style = MaterialTheme.typography.labelSmall, color = extras.muted)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

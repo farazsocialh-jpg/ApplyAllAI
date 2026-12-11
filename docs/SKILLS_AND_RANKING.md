@@ -109,6 +109,11 @@ missed experience requirement caps the tier at `POSSIBLE_FIT`.
   reported in an explanation; it does not gate a tier.
 - The deep dive gap list still uses the older exact-name comparison; Phase 8
   moves the display onto `FitResult`.
+- The deep dive "Your fit breakdown" reads `FitResult.matchedSkills`,
+  `partialSkills` and `gapSkills`, and `FitNarrative` writes the advice. The old
+  `SkillGapAnalyzer` / `JobSkillExtractor` pair is deleted, so there is one
+  matcher. A related or transferable skill shows as a partial gap, because it
+  does not meet a mandatory requirement.
 
 ## 7. Tests
 
