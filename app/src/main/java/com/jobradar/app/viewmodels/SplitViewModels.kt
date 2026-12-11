@@ -161,7 +161,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.DISMISS, id, reason)
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -178,7 +178,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.UNDO_DISMISS, undo.jobId, undo.reason)
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -194,7 +194,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.REPORT, id, reason)
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -276,7 +276,7 @@ class RadarFeedViewModel(
                 o.triggerFollowUpNudgeNotificationPublic()
             }
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -322,7 +322,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.BROKEN_LINK, jobId, "Broken link")
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -1717,7 +1717,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, true, email, password, fullName, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Account created") }
+                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Account created", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
                     o.refreshLiveFeedPublic()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
@@ -1733,7 +1733,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, false, email, password, "", allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Signed in") }
+                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Signed in", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
                     o.refreshLiveFeedPublic()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
@@ -1783,7 +1783,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             when (val result = com.jobradar.app.data.AuthClient.google(o.preferences, idToken, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google") }
+                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
                     o.refreshLiveFeedPublic()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = result.error) }

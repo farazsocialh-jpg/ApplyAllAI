@@ -562,6 +562,19 @@ abstract class RadarDatabase : RoomDatabase() {
     }
 }
 
+/** Observable state of the outbox sync pipeline. */
+enum class SyncState {
+    IDLE,
+    PENDING,
+    PAUSED_AUTH,
+    CONFLICT,
+    RETRYING,
+    DONE,
+}
+
+/** Backwards-friendly alias used by some callers. */
+typealias OutboxSyncState = SyncState
+
 object OutboxTypes {
     const val SAVE = "save"
     const val UNSAVE = "unsave"

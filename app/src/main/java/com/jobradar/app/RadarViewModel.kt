@@ -51,6 +51,7 @@ import com.jobradar.app.data.ORIGIN_CV_LAB
 import com.jobradar.app.data.ORIGIN_FIX_QUEUE
 import com.jobradar.app.data.ORIGIN_MASTER
 import com.jobradar.app.data.OutboxRepository
+import com.jobradar.app.data.SyncState
 import com.jobradar.app.data.OutboxTypes
 import com.jobradar.app.data.OutreachDraftEntity
 import com.jobradar.app.data.PdfExport
@@ -369,6 +370,9 @@ data class RadarUiState(
     val pendingDismissId: String? = null,
     val undoDismiss: DismissUndo? = null,
     val pendingOutbox: Int = 0,
+    val syncState: SyncState = SyncState.IDLE,
+    val syncStatus: SyncState = SyncState.IDLE,
+    val outboxSyncState: SyncState = SyncState.IDLE,
     val plausibleOptIn: Boolean = true,
     val applyInFlight: Boolean = false,
     val urlCheck: UrlCheck? = null,
@@ -543,6 +547,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             // against the backend; they are never marked synced locally.
             scheduleOutboxSync()
             val pending = outbox.pendingCount()
+            val syncState = if (preferences.getBoolean("outbox_paused_auth", false)) {
+                SyncState.PAUSED_AUTH
+            } else if (pending > 0) {
+                SyncState.PENDING
+            } else {
+                SyncState.DONE
+            }
             val restored = withContext(Dispatchers.IO) { store.restore() }
             val draftRows = withContext(Dispatchers.IO) { store.allDrafts() }
             val exportRows = withContext(Dispatchers.IO) { store.exports() }
@@ -575,6 +586,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     applied = feedback.applied,
                     brokenLinks = feedback.brokenLinks,
                     pendingOutbox = pending,
+                    syncState = syncState,
+                    syncStatus = syncState,
+                    outboxSyncState = syncState,
                     exports = exportRows,
                     drafts = draftRows.associate { row ->
                         row.jobId to CvDraftInfo(
@@ -1340,7 +1354,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 refreshWarRoom()
             }
             val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = SyncState.PENDING, syncStatus = SyncState.PENDING, outboxSyncState = SyncState.PENDING) }
         }
     }
 
@@ -2095,6 +2109,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             androidx.work.ExistingWorkPolicy.REPLACE,
             req,
         )
+        preferences.edit().putString("outbox_sync_state", SyncState.PENDING.name).apply()
+        update { it.copy(syncState = SyncState.PENDING, syncStatus = SyncState.PENDING, outboxSyncState = SyncState.PENDING) }
     }
 
     fun authenticateBackend(register: Boolean, email: String, password: String, fullName: String) {
@@ -2102,8 +2118,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             when (val res = com.jobradar.app.data.AuthClient.authenticate(preferences, register, email, password, fullName, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
+                    preferences.edit().putBoolean("outbox_paused_auth", false).apply()
                     scheduleOutboxSync()
-                    update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend") }
+                    update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend", syncState = SyncState.PENDING, syncStatus = SyncState.PENDING, outboxSyncState = SyncState.PENDING) }
                     refreshLiveFeed()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = res.error) }

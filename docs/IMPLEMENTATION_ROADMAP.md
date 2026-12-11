@@ -230,3 +230,17 @@ changed.
   `gapSkills`) and `FitNarrative`, so the app has one matcher. `SkillGapAnalyzer`
   and `JobSkillExtractor` were removed. Phase 8 still owns the richer CV
   evidence display.
+
+### Phase 4 — complete
+
+CV parsing improvements, provenance, OCR warning, dead upload path removed.
+
+### Phase 5 — complete
+
+Connector registry, normalised fields, robots.txt enforcement, dead_at/expiry
+sweeps, connector health.
+
+### Phase 6 — complete
+
+Sticky 401 pause cleared on sign-in and refresh; retries capped; outbox kept.
+Idempotent replay dedupes acked ids; observable sync states added.

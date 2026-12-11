@@ -820,7 +820,8 @@ class TenantStore:
                 eid = str(ev.get("event_id", "")).strip()
                 if eid:
                     seen.add(eid)
-                    acked.append(eid)
+                    if eid not in acked:
+                        acked.append(eid)
         return acked
 
     def save_feed(self, user_id: str, listings: list[dict[str, Any]]) -> None:
@@ -1559,7 +1560,8 @@ class PostgresTenantStore:
                             int(ev.get("created_at", time.time())),
                         ),
                     )
-                    acked.append(eid)
+                    if eid not in acked:
+                        acked.append(eid)
             return acked
         finally:
             conn.close()

@@ -31,6 +31,13 @@ sealed interface AuthResult {
  */
 object AuthClient {
 
+    fun clearAuthPause(preferences: SharedPreferences) {
+        preferences.edit().putBoolean("outbox_paused_auth", false).apply()
+    }
+
+    fun isAuthPaused(preferences: SharedPreferences): Boolean =
+        preferences.getBoolean("outbox_paused_auth", false)
+
     const val REFRESH_TOKEN_PREFS_KEY = "api_refresh_token"
 
     private const val REGISTER_ENDPOINT = "/api/v1/auth/register"
@@ -82,6 +89,7 @@ object AuthClient {
                 preferences.edit()
                     .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
                     .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .putBoolean("outbox_paused_auth", false)
                     .apply()
             }
             result
@@ -170,6 +178,7 @@ object AuthClient {
                 preferences.edit()
                     .putString(CvImportClient.TOKEN_PREFS_KEY, accessToken)
                     .putString(REFRESH_TOKEN_PREFS_KEY, newRefresh)
+                    .putBoolean("outbox_paused_auth", false)
                     .apply()
                 AuthResult.Success(accessToken, newRefresh)
             } catch (_: Exception) {
@@ -252,6 +261,7 @@ object AuthClient {
                 preferences.edit()
                     .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
                     .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .putBoolean("outbox_paused_auth", false)
                     .apply()
             }
             result
