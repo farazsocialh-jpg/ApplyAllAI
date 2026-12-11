@@ -77,12 +77,13 @@ data class ListingCacheEntity(
     val sourceTier: Int = 1,
     val sourceLabel: String = "",
     val applyUrl: String,
-    val visaSponsorship: Boolean = true,
     val requiresLicense: Boolean = false,
     val requiresClearance: Boolean = false,
     val languageRequirement: String? = null,
     @ColumnInfo(defaultValue = "UNKNOWN")
     val sponsorshipState: String = "UNKNOWN",
+    @ColumnInfo(defaultValue = "UNKNOWN")
+    val sponsorLicence: String = "UNKNOWN",
     @ColumnInfo(defaultValue = "UNCLEAR")
     val remoteScope: String = "UNCLEAR",
     @ColumnInfo(defaultValue = "")
@@ -91,6 +92,8 @@ data class ListingCacheEntity(
     val eligibilityState: String = "UNCLEAR",
     @ColumnInfo(defaultValue = "")
     val eligibilityEvidenceCsv: String = "",
+    @ColumnInfo(defaultValue = "")
+    val eligibilityBlockersCsv: String = "",
     val firstSeenAt: String? = null,
     val lastVerifiedAt: String? = null,
     val trustEmployer: String = "UNKNOWN",
@@ -116,16 +119,18 @@ data class ListingCacheEntity(
         sourceTier = sourceTier,
         sourceLabel = sourceLabel,
         applyUrl = applyUrl,
-        visaSponsorship = visaSponsorship,
         requiresLicense = requiresLicense,
         requiresClearance = requiresClearance,
         languageRequirement = languageRequirement,
         sponsorship = com.jobradar.core.contracts.SponsorshipState.fromWire(sponsorshipState),
+        sponsorLicence = com.jobradar.core.contracts.SponsorLicence.fromWire(sponsorLicence),
         remoteScope = com.jobradar.core.contracts.RemoteScope.fromWire(remoteScope),
         remoteCountries = remoteCountriesCsv
             .split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() },
         eligibility = com.jobradar.core.contracts.EligibilityState.fromWire(eligibilityState),
         eligibilityEvidence = eligibilityEvidenceCsv
+            .split("\u001f").map { it.trim() }.filter { it.isNotBlank() },
+        eligibilityBlockers = eligibilityBlockersCsv
             .split("\u001f").map { it.trim() }.filter { it.isNotBlank() },
         firstSeenAt = firstSeenAt,
         lastVerifiedAt = lastVerifiedAt,
@@ -156,15 +161,16 @@ data class ListingCacheEntity(
             sourceTier = l.sourceTier,
             sourceLabel = l.sourceLabel,
             applyUrl = l.applyUrl,
-            visaSponsorship = l.visaSponsorship,
             requiresLicense = l.requiresLicense,
             requiresClearance = l.requiresClearance,
             languageRequirement = l.languageRequirement,
             sponsorshipState = l.sponsorship.wire,
+            sponsorLicence = l.sponsorLicence.wire,
             remoteScope = l.remoteScope.wire,
             remoteCountriesCsv = l.remoteCountries.joinToString(",") { it.uppercase() },
             eligibilityState = l.eligibility.wire,
             eligibilityEvidenceCsv = l.eligibilityEvidence.joinToString("\u001f"),
+            eligibilityBlockersCsv = l.eligibilityBlockers.joinToString("\u001f"),
             firstSeenAt = l.firstSeenAt,
             lastVerifiedAt = l.lastVerifiedAt,
             trustEmployer = l.trust.employer.name,
@@ -202,7 +208,7 @@ interface ListingCacheDao {
         InboxSignalEntity::class,
         ListingCacheEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -462,6 +468,77 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9 drops the legacy `visaSponsorship` boolean and adds the Phase 2
+         * fields (sponsor licence, eligibility blockers).
+         *
+         * The defaulted boolean was never evidence: it was `true` even when no
+         * source stated sponsorship. SQLite below 3.35 has no `DROP COLUMN`,
+         * so this migration rebuilds the cache table and copies every row.
+         * No row is lost and every surviving value is preserved.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS listing_cache_new (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "version INTEGER NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "employer TEXT NOT NULL, " +
+                        "location TEXT NOT NULL, " +
+                        "remote INTEGER NOT NULL, " +
+                        "workMode TEXT NOT NULL DEFAULT 'unknown', " +
+                        "employmentType TEXT NOT NULL, " +
+                        "salaryMin INTEGER, " +
+                        "salaryMax INTEGER, " +
+                        "salaryCurrency TEXT, " +
+                        "description TEXT NOT NULL, " +
+                        "skillsCsv TEXT NOT NULL, " +
+                        "postedHoursAgo REAL NOT NULL, " +
+                        "sourceTier INTEGER NOT NULL, " +
+                        "sourceLabel TEXT NOT NULL, " +
+                        "applyUrl TEXT NOT NULL, " +
+                        "requiresLicense INTEGER NOT NULL, " +
+                        "requiresClearance INTEGER NOT NULL, " +
+                        "languageRequirement TEXT, " +
+                        "sponsorshipState TEXT NOT NULL DEFAULT 'UNKNOWN', " +
+                        "sponsorLicence TEXT NOT NULL DEFAULT 'UNKNOWN', " +
+                        "remoteScope TEXT NOT NULL DEFAULT 'UNCLEAR', " +
+                        "remoteCountriesCsv TEXT NOT NULL DEFAULT '', " +
+                        "eligibilityState TEXT NOT NULL DEFAULT 'UNCLEAR', " +
+                        "eligibilityEvidenceCsv TEXT NOT NULL DEFAULT '', " +
+                        "eligibilityBlockersCsv TEXT NOT NULL DEFAULT '', " +
+                        "firstSeenAt TEXT, " +
+                        "lastVerifiedAt TEXT, " +
+                        "trustEmployer TEXT NOT NULL, " +
+                        "trustListing TEXT NOT NULL, " +
+                        "trustActivity TEXT NOT NULL, " +
+                        "cachedAt INTEGER NOT NULL)",
+                )
+                database.execSQL(
+                    "INSERT INTO listing_cache_new (" +
+                        "id, version, title, employer, location, remote, workMode, " +
+                        "employmentType, salaryMin, salaryMax, salaryCurrency, description, " +
+                        "skillsCsv, postedHoursAgo, sourceTier, sourceLabel, applyUrl, " +
+                        "requiresLicense, requiresClearance, languageRequirement, " +
+                        "sponsorshipState, sponsorLicence, remoteScope, remoteCountriesCsv, " +
+                        "eligibilityState, eligibilityEvidenceCsv, eligibilityBlockersCsv, " +
+                        "firstSeenAt, lastVerifiedAt, trustEmployer, trustListing, " +
+                        "trustActivity, cachedAt) " +
+                        "SELECT id, version, title, employer, location, remote, workMode, " +
+                        "employmentType, salaryMin, salaryMax, salaryCurrency, description, " +
+                        "skillsCsv, postedHoursAgo, sourceTier, sourceLabel, applyUrl, " +
+                        "requiresLicense, requiresClearance, languageRequirement, " +
+                        "sponsorshipState, 'UNKNOWN', remoteScope, remoteCountriesCsv, " +
+                        "eligibilityState, eligibilityEvidenceCsv, '', " +
+                        "firstSeenAt, lastVerifiedAt, trustEmployer, trustListing, " +
+                        "trustActivity, cachedAt FROM listing_cache",
+                )
+                database.execSQL("DROP TABLE listing_cache")
+                database.execSQL("ALTER TABLE listing_cache_new RENAME TO listing_cache")
+            }
+        }
+
         fun build(context: Context): RadarDatabase {
             val app = context.applicationContext
             System.loadLibrary("sqlcipher")
@@ -471,6 +548,7 @@ abstract class RadarDatabase : RoomDatabase() {
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
                     MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                    MIGRATION_8_9,
                 )
             if (encryptionReady) {
                 builder.openHelperFactory(

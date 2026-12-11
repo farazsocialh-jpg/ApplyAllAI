@@ -3,6 +3,7 @@ package com.jobradar.app.data
 import android.content.SharedPreferences
 import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
@@ -162,6 +163,7 @@ object DiscoveryClient {
         offset: Int = 0,
         allJobs: Boolean = false,
         mode: String = "matched",
+        needsSponsorship: Boolean = false,
         allowHttp: Boolean,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)
@@ -181,6 +183,8 @@ object DiscoveryClient {
             put("offset", offset)
             put("all_jobs", allJobs)
             put("mode", mode)
+            // Eligibility facts: the backend decides, the client only states them.
+            put("needs_sponsorship", needsSponsorship)
             location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
             country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
             city?.trim()?.takeIf { it.isNotEmpty() }?.let { put("city", it) }
@@ -530,6 +534,7 @@ object DiscoveryClient {
             closingAt = obj.str("closing_at") ?: obj.str("expires_at"),
             // Canonical contract fields; absent values stay neutral (never positive).
             sponsorship = SponsorshipState.fromWire(obj.str("sponsorship")),
+            sponsorLicence = SponsorLicence.fromWire(obj.str("sponsor_licence")),
             remoteScope = RemoteScope.fromWire(obj.str("remote_scope")),
             remoteCountries = (obj["remote_countries"] as? JsonArray)
                 ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
@@ -541,9 +546,18 @@ object DiscoveryClient {
                 ?.mapNotNull { item ->
                     val evidence = item as? JsonObject
                     evidence?.str("source")?.let { source ->
-                        evidence.str("observed_at")?.let { "$source ($it)" } ?: source
+                        val quote = evidence.str("quote")
+                        val where = evidence.str("location")
+                        when {
+                            quote != null && where != null -> "$source · $where: \"$quote\""
+                            quote != null -> "$source: \"$quote\""
+                            else -> evidence.str("observed_at")?.let { "$source ($it)" } ?: source
+                        }
                     }
                 }
+                .orEmpty(),
+            eligibilityBlockers = (obj["eligibility_blockers"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
                 .orEmpty(),
             firstSeenAt = obj.str("first_seen_at"),
             lastVerifiedAt = obj.str("last_verified_at"),

@@ -2,6 +2,7 @@ package com.jobradar.app.data
 
 import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
@@ -36,10 +37,12 @@ class ListingContractPersistenceTest {
             activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
         ),
         sponsorship = SponsorshipState.PROVIDED,
+        sponsorLicence = SponsorLicence.LICENSED,
         remoteScope = RemoteScope.COUNTRY,
         remoteCountries = listOf("GB", "IE"),
         eligibility = EligibilityState.ELIGIBLE,
         eligibilityEvidence = listOf("posting states visa support", "country GB"),
+        eligibilityBlockers = listOf("remote_scope_unknown"),
         firstSeenAt = "2026-12-01T10:00:00Z",
         lastVerifiedAt = "2026-12-10T10:00:00Z",
     )
@@ -51,10 +54,12 @@ class ListingContractPersistenceTest {
 
         assertEquals(original.salaryCurrency, restored.salaryCurrency)
         assertEquals(original.sponsorship, restored.sponsorship)
+        assertEquals(original.sponsorLicence, restored.sponsorLicence)
         assertEquals(original.remoteScope, restored.remoteScope)
         assertEquals(original.remoteCountries, restored.remoteCountries)
         assertEquals(original.eligibility, restored.eligibility)
         assertEquals(original.eligibilityEvidence, restored.eligibilityEvidence)
+        assertEquals(original.eligibilityBlockers, restored.eligibilityBlockers)
         assertEquals(original.firstSeenAt, restored.firstSeenAt)
         assertEquals(original.lastVerifiedAt, restored.lastVerifiedAt)
     }

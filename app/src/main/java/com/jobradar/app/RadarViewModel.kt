@@ -2190,6 +2190,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     offset = startOffset,
                     allJobs = allJobs,
                     mode = if (allJobs) "all" else "matched",
+                    needsSponsorship = snapshot.profile?.needsSponsorship ?: false,
                     allowHttp = allowHttp,
                 )
                 when (result) {

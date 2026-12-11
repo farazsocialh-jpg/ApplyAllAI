@@ -26,6 +26,7 @@ def _kotlin_enum_values(name: str) -> list[str]:
 PAIRS = [
     ("EligibilityState", contracts.EligibilityState),
     ("SponsorshipState", contracts.SponsorshipState),
+    ("SponsorLicence", contracts.SponsorLicence),
     ("RemoteScope", contracts.RemoteScope),
     ("WorkArrangement", contracts.WorkArrangement),
     ("EmploymentTypeCanonical", contracts.EmploymentTypeCanonical),

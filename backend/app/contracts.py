@@ -32,6 +32,14 @@ class EligibilityState(str, Enum):
     NOT_ELIGIBLE = "NOT_ELIGIBLE"
 
 
+class SponsorLicence(str, Enum):
+    """Whether the employer is on a sponsor register. Not a vacancy fact."""
+
+    LICENSED = "LICENSED"
+    NOT_LISTED = "NOT_LISTED"
+    UNKNOWN = "UNKNOWN"
+
+
 class SponsorshipState(str, Enum):
     """Sponsorship stated by the vacancy. Silence is ``UNKNOWN``."""
 
@@ -106,6 +114,11 @@ def sponsorship_state(value: Any) -> SponsorshipState:
     return _neutral(SponsorshipState, value, SponsorshipState.UNKNOWN)
 
 
+def sponsor_licence(value: Any) -> SponsorLicence:
+    """Employer licence state; absent data is ``UNKNOWN``, never ``LICENSED``."""
+    return _neutral(SponsorLicence, value, SponsorLicence.UNKNOWN)
+
+
 def remote_scope(value: Any) -> RemoteScope:
     return _neutral(RemoteScope, value, RemoteScope.UNCLEAR)
 
@@ -165,6 +178,10 @@ class FieldEvidence(BaseModel):
     observed_at: datetime | None = None
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     method: FactSource = FactSource.UNKNOWN
+    #: The exact words that decided the fact (Phase 2). Optional and additive.
+    quote: str | None = Field(default=None, max_length=400)
+    #: Where the words were found, for example ``description`` or ``title``.
+    location: str | None = Field(default=None, max_length=40)
 
     @field_validator("source_url")
     @classmethod
@@ -269,6 +286,9 @@ class JobContractFacts(BaseModel):
 
     sponsorship: SponsorshipState = SponsorshipState.UNKNOWN
     sponsorship_evidence: list[FieldEvidence] = Field(default_factory=list)
+    #: Employer-level register hit; separate from the vacancy's own statement.
+    sponsor_licence: SponsorLicence = SponsorLicence.UNKNOWN
+    sponsor_licence_evidence: list[FieldEvidence] = Field(default_factory=list)
     remote_scope: RemoteScope = RemoteScope.UNCLEAR
     remote_countries: list[str] = Field(default_factory=list)
     eligibility: EligibilityState = EligibilityState.UNCLEAR
@@ -284,7 +304,7 @@ class JobContractFacts(BaseModel):
     def _iso_countries(cls, value: list[str]) -> list[str]:
         return _iso_country_codes(value)
 
-    @field_validator("sponsorship_evidence", "eligibility_evidence")
+    @field_validator("sponsorship_evidence", "eligibility_evidence", "sponsor_licence_evidence")
     @classmethod
     def _evidence_list(cls, value: list[Any]) -> list[Any]:
         return [FieldEvidence.model_validate(item) if isinstance(item, dict) else item for item in value]

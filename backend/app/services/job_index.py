@@ -658,6 +658,10 @@ class InMemoryJobIndex:
                     if cc != wanted_country:
                         continue
                 else:
+                    # A remote row with no country is decided by the precise
+                    # remote-scope pass in ranking.py, never dropped here.
+                    if str(job.work_mode or "").lower() == "remote":
+                        continue
                     wanted_cname = country_name_for(wanted_country).lower()
                     loc_low = str(job.location_text or "").lower()
                     if not (wanted_cname and wanted_cname in loc_low):
@@ -710,6 +714,10 @@ class InMemoryJobIndex:
                     if cc != wanted_country:
                         continue
                 else:
+                    # A remote row with no country is decided by the precise
+                    # remote-scope pass in ranking.py, never dropped here.
+                    if str(job.work_mode or "").lower() == "remote":
+                        continue
                     wanted_cname = country_name_for(wanted_country).lower()
                     loc_low = str(job.location_text or "").lower()
                     if not (wanted_cname and wanted_cname in loc_low):
@@ -893,8 +901,13 @@ class PostgresJobIndex:
         if cc:
             cname = country_name_for(cc).strip().lower()
             if cname:
+                # Remote rows with no country survive this coarse filter: the
+                # precise remote-scope pass in ranking.py decides them. Without
+                # this, a country filter dropped every worldwide-remote job.
                 conditions.append(
-                    "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s OR lower(coalesce(location_text, '')) LIKE %s)"
+                    "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s "
+                    "OR lower(coalesce(location_text, '')) LIKE %s "
+                    "OR (lower(coalesce(work_mode, '')) = 'remote' AND coalesce(country, '') = ''))"
                 )
                 params.extend([cc, cname, f"%{cname}%"])
             else:
@@ -959,8 +972,13 @@ class PostgresJobIndex:
         if cc:
             cname = country_name_for(cc).strip().lower()
             if cname:
+                # Remote rows with no country survive this coarse filter: the
+                # precise remote-scope pass in ranking.py decides them. Without
+                # this, a country filter dropped every worldwide-remote job.
                 conditions.append(
-                    "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s OR lower(coalesce(location_text, '')) LIKE %s)"
+                    "(upper(coalesce(country, '')) = %s OR lower(coalesce(country_name, '')) = %s "
+                    "OR lower(coalesce(location_text, '')) LIKE %s "
+                    "OR (lower(coalesce(work_mode, '')) = 'remote' AND coalesce(country, '') = ''))"
                 )
                 params.extend([cc, cname, f"%{cname}%"])
             else:

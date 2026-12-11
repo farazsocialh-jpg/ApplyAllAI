@@ -2,6 +2,7 @@ package com.jobradar.app.data
 
 import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScore
@@ -43,7 +44,6 @@ data class Listing(
     val sourceLabel: String,
     val applyUrl: String,
     val trust: TrustDraft,
-    val visaSponsorship: Boolean = true,
     val requiresLicense: Boolean = false,
     val requiresClearance: Boolean = false,
     val languageRequirement: String? = null,
@@ -54,16 +54,21 @@ data class Listing(
     /** ISO 4217 code for the salary band; null when the source stated none. */
     val salaryCurrency: String? = null,
     /**
-     * Canonical sponsorship state. [visaSponsorship] is the legacy boolean and
-     * stays for compatibility, but it is not evidence: read this field instead.
+     * Canonical sponsorship state decided by the backend from the posting text
+     * and evidence. Silence stays [SponsorshipState.UNKNOWN]; there is no
+     * default `true` anywhere.
      */
     val sponsorship: SponsorshipState = SponsorshipState.UNKNOWN,
+    /** Employer-level register hit, separate from this vacancy's statement. */
+    val sponsorLicence: SponsorLicence = SponsorLicence.UNKNOWN,
     /** Canonical remote reach and the ISO country codes it covers. */
     val remoteScope: RemoteScope = RemoteScope.UNCLEAR,
     val remoteCountries: List<String> = emptyList(),
     /** Canonical eligibility state with the reasons shown to the user. */
     val eligibility: EligibilityState = EligibilityState.UNCLEAR,
     val eligibilityEvidence: List<String> = emptyList(),
+    /** Machine-readable reasons behind the state, for example sponsorship. */
+    val eligibilityBlockers: List<String> = emptyList(),
     /** ISO-8601 instant when this client first stored the job. */
     val firstSeenAt: String? = null,
     /** ISO-8601 instant of the last successful re-check; null means never checked. */

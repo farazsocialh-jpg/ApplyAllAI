@@ -46,6 +46,7 @@ Two files hold the same values and a test compares them:
 | --- | --- | --- |
 | `EligibilityState` | `ELIGIBLE`, `UNCLEAR`, `NOT_ELIGIBLE` | `UNCLEAR` |
 | `SponsorshipState` | `PROVIDED`, `NOT_PROVIDED`, `UNKNOWN` | `UNKNOWN` |
+| `SponsorLicence` (Phase 2) | `LICENSED`, `NOT_LISTED`, `UNKNOWN` | `UNKNOWN` |
 | `RemoteScope` | `WORLDWIDE`, `REGION`, `COUNTRY`, `UNCLEAR` | `UNCLEAR` |
 | `WorkArrangement` | `remote`, `hybrid`, `onsite`, `unknown` | `unknown` |
 | `EmploymentTypeCanonical` | `full-time`, `part-time`, `contract`, `fractional`, `internship`, `unknown` | `unknown` |
@@ -63,7 +64,7 @@ stores `full-time`; the Android `Listing.employmentType` display string
 
 | Type | Fields | Invariant |
 | --- | --- | --- |
-| `FieldEvidence` | `source`, `source_url`, `observed_at`, `confidence` 0..1, `method` | `source` is required |
+| `FieldEvidence` | `source`, `source_url`, `observed_at`, `confidence` 0..1, `method`, `quote` (Phase 2), `location` (Phase 2) | `source` is required |
 | `SalaryRange` | `min`, `max`, `currency` (ISO 4217) | `min <= max`; a band without a currency is not comparable |
 | `Sponsorship` | `state`, `evidence[]` | A stated state needs at least one evidence item |
 | `RemoteEligibility` | `scope`, `countries[]` (ISO 3166-1 alpha-2), `region`, `evidence[]` | `COUNTRY` scope needs at least one country |
@@ -82,10 +83,17 @@ and all existing keys. `job_search._listing` now adds:
 | --- | --- | --- |
 | `sponsorship` | enum | `UNKNOWN` |
 | `sponsorship_evidence` | array of evidence objects | `[]` |
+| `sponsor_licence` | enum (`LICENSED`/`NOT_LISTED`/`UNKNOWN`) | `UNKNOWN` |
+| `sponsor_licence_evidence` | array of evidence objects | `[]` |
 | `remote_scope` | enum | `UNCLEAR` |
 | `remote_countries` | array of ISO country codes (uppercased) | `[]` |
+| `remote_region` | region label or null (Phase 2) | `null` |
+| `remote_scope_evidence` | array of evidence objects (Phase 2) | `[]` |
+| `requires_existing_work_authorisation` | boolean (Phase 2) | absent |
 | `eligibility` | enum | `UNCLEAR` |
 | `eligibility_evidence` | array of evidence objects | `[]` |
+| `eligibility_blockers` | array of reason codes (Phase 2) | `[]` |
+| `eligibility_gates` | array of failed gate names (Phase 2) | `[]` |
 | `salary_currency` | ISO 4217 or null | `null` |
 | `first_seen_at` | ISO-8601 or null | `null` |
 | `last_verified_at` | ISO-8601 or null | `null` |
@@ -120,13 +128,13 @@ of one listing; a contract test runs it against a real `_listing` payload.
 `Persona` gains `salaryCurrency: String? = null` (P2-2 model part), persisted in
 `ProfileCodec` as `salary_currency`.
 
-`visaSponsorship: Boolean` stays for compatibility but is **not** evidence. It
-still defaults to `true`; Phase 2 removes the gate and the default. Do not read
-it as proof of sponsorship.
+Phase 2 removed `visaSponsorship` from `Listing` and from the cache. The
+boolean was never evidence and defaulted to `true`. `Listing` also carries
+`sponsorLicence` and `eligibilityBlockers` now.
 
-`ListingCacheEntity` stores the same fields. The eligibility evidence list is
-joined with U+001F (unit separator) so commas inside a reason are safe; remote
-countries are comma-joined ISO codes.
+`ListingCacheEntity` stores the same fields. The eligibility evidence and
+blocker lists are joined with U+001F (unit separator) so commas inside a reason
+are safe; remote countries are comma-joined ISO codes.
 
 ### Room v7 → v8
 
@@ -139,13 +147,26 @@ countries are comma-joined ISO codes.
 - Test: `ListingCacheMigrationTest` builds a real v7 table, runs the migration
   and asserts an old row survives with neutral defaults.
 
+### Room v8 → v9 (Phase 2)
+
+- Removes `visaSponsorship`; adds `sponsorLicence` and `eligibilityBlockersCsv`.
+- SQLite below 3.35 has no `DROP COLUMN`, so the migration rebuilds
+  `listing_cache` and copies every row. No row is deleted or reset.
+- Schema export writes `app/schemas/com.jobradar.app.data.RadarDatabase/9.json`.
+- Test: `ListingCacheMigration89Test` runs the migration on a real v8 table,
+  checks every surviving value and confirms the column is gone.
+
 ### Discovery parsing
 
 `DiscoveryClient.parseSearchListing` now reads the contract keys. A missing or
 unrecognised value becomes the neutral state. `parseListing` (live board scan)
 is unchanged in Phase 1; Phase 5 fixes its data loss (P1-5).
 
-## 6. What Phase 1 does not do
+Phase 2 behaviour is described in `docs/ELIGIBILITY_REMOTE_SPONSORSHIP.md`:
+the eligibility rules, the region data file, the sponsorship parser and the
+optional sponsor register.
+
+## 6. What Phase 1 did not do
 
 - It does not compute eligibility, sponsorship or remote scope anywhere.
 - It does not change ranking, gates or the displayed percent.

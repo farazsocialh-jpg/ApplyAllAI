@@ -23,6 +23,22 @@ enum class EligibilityState(val wire: String) {
     }
 }
 
+/**
+ * Whether the employer is on a sponsor register. This is an employer fact, not
+ * a statement that this vacancy sponsors.
+ */
+enum class SponsorLicence(val wire: String) {
+    LICENSED("LICENSED"),
+    NOT_LISTED("NOT_LISTED"),
+    UNKNOWN("UNKNOWN"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): SponsorLicence =
+            entries.firstOrNull { it.wire == value?.trim()?.uppercase() } ?: UNKNOWN
+    }
+}
+
 /** Sponsorship stated by the vacancy. Never inferred from silence. */
 enum class SponsorshipState(val wire: String) {
     PROVIDED("PROVIDED"),
@@ -117,6 +133,10 @@ data class FieldEvidence(
     /** 0..1 confidence, or null when the source is a direct statement. */
     val confidence: Double? = null,
     val method: FactSource = FactSource.UNKNOWN,
+    /** The exact words that decided the fact, when they came from text. */
+    val quote: String? = null,
+    /** Where the words were found, for example `description` or `title`. */
+    val location: String? = null,
 ) {
     init {
         require(source.isNotBlank()) { "evidence needs a source" }

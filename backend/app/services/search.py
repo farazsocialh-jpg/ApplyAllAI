@@ -156,6 +156,8 @@ def rrf_fuse(
 class Gate(str):
     LOCATION = "location"
     WORK_AUTHORISATION = "work_authorisation"
+    SPONSORSHIP = "sponsorship"
+    REMOTE_SCOPE = "remote_scope"
     SENIORITY = "seniority"
     COMPENSATION = "compensation"
     EXCLUSION = "exclusion"
@@ -166,11 +168,18 @@ class Gate(str):
 G_ELIG_GATES: tuple[str, ...] = (
     Gate.LOCATION,
     Gate.WORK_AUTHORISATION,
+    Gate.SPONSORSHIP,
+    Gate.REMOTE_SCOPE,
     Gate.SENIORITY,
     Gate.COMPENSATION,
     Gate.EXCLUSION,
     Gate.LANGUAGE,
 )
+
+#: Eligibility states, matching ``backend/app/contracts.py``.
+ELIGIBLE = "ELIGIBLE"
+UNCLEAR = "UNCLEAR"
+NOT_ELIGIBLE = "NOT_ELIGIBLE"
 
 
 @dataclass(frozen=True)
@@ -179,7 +188,12 @@ class EligibilityPolicy:
 
     locations: frozenset[str] = frozenset()
     remote_ok: bool = True
+    #: ISO 3166-1 alpha-2 countries the candidate may already work in.
     work_authorisations: frozenset[str] = frozenset()
+    #: ISO country of residence; ``None`` means the candidate did not state it.
+    residence_country: str | None = None
+    #: True when the candidate needs a new work permit for this job.
+    sponsorship_needed: bool = False
     seniority_min: int | None = None
     seniority_max: int | None = None
     salary_floor: float | None = None
@@ -192,6 +206,8 @@ class EligibilityPolicy:
             "locations": sorted(self.locations),
             "remote_ok": self.remote_ok,
             "work_authorisations": sorted(self.work_authorisations),
+            "residence_country": self.residence_country,
+            "sponsorship_needed": self.sponsorship_needed,
             "seniority_min": self.seniority_min,
             "seniority_max": self.seniority_max,
             "salary_floor": self.salary_floor,
@@ -208,6 +224,12 @@ class EligibilityResult:
     failed_gates: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     gate: str = "pass"
+    #: ``ELIGIBLE`` / ``UNCLEAR`` / ``NOT_ELIGIBLE`` (Phase 2 contract).
+    state: str = UNCLEAR
+    #: Human-readable reasons for a rejection or an unclear decision.
+    blockers: list[str] = field(default_factory=list)
+    #: Evidence objects matching ``contracts.FieldEvidence``.
+    evidence: list[dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -216,6 +238,9 @@ class EligibilityResult:
             "failed_gates": list(self.failed_gates),
             "reasons": list(self.reasons),
             "gate": self.gate,
+            "state": self.state,
+            "blockers": list(self.blockers),
+            "evidence": list(self.evidence),
         }
 
 
@@ -223,38 +248,140 @@ def _norm_set(values: Iterable[Any]) -> frozenset[str]:
     return frozenset(str(v).strip().lower() for v in values if str(v).strip())
 
 
+def _iso_set(values: Iterable[Any]) -> frozenset[str]:
+    return frozenset(
+        str(v).strip().upper()
+        for v in values
+        if len(str(v).strip()) == 2 and str(v).strip().isalpha()
+    )
+
+
+def _decision_evidence(
+    blocker: str,
+    *,
+    source: str,
+    quote: str | None = None,
+    location: str | None = None,
+    source_url: str | None = None,
+    observed_at: str | None = None,
+    method: str = "DERIVED",
+) -> dict[str, Any]:
+    return {
+        "source": source,
+        "source_url": source_url,
+        "observed_at": observed_at,
+        "confidence": None,
+        "method": method,
+        "quote": (quote or blocker)[:200],
+        "location": location,
+    }
+
+
 def evaluate_eligibility(job: Mapping[str, Any], policy: EligibilityPolicy) -> EligibilityResult:
-    """Apply every ``G_elig`` gate to one job; first failure is reported."""
+    """Apply every ``G_elig`` gate to one job and state the outcome.
+
+    The three states follow the Phase 1 contract: ``NOT_ELIGIBLE`` needs at
+    least one blocker, ``UNCLEAR`` means a fact the decision needs is missing,
+    and ``ELIGIBLE`` is returned only when no blocker and no unknown remains.
+    A missing fact never becomes a positive answer.
+    """
     job_id = str(job.get("job_id") or job.get("id") or "")
     failed: list[str] = []
     reasons: list[str] = []
+    unknowns: list[str] = []
+    evidence: list[dict[str, Any]] = []
 
-    job_locations = _norm_set(job.get("locations") or [job.get("location")] if job.get("location") else job.get("locations") or [])
-    remote = bool(job.get("remote"))
+    source_url = str(job.get("job_url") or job.get("apply_url") or "").strip() or None
+    observed_at = str(job.get("last_verified_at") or "").strip() or None
+    job_text = " ".join(str(job.get(key) or "") for key in ("title", "company", "description"))
+    sponsorship = str(job.get("sponsorship") or "UNKNOWN").strip().upper()
+    requires_auth = bool(job.get("requires_existing_work_authorisation"))
+
+    def reject(gate: str, reason: str, *, source: str = "posting_text", quote: str | None = None,
+               location: str | None = None) -> None:
+        failed.append(gate)
+        reasons.append(reason)
+        evidence.append(
+            _decision_evidence(
+                reason, source=source, quote=quote, location=location,
+                source_url=source_url, observed_at=observed_at,
+                method="SOURCE" if source == "posting_text" and quote else "DERIVED",
+            )
+        )
+
+    def unclear(reason: str, *, source: str = "posting_text") -> None:
+        unknowns.append(reason)
+        evidence.append(_decision_evidence(reason, source=source, source_url=source_url,
+                                           observed_at=observed_at, method="UNKNOWN"))
+
+    # 1. Work authorisation the candidate must already hold.
+    if requires_auth and policy.sponsorship_needed and sponsorship != "PROVIDED":
+        reject(Gate.WORK_AUTHORISATION, "existing_work_authorisation_required",
+               quote=_first_phrase(job_text, ("must have the right to work", "already have the right to work", "must be authorised to work")))
+
+    # 2. Sponsorship stated as unavailable.
+    if policy.sponsorship_needed and sponsorship == "NOT_PROVIDED":
+        reject(Gate.SPONSORSHIP, "sponsorship_not_provided")
+
+    # 3. Location and remote reach.
+    remote = bool(job.get("remote")) or str(job.get("work_mode") or "").lower() == "remote"
+    scope = str(job.get("remote_scope") or "UNCLEAR").strip().upper()
+    scope_countries = _iso_set(job.get("remote_countries") or [])
+    job_countries = _iso_set(job.get("countries") or [])
+    single = str(job.get("country") or "").strip().upper()
+    if single and len(single) == 2:
+        job_countries = job_countries | {single}
+
+    covered: frozenset[str] | None
+    if remote:
+        if scope == "WORLDWIDE":
+            covered = None
+        elif scope in {"REGION", "COUNTRY"}:
+            if scope_countries:
+                covered = scope_countries
+            else:
+                unclear("remote_scope_countries_missing")
+                covered = None
+        else:
+            unclear("remote_scope_unknown")
+            covered = None
+    elif job_countries:
+        covered = job_countries
+    else:
+        unclear("job_country_unknown")
+        covered = None
+
+    if covered is not None and not policy.locations:
+        residence = (policy.residence_country or "").strip().upper()
+        authorised = _iso_set(policy.work_authorisations) | ({residence} if residence else set())
+        can_work = bool(covered & authorised)
+        if not can_work and sponsorship == "PROVIDED":
+            can_work = True
+        if not can_work:
+            if not authorised:
+                unclear("work_authorisation_unknown", source="user_profile")
+            elif remote:
+                reject(Gate.REMOTE_SCOPE, "remote_scope_excludes_residence", source="user_profile")
+            else:
+                reject(Gate.LOCATION, "location_not_authorised", source="user_profile")
+
+    # 4. Legacy window/name filters.
+    job_locations = _norm_set(job.get("locations") or ([job.get("location")] if job.get("location") else []))
     if policy.locations:
         if remote and policy.remote_ok:
             pass
         elif not (job_locations & _norm_set(policy.locations)):
-            failed.append(Gate.LOCATION)
-            reasons.append("location_not_in_policy")
+            reject(Gate.LOCATION, "location_not_in_policy", source="user_profile")
     elif remote and not policy.remote_ok and not job_locations:
-        failed.append(Gate.LOCATION)
-        reasons.append("remote_not_accepted")
+        reject(Gate.LOCATION, "remote_not_accepted", source="user_profile")
 
-    required_auth = _norm_set(job.get("work_authorisations") or [])
-    if required_auth and policy.work_authorisations:
-        if not (required_auth & _norm_set(policy.work_authorisations)):
-            failed.append(Gate.WORK_AUTHORISATION)
-            reasons.append("work_authorisation_missing")
-
+    # 5. Seniority, salary, exclusions and language.
     seniority = job.get("seniority_level")
     if isinstance(seniority, int):
         if policy.seniority_min is not None and seniority < policy.seniority_min:
-            failed.append(Gate.SENIORITY)
-            reasons.append("below_seniority_band")
+            reject(Gate.SENIORITY, "below_seniority_band", source="user_profile")
         elif policy.seniority_max is not None and seniority > policy.seniority_max:
-            failed.append(Gate.SENIORITY)
-            reasons.append("above_seniority_band")
+            reject(Gate.SENIORITY, "above_seniority_band", source="user_profile")
 
     if policy.salary_floor is not None:
         salary = job.get("salary_max") or job.get("salary_mid") or job.get("salary_min")
@@ -263,23 +390,25 @@ def evaluate_eligibility(job: Mapping[str, Any], policy: EligibilityPolicy) -> E
         except (TypeError, ValueError):
             salary_value = None
         if salary_value is not None and salary_value < float(policy.salary_floor):
-            failed.append(Gate.COMPENSATION)
-            reasons.append("below_salary_floor")
+            reject(Gate.COMPENSATION, "below_salary_floor", source="user_profile")
 
-    job_text = " ".join(
-        str(job.get(key) or "") for key in ("title", "company", "description")
-    ).lower()
+    lowered = job_text.lower()
     for exclusion in policy.hard_exclusions:
-        if exclusion and exclusion.lower() in job_text:
-            failed.append(Gate.EXCLUSION)
-            reasons.append(f"excluded:{exclusion.lower()[:40]}")
+        if exclusion and exclusion.lower() in lowered:
+            reject(Gate.EXCLUSION, f"excluded:{exclusion.lower()[:40]}", source="user_profile")
             break
 
     required_languages = _norm_set(job.get("languages") or [])
     if required_languages and policy.languages:
         if not (required_languages <= _norm_set(policy.languages)):
-            failed.append(Gate.LANGUAGE)
-            reasons.append("language_missing")
+            reject(Gate.LANGUAGE, "language_missing", source="user_profile")
+
+    if failed:
+        state = NOT_ELIGIBLE
+    elif unknowns:
+        state = UNCLEAR
+    else:
+        state = ELIGIBLE
 
     return EligibilityResult(
         job_id=job_id,
@@ -287,7 +416,19 @@ def evaluate_eligibility(job: Mapping[str, Any], policy: EligibilityPolicy) -> E
         failed_gates=failed,
         reasons=reasons,
         gate=failed[0] if failed else "pass",
+        state=state,
+        blockers=[*reasons, *unknowns],
+        evidence=evidence,
     )
+
+
+#: Phrases quoted into evidence when a gate fires, longest first.
+def _first_phrase(text: str, phrases: Sequence[str]) -> str | None:
+    lowered = text.lower()
+    for phrase in sorted(phrases, key=len, reverse=True):
+        if phrase in lowered:
+            return phrase
+    return None
 
 
 def filter_eligible(
@@ -306,9 +447,13 @@ def filter_eligible(
 
 def policy_from_persona(persona: Mapping[str, Any]) -> EligibilityPolicy:
     """Build ``G_elig`` from a ``career_personas`` row."""
+    residence = str(persona.get("residence_country") or persona.get("country") or "").strip().upper()
     return EligibilityPolicy(
         locations=_norm_set(persona.get("locations") or []),
         remote_ok=str(persona.get("work_mode") or "").lower() in {"remote", "hybrid", "flexible", ""},
+        work_authorisations=_iso_set(persona.get("work_authorisations") or []),
+        residence_country=residence if len(residence) == 2 else None,
+        sponsorship_needed=bool(persona.get("needs_sponsorship")),
         salary_floor=(
             float(persona["salary_floor"]) if persona.get("salary_floor") is not None else None
         ),

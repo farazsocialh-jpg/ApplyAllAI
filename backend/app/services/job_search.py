@@ -27,7 +27,8 @@ from typing import Any, Mapping
 from pydantic import BaseModel, Field, field_validator
 
 from .. import contracts
-from . import ranking
+from . import ranking, remote_scope, sponsor_register, sponsorship
+from . import search as eligibility
 from .engines import (
     fetch_public_feeds,
     search_boards,
@@ -155,13 +156,20 @@ class JobSearchRequest(BaseModel):
     all_jobs: bool = False
     unfiltered: bool = False
     profile_filter: bool = True
+    # Eligibility facts from the client profile; absent means "not stated".
+    needs_sponsorship: bool = False
+    residence_country: str | None = None
+    work_authorisations: list[str] = Field(default_factory=list)
 
     @field_validator("mode", mode="before")
     @classmethod
     def _mode(cls, value: Any) -> str:
         return str(value or "matched").strip().lower().replace(" ", "_").replace("-", "_")
 
-    @field_validator("roles", "skills", "work_modes", "employment_types", mode="before")
+    @field_validator(
+        "roles", "skills", "work_modes", "employment_types", "work_authorisations",
+        mode="before",
+    )
     @classmethod
     def _coerce_list(cls, value: Any) -> list[str]:
         if value is None:
@@ -192,8 +200,30 @@ class JobSearchRequest(BaseModel):
             return (self.query or "").strip()
         return self.search_text()
 
+    def eligibility_policy(self) -> "eligibility.EligibilityPolicy | None":
+        """Build the eligibility policy, or ``None`` when no fact was stated.
 
-def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
+        An absent residence or authorisation is not treated as "none": the
+        decision then stays ``UNCLEAR`` instead of rejecting the job.
+        """
+        residence = str(self.residence_country or "").strip().upper()
+        if not (self.needs_sponsorship or residence or self.work_authorisations):
+            return None
+        return eligibility.EligibilityPolicy(
+            remote_ok=self.include_remote,
+            work_authorisations=frozenset(
+                code for code in (str(item).strip().upper() for item in self.work_authorisations)
+                if len(code) == 2 and code.isalpha()
+            ),
+            residence_country=residence if len(residence) == 2 and residence.isalpha() else None,
+            sponsorship_needed=bool(self.needs_sponsorship),
+        )
+
+
+def _listing(
+    job: Mapping[str, Any],
+    policy: "eligibility.EligibilityPolicy | None" = None,
+) -> dict[str, Any]:
     data = dict(job)
     # ``raw`` holds the full source payload (HTML, duplicated text) and no
     # client reads it; sending it on every listing dominates the response.
@@ -212,20 +242,77 @@ def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
     data.setdefault("match_reasons", [])
     data.setdefault("match_score", 0.0)
 
-    # Canonical contract fields (Phase 1). Missing values stay neutral: an
-    # unknown sponsorship is UNKNOWN, an unknown eligibility is UNCLEAR.
-    data["sponsorship"] = contracts.sponsorship_state(data.get("sponsorship")).value
-    data["sponsorship_evidence"] = list(data.get("sponsorship_evidence") or [])
-    data["remote_scope"] = contracts.remote_scope(data.get("remote_scope")).value
-    data["remote_countries"] = contracts.country_codes(data.get("remote_countries"))
+    # Sponsorship (Phase 2): a stored decision with evidence wins, otherwise the
+    # posting text is read. Silence stays UNKNOWN; the text is never guessed.
+    sponsorship_fields = sponsorship.sponsorship_for_job(data)
+    data["sponsorship"] = contracts.sponsorship_state(sponsorship_fields.get("sponsorship")).value
+    data["sponsorship_evidence"] = list(sponsorship_fields.get("sponsorship_evidence") or [])
+    if "requires_existing_work_authorisation" in sponsorship_fields:
+        data["requires_existing_work_authorisation"] = sponsorship_fields[
+            "requires_existing_work_authorisation"
+        ]
+
+    # Employer licence is an employer fact, separate from the vacancy statement.
+    register = _sponsor_register()
+    if register is None:
+        data["sponsor_licence"] = "UNKNOWN"
+        data["sponsor_licence_evidence"] = []
+    else:
+        licence, licence_evidence = register.licence_for(str(data.get("company") or ""))
+        data["sponsor_licence"] = licence
+        data["sponsor_licence_evidence"] = licence_evidence
+
+    # Remote reach (Phase 2): supplied values win; otherwise read the posting.
+    supplied_scope = str(data.get("remote_scope") or "").strip().upper()
+    if supplied_scope:
+        data["remote_scope"] = contracts.remote_scope(supplied_scope).value
+        data["remote_countries"] = contracts.country_codes(data.get("remote_countries"))
+    else:
+        resolved = remote_scope.remote_scope_from_text(
+            location_text=str(data.get("location_text") or data.get("location") or ""),
+            description=description if isinstance(description, str) else None,
+            work_mode=str(data.get("work_mode") or ""),
+            remote=str(data.get("work_mode") or "").lower() == "remote"
+            or bool(data.get("remote")),
+            source_url=str(data.get("job_url") or "").strip() or None,
+            observed_at=str(data.get("last_verified_at") or "").strip() or None,
+        )
+        data["remote_scope"] = resolved["scope"]
+        data["remote_countries"] = resolved["countries"]
+        data["remote_region"] = resolved["region"]
+        data["remote_scope_evidence"] = resolved["evidence"]
+
+    # Eligibility (Phase 2): the backend decides from the caller's facts plus
+    # the facts above. Without a policy the stored value is kept, neutrally.
     data["eligibility"] = contracts.eligibility_state(data.get("eligibility")).value
     data["eligibility_evidence"] = list(data.get("eligibility_evidence") or [])
+    data["eligibility_blockers"] = list(data.get("eligibility_blockers") or [])
+    if policy is not None:
+        decision = eligibility.evaluate_eligibility(data, policy)
+        data["eligibility"] = decision.state
+        data["eligibility_evidence"] = decision.evidence
+        data["eligibility_blockers"] = decision.blockers
+        data["eligibility_gates"] = decision.failed_gates
+
     data["salary_currency"] = contracts.currency_code(data.get("salary_currency"))
     data.setdefault("first_seen_at", None)
     data.setdefault("last_verified_at", None)
     # The client renders and orders results; this score is advisory metadata.
     data["match_score_advisory"] = True
     return data
+
+
+_REGISTER_UNSET = object()
+
+
+def _sponsor_register() -> "sponsor_register.SponsorRegister | None":
+    """Load the optional register once per process; absent stays UNKNOWN."""
+    cached = getattr(_sponsor_register, "_cached", _REGISTER_UNSET)
+    if cached is not _REGISTER_UNSET:
+        return cached  # type: ignore[return-value]
+    loaded = sponsor_register.register_from_env()
+    _sponsor_register._cached = loaded  # type: ignore[attr-defined]
+    return loaded
 
 
 def _query_index(
@@ -292,6 +379,9 @@ def search_jobs(
         request.all_jobs,
         request.unfiltered,
         request.profile_filter,
+        request.needs_sponsorship,
+        request.residence_country,
+        sorted(request.work_authorisations),
     )
     cached = cache.get(cache_key)
     if isinstance(cached, dict):
@@ -508,11 +598,12 @@ def search_jobs(
     if pro_source and pro_source not in sources:
         sources.append(pro_source)
 
+    policy = request.eligibility_policy()
     result = {
         "total": total,
         "total_count": total,
         "tier": request.tier,
-        "listings": (_page_listings := [_listing(item) for item in page]),
+        "listings": (_page_listings := [_listing(item, policy) for item in page]),
         "items": _page_listings,
         "sources_used": sources,
         "index_size": index.count() if hasattr(index, "count") else len(candidates),

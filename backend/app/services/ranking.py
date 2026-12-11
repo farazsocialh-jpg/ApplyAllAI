@@ -445,6 +445,7 @@ def rank_search_results(
         if wanted_types and employment_type not in wanted_types and employment_type != "unknown":
             continue
         if wanted_country:
+            from . import remote_scope
             from .job_index import country_name_for
 
             wanted_cname = country_name_for(wanted_country).strip().lower()
@@ -453,8 +454,26 @@ def rank_search_results(
             if job_country:
                 if job_country != wanted_country:
                     continue
-            elif not (wanted_cname and (job_cname == wanted_cname or wanted_cname in job_loc_low)):
-                continue
+            else:
+                # A remote row with no country can still cover the filter:
+                # "Worldwide" covers every country, an explicit region or
+                # country list covers only its members. Unknown reach stays
+                # visible as unknown only when no country filter applies.
+                reach = remote_scope.remote_scope_from_text(
+                    location_text=str(job.get("location_text") or ""),
+                    description=str(job.get("description") or ""),
+                    work_mode=str(job.get("work_mode") or ""),
+                    remote=bool(job.get("remote")) or work_mode == "remote",
+                )
+                covered = remote_scope.covers_country(
+                    reach["scope"], reach["countries"], wanted_country
+                )
+                if covered is True:
+                    pass
+                elif covered is False:
+                    continue
+                elif not (wanted_cname and (job_cname == wanted_cname or wanted_cname in job_loc_low)):
+                    continue
         job_city = str(job.get("city_name") or "").strip().lower()
         job_location_text = str(job.get("location_text") or "").lower()
         if wanted_city:

@@ -158,7 +158,7 @@ report and a stop for approval.
 Audit and roadmap written, baseline builds and tests run, no source code
 changed.
 
-### Phase 1 — complete, awaiting approval
+### Phase 1 — complete
 
 - Canonical vocabulary and value types in `core/.../contracts/JobContracts.kt`
   and `backend/app/contracts.py`, compared by a contract test.
@@ -170,3 +170,24 @@ changed.
   facts, Android owns display order and the displayed match value.
 - No eligibility, sponsorship or ranking logic changed. Phase 2 starts from
   this contract.
+
+### Phase 2 — complete, awaiting approval
+
+- `services/search.py:evaluate_eligibility` is wired into `/api/v1/jobs/search`
+  and returns the three states plus blockers and evidence. The policy comes
+  from optional request facts (`needs_sponsorship`, `residence_country`,
+  `work_authorisations`).
+- `services/sponsorship.py` reads sponsorship statements with phrase, place,
+  URL, confidence and observation time. A contradicted posting is `UNKNOWN`.
+- `services/sponsor_register.py` adds the optional UK register as an employer
+  fact (`sponsor_licence`), never as a vacancy promise.
+- `services/remote_scope.py` and `services/regions.txt` model
+  `WORLDWIDE/REGION/COUNTRY/UNCLEAR` with explicit region country sets. The
+  country filter keeps worldwide-remote rows and applies the precise rule in
+  `ranking.rank_search_results`.
+- Android: the defaulted `visaSponsorship` boolean is gone (Room v8 → v9
+  rebuild), `RadarRanker` reads the backend decision, and the client parses
+  sponsorship, licence, scope and blockers.
+- P2-9 (stale/closed trust states on the device) is **not** resolved; it needs
+  the discovery expiry sweep in Phase 5. Provenance timestamps and evidence are
+  carried now.

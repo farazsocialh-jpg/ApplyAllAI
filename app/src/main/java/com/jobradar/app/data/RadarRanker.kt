@@ -1,5 +1,6 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.discovery.DuplicateDetector
 import com.jobradar.core.discovery.JobDocument
 import com.jobradar.core.discovery.MinHash
@@ -98,8 +99,12 @@ object RadarRanker {
             // Hard gates mark the listing; they never remove it from the ranked feed.
             // MatchScoring keeps the blended suitability score and exposes blockers +
             // blockedBadge so the card can render blocked roles separately.
+            //
+            // Eligibility is the backend's decision (Phase 1 authority rule).
+            // The client never re-derives it from a defaulted boolean, and an
+            // UNCLEAR state is not a rejection: only NOT_ELIGIBLE blocks.
             val gates = HardGates(
-                visaRequirementMet = listing.visaSponsorship || !profile.needsSponsorship,
+                visaRequirementMet = listing.eligibility != EligibilityState.NOT_ELIGIBLE,
                 mandatoryLicenseMet = !listing.requiresLicense || profile.holdsLicense,
                 languageRequirementMet = listing.languageRequirement == null ||
                     profile.languages.any { it.equals(listing.languageRequirement, ignoreCase = true) },
