@@ -1,15 +1,19 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.audit.ExperienceMath
 import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.discovery.DuplicateDetector
 import com.jobradar.core.discovery.JobDocument
 import com.jobradar.core.discovery.MinHash
+import com.jobradar.core.match.CandidateFitProfile
+import com.jobradar.core.match.FitRanking
+import com.jobradar.core.match.FitScorer
+import com.jobradar.core.match.FitTier
 import com.jobradar.core.match.HardGates
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScorer
 import com.jobradar.core.match.MatchSignals
-import com.jobradar.core.match.ReciprocalRankFusion
-import com.jobradar.core.match.WeightedRanking
+import com.jobradar.core.match.RequirementExtractor
 import com.jobradar.core.trust.FeedVisibility
 import com.jobradar.core.trust.TrustEngine
 
@@ -59,6 +63,9 @@ object RadarRanker {
         val targetTitleTokens = persona.targetTitles
             .flatMap { MinHash.tokens(it) }
             .toSet()
+
+        val profileYears = yearsOfExperience(profile)
+        val candidateSeniorityRank = RequirementExtractor.seniorityRank(persona.seniority)
 
         return listings.mapNotNull { listing ->
             if (listing.id in duplicateOf) return@mapNotNull null
@@ -117,6 +124,23 @@ object RadarRanker {
             val hits = listing.skills.filter { skill -> profile.skills.any { it.equals(skill, true) } }
             val skillScore = if (listing.skills.isEmpty()) 0.5 else hits.size.toDouble() / listing.skills.size
 
+            // Phase 3: one fit score, tier and reasons from the posting text.
+            // This value is both displayed and used for the feed order.
+            val fit = FitScorer.score(
+                requirements = RequirementExtractor.fromText(
+                    title = listing.title,
+                    description = listing.description,
+                    listingSkills = listing.skills,
+                ),
+                candidate = CandidateFitProfile(
+                    skills = profile.skills,
+                    yearsOfExperience = profileYears,
+                    seniorityRank = candidateSeniorityRank,
+                ),
+                requiredYears = RequirementExtractor.requiredYears(listing.description),
+                jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
+            )
+
             val jobTokens = MinHash.tokens("${listing.title} ${listing.description}").toSet()
             val rerank = MatchScorer.localRerankProxy(
                 targetTitles = persona.targetTitles,
@@ -139,8 +163,10 @@ object RadarRanker {
                 targetTitleTokens.count { it in jobTokens }.toDouble() / targetTitleTokens.size
 
             val why = buildString {
-                if (hits.isNotEmpty()) append("Matches ").append(hits.take(3).joinToString(", "))
-                else append("Adjacent to your persona")
+                append(fit.label)
+                if (fit.mandatoryGaps.isNotEmpty()) {
+                    append(" · missing ").append(fit.mandatoryGaps.take(3).joinToString(", "))
+                }
                 append(" · ")
                 append(trust.status.label)
                 score.blockedBadge?.let { append(" · ").append(it) }
@@ -154,29 +180,30 @@ object RadarRanker {
                 whyMatch = why,
                 skillHits = hits,
                 nearDuplicates = duplicateCounts[listing.id] ?: 0,
+                fit = fit,
             )
 
             val matchesFilter = when (filter) {
                 FeedFilter.ALL -> true
                 FeedFilter.FULL_TIME -> listing.employmentType == "Full-Time"
                 FeedFilter.FRACTIONAL -> listing.employmentType == "Fractional"
-                FeedFilter.HIGH_MATCH -> ranked.percent >= 85
+                FeedFilter.HIGH_MATCH -> ranked.fit.tier == FitTier.STRONG_FIT
             }
             if (matchesFilter) ranked else null
-        }.let { ranked ->
-            val lexicalOrder = ranked.sortedByDescending { it.score.breakdown.rerank }.map { it.listing.id }
-            val skillOrder = ranked.sortedByDescending { r ->
-                if (r.listing.skills.isEmpty()) 0.0 else r.skillHits.size.toDouble() / r.listing.skills.size
-            }.map { it.listing.id }
-            val fused = ReciprocalRankFusion.fuse(
-                listOf(
-                    WeightedRanking(1.2, lexicalOrder),
-                    WeightedRanking(1.0, skillOrder),
-                ),
-            )
-            val rank = fused.mapIndexed { index, (id, _) -> id to index }.toMap()
-            ranked.sortedBy { rank[it.listing.id] ?: Int.MAX_VALUE }
+        }.sortedWith(
+            // The displayed value and the order are the same number, so a card
+            // can never show a higher score above a lower one.
+            FitRanking.byScore<RankedListing> { it.fit }
+                .thenBy { it.listing.id },
+        )
+    }
+
+    private fun yearsOfExperience(profile: Profile): Int? {
+        val intervals = profile.experiences.mapNotNull { entry ->
+            ExperienceMath.parseInterval(entry.startYm, entry.endYm)
         }
+        if (intervals.isEmpty()) return null
+        return ExperienceMath.totalMonths(intervals) / 12
     }
 
     private fun preferenceScore(listing: Listing, persona: Persona): Double {

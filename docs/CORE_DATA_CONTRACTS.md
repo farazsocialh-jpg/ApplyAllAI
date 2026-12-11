@@ -163,6 +163,14 @@ are safe; remote countries are comma-joined ISO codes.
   defaults, the legacy column keeps its stored value and no rebuild table is
   left behind.
 
+### Skills and fit score (Phase 3)
+
+`Listing` carries no score field. The match value is derived on the device by
+`core/match/FitScoring.kt` and is both displayed and used for the feed order, so
+the backend `match_score` stays advisory and unread. Requirements, strength, the
+score, the tiers and the explanations are documented in
+`docs/SKILLS_AND_RANKING.md`.
+
 ### Discovery parsing
 
 `DiscoveryClient.parseSearchListing` now reads the contract keys. A missing or

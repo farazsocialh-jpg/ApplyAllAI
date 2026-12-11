@@ -167,7 +167,11 @@ fun JobDeepDiveScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    MatchScoreBadge(ranked.percent)
+                    MatchScoreBadge(
+                        percent = ranked.percent,
+                        tierLabel = ranked.fit.label,
+                        blocked = !ranked.score.eligible,
+                    )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -209,6 +213,16 @@ fun JobDeepDiveScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     MatchDnaStrip(ranked.dna)
+                    if (ranked.fit.explanations.isNotEmpty()) {
+                        Text("Why this tier", style = MaterialTheme.typography.titleSmall)
+                        ranked.fit.explanations.forEach { line ->
+                            Text(
+                                "· $line",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Text("Your fit breakdown", style = MaterialTheme.typography.titleSmall)
                     val hasProfile = state.profile != null

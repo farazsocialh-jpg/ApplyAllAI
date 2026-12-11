@@ -81,6 +81,12 @@ fun TrustPill(trust: TrustAssessment, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Blocked text for a ranked listing, or null when no gate blocks it.
+ * The reason comes from the backend decision, so the card never invents one.
+ */
+fun blockedBadgeText(ranked: RankedListing): String? = ranked.score.blockedBadge
+
 /** Blocked-state badge, following the same icon + text pill pattern as TrustPill. */
 @Composable
 fun BlockedPill(badge: String, modifier: Modifier = Modifier) {
@@ -140,20 +146,25 @@ private fun DnaBar(label: String, value: Float) {
 }
 
 @Composable
-fun MatchScoreBadge(percent: Int, blocked: Boolean = false, modifier: Modifier = Modifier) {
+fun MatchScoreBadge(
+    percent: Int,
+    tierLabel: String,
+    blocked: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = modifier.width(58.dp),
+        modifier = modifier.width(88.dp),
         horizontalAlignment = Alignment.End,
     ) {
         Text(
-            // The suitability score is retained even when a hard gate blocks the role.
+            // The fit score is retained even when a hard gate blocks the role.
             text = "$percent%",
             style = MaterialTheme.typography.headlineSmall.merge(MonoTextStyle),
             fontWeight = FontWeight.Bold,
             color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = if (blocked) "blocked" else "fit",
+            text = if (blocked) "blocked" else tierLabel,
             style = MaterialTheme.typography.labelSmall,
             color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -198,6 +209,9 @@ fun JobCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    blockedBadgeText(ranked)?.let { reason ->
+                        BlockedPill(badge = reason)
+                    }
                 }
                 Box(
                     Modifier
@@ -205,7 +219,7 @@ fun JobCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        "${ranked.percent}% Match",
+                        ranked.fit.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MatteInk,
                         fontWeight = FontWeight.SemiBold,

@@ -4,6 +4,8 @@ import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
+import com.jobradar.core.match.FitResult
+import com.jobradar.core.match.FitTier
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScore
 import com.jobradar.core.trust.TrustAssessment
@@ -194,15 +196,20 @@ data class RankedListing(
     val skillHits: List<String>,
     /** Near-identical listings collapsed by the MinHash dedupe before ranking. */
     val nearDuplicates: Int = 0,
+    /**
+     * One deterministic fit score with its tier and reasons (Phase 3).
+     * This value is both what the user sees and the feed order key.
+     */
+    val fit: FitResult = FitResult(score = 0.0, tier = FitTier.POSSIBLE_FIT, scored = false),
 ) {
-    val percent: Int get() = score.percent
+    val percent: Int get() = fit.percent
 }
 
 enum class FeedFilter(val label: String) {
     ALL("All"),
     FULL_TIME("Full-Time"),
     FRACTIONAL("Fractional"),
-    HIGH_MATCH("85%+"),
+    HIGH_MATCH("Strong fit"),
 }
 
 /** Whether the Jobs feed browses profile-matched postings or the whole catalog. */

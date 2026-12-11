@@ -702,7 +702,7 @@ private fun CompactJobCard(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        "${ranked.percent}% Match",
+                        ranked.fit.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MatteInk,
                         fontWeight = FontWeight.SemiBold,
@@ -716,6 +716,11 @@ private fun CompactJobCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Gates are shown, not hidden, and the reason comes from the
+            // backend decision.
+            blockedBadgeText(ranked)?.let { reason ->
+                BlockedPill(badge = reason, modifier = Modifier.fillMaxWidth())
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     postedLine(listing.postedAt, listing.postedHoursAgo),

@@ -171,7 +171,7 @@ changed.
 - No eligibility, sponsorship or ranking logic changed. Phase 2 starts from
   this contract.
 
-### Phase 2 — complete, awaiting approval
+### Phase 2 — complete
 
 - `services/search.py:evaluate_eligibility` is wired into `/api/v1/jobs/search`
   and returns the three states plus blockers and evidence. The policy comes
@@ -194,3 +194,26 @@ changed.
 - P2-9 (stale/closed trust states on the device) is **not** resolved; it needs
   the discovery expiry sweep in Phase 5. Provenance timestamps and evidence are
   carried now.
+
+### Phase 3 — complete, awaiting approval
+
+- `core/match/SkillTaxonomy.kt`: exact, synonym, related and transferable links
+  with fixed weights. Only exact and synonym links meet a mandatory requirement.
+  `Spark` links to `PySpark` as transferable, never as exact (P1-3).
+- `core/match/FitScoring.kt`: `RequirementExtractor` splits mandatory from
+  preferred requirements by cue and section heading and reads experience and
+  seniority. `FitScorer` produces one deterministic score, one tier
+  (`STRONG_FIT / GOOD_FIT / POSSIBLE_FIT / SKILL_GAP`) and explanations. A
+  mandatory gap or a missed stated experience lowers the tier.
+- `RadarRanker` uses that score as both the displayed value and the order key
+  through `FitRanking`, so the order cannot disagree with the number (P1-2).
+  The RRF order and the "NN% Match" wording are gone; cards show the tier and
+  the deep dive shows the score, the tier and the reasons.
+- `HIGH_MATCH` now means `STRONG_FIT`.
+- Tests: `SkillTaxonomyTest` and `FitScoringTest`, including a golden order test,
+  a mandatory-gap tier test and a `Spark`/`PySpark` test.
+- Limitation: requirement extraction runs on the device because the posting text
+  is there and the client owns the score. The backend `match_score` stays
+  advisory and unread. See `docs/SKILLS_AND_RANKING.md`.
+- The deep dive gap list still uses exact-name comparison; Phase 8 moves that
+  display onto `FitResult`.
