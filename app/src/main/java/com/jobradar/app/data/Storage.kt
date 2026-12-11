@@ -498,6 +498,7 @@ object ProfileCodec {
                 put("work_mode", profile.persona.workMode)
                 put("employment_types", profile.persona.employmentTypes.asJsonArray())
                 profile.persona.salaryFloor?.let { put("salary_floor", it) }
+                profile.persona.salaryCurrency?.let { put("salary_currency", it) }
                 put("demand_skills", profile.persona.demandSkills.asJsonArray())
                 put("exclusions", profile.persona.exclusions.asJsonArray())
             },
@@ -524,6 +525,7 @@ object ProfileCodec {
                 workMode = personaObj.string("work_mode").orEmpty(),
                 employmentTypes = personaObj.strings("employment_types").toSet(),
                 salaryFloor = personaObj["salary_floor"]?.jsonPrimitive?.intOrNull,
+                salaryCurrency = personaObj.string("salary_currency")?.uppercase(),
                 demandSkills = personaObj.strings("demand_skills"),
                 exclusions = personaObj.strings("exclusions"),
             ),

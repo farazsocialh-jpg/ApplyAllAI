@@ -1,5 +1,8 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScore
 import com.jobradar.core.trust.TrustAssessment
@@ -16,6 +19,8 @@ data class Persona(
     val salaryFloor: Int?,
     val demandSkills: List<String>,
     val exclusions: List<String> = emptyList(),
+    /** ISO 4217 code for [salaryFloor]; null means the currency is unstated. */
+    val salaryCurrency: String? = null,
 )
 
 data class Listing(
@@ -46,6 +51,23 @@ data class Listing(
     val postedAt: String? = null,
     /** ISO-8601 close date from Schema.org ``validThrough``. */
     val closingAt: String? = null,
+    /** ISO 4217 code for the salary band; null when the source stated none. */
+    val salaryCurrency: String? = null,
+    /**
+     * Canonical sponsorship state. [visaSponsorship] is the legacy boolean and
+     * stays for compatibility, but it is not evidence: read this field instead.
+     */
+    val sponsorship: SponsorshipState = SponsorshipState.UNKNOWN,
+    /** Canonical remote reach and the ISO country codes it covers. */
+    val remoteScope: RemoteScope = RemoteScope.UNCLEAR,
+    val remoteCountries: List<String> = emptyList(),
+    /** Canonical eligibility state with the reasons shown to the user. */
+    val eligibility: EligibilityState = EligibilityState.UNCLEAR,
+    val eligibilityEvidence: List<String> = emptyList(),
+    /** ISO-8601 instant when this client first stored the job. */
+    val firstSeenAt: String? = null,
+    /** ISO-8601 instant of the last successful re-check; null means never checked. */
+    val lastVerifiedAt: String? = null,
 )
 
 /** One structured employment entry (spec 1.1 step 6: employer, title, dated interval). */

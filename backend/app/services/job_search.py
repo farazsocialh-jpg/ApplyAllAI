@@ -26,6 +26,7 @@ from typing import Any, Mapping
 
 from pydantic import BaseModel, Field, field_validator
 
+from .. import contracts
 from . import ranking
 from .engines import (
     fetch_public_feeds,
@@ -210,6 +211,20 @@ def _listing(job: Mapping[str, Any]) -> dict[str, Any]:
     data.setdefault("job_url", data.get("job_url") or "")
     data.setdefault("match_reasons", [])
     data.setdefault("match_score", 0.0)
+
+    # Canonical contract fields (Phase 1). Missing values stay neutral: an
+    # unknown sponsorship is UNKNOWN, an unknown eligibility is UNCLEAR.
+    data["sponsorship"] = contracts.sponsorship_state(data.get("sponsorship")).value
+    data["sponsorship_evidence"] = list(data.get("sponsorship_evidence") or [])
+    data["remote_scope"] = contracts.remote_scope(data.get("remote_scope")).value
+    data["remote_countries"] = contracts.country_codes(data.get("remote_countries"))
+    data["eligibility"] = contracts.eligibility_state(data.get("eligibility")).value
+    data["eligibility_evidence"] = list(data.get("eligibility_evidence") or [])
+    data["salary_currency"] = contracts.currency_code(data.get("salary_currency"))
+    data.setdefault("first_seen_at", None)
+    data.setdefault("last_verified_at", None)
+    # The client renders and orders results; this score is advisory metadata.
+    data["match_score_advisory"] = True
     return data
 
 

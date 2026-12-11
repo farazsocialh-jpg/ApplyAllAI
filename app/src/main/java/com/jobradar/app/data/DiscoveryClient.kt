@@ -1,6 +1,9 @@
 package com.jobradar.app.data
 
 import android.content.SharedPreferences
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
@@ -517,6 +520,7 @@ object DiscoveryClient {
             employmentType = displayEmploymentType(obj.str("employment_type")),
             salaryMin = obj.num("salary_min")?.toInt(),
             salaryMax = obj.num("salary_max")?.toInt(),
+            salaryCurrency = obj.str("salary_currency")?.uppercase(),
             description = description,
             skills = (obj["skills"] as? JsonArray)
                 ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
@@ -524,6 +528,25 @@ object DiscoveryClient {
             postedHoursAgo = hoursSince(obj.str("posted_at")) ?: 24.0,
             postedAt = obj.str("posted_at"),
             closingAt = obj.str("closing_at") ?: obj.str("expires_at"),
+            // Canonical contract fields; absent values stay neutral (never positive).
+            sponsorship = SponsorshipState.fromWire(obj.str("sponsorship")),
+            remoteScope = RemoteScope.fromWire(obj.str("remote_scope")),
+            remoteCountries = (obj["remote_countries"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                ?.map { it.trim().uppercase() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty(),
+            eligibility = EligibilityState.fromWire(obj.str("eligibility")),
+            eligibilityEvidence = (obj["eligibility_evidence"] as? JsonArray)
+                ?.mapNotNull { item ->
+                    val evidence = item as? JsonObject
+                    evidence?.str("source")?.let { source ->
+                        evidence.str("observed_at")?.let { "$source ($it)" } ?: source
+                    }
+                }
+                .orEmpty(),
+            firstSeenAt = obj.str("first_seen_at"),
+            lastVerifiedAt = obj.str("last_verified_at"),
             sourceTier = if (direct) 1 else 2,
             sourceLabel = source,
             applyUrl = url,

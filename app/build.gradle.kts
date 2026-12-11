@@ -135,5 +135,7 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
+    // Framework SQLite driver for the Room migration test.
+    testImplementation("androidx.sqlite:sqlite-framework:2.4.0")
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

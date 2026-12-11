@@ -1,6 +1,7 @@
 package com.jobradar.app.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -69,6 +70,7 @@ data class ListingCacheEntity(
     val employmentType: String,
     val salaryMin: Int? = null,
     val salaryMax: Int? = null,
+    val salaryCurrency: String? = null,
     val description: String,
     val skillsCsv: String = "",
     val postedHoursAgo: Double = 0.0,
@@ -79,6 +81,18 @@ data class ListingCacheEntity(
     val requiresLicense: Boolean = false,
     val requiresClearance: Boolean = false,
     val languageRequirement: String? = null,
+    @ColumnInfo(defaultValue = "UNKNOWN")
+    val sponsorshipState: String = "UNKNOWN",
+    @ColumnInfo(defaultValue = "UNCLEAR")
+    val remoteScope: String = "UNCLEAR",
+    @ColumnInfo(defaultValue = "")
+    val remoteCountriesCsv: String = "",
+    @ColumnInfo(defaultValue = "UNCLEAR")
+    val eligibilityState: String = "UNCLEAR",
+    @ColumnInfo(defaultValue = "")
+    val eligibilityEvidenceCsv: String = "",
+    val firstSeenAt: String? = null,
+    val lastVerifiedAt: String? = null,
     val trustEmployer: String = "UNKNOWN",
     val trustListing: String = "UNVERIFIED",
     val trustActivity: String = "STALE",
@@ -95,6 +109,7 @@ data class ListingCacheEntity(
         employmentType = employmentType,
         salaryMin = salaryMin,
         salaryMax = salaryMax,
+        salaryCurrency = salaryCurrency,
         description = description,
         skills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() },
         postedHoursAgo = postedHoursAgo,
@@ -105,6 +120,15 @@ data class ListingCacheEntity(
         requiresLicense = requiresLicense,
         requiresClearance = requiresClearance,
         languageRequirement = languageRequirement,
+        sponsorship = com.jobradar.core.contracts.SponsorshipState.fromWire(sponsorshipState),
+        remoteScope = com.jobradar.core.contracts.RemoteScope.fromWire(remoteScope),
+        remoteCountries = remoteCountriesCsv
+            .split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() },
+        eligibility = com.jobradar.core.contracts.EligibilityState.fromWire(eligibilityState),
+        eligibilityEvidence = eligibilityEvidenceCsv
+            .split("\u001f").map { it.trim() }.filter { it.isNotBlank() },
+        firstSeenAt = firstSeenAt,
+        lastVerifiedAt = lastVerifiedAt,
         trust = com.jobradar.core.trust.TrustDraft(
             employer = runCatching { com.jobradar.core.trust.EmployerLegitimacy.valueOf(trustEmployer) }.getOrDefault(com.jobradar.core.trust.EmployerLegitimacy.UNKNOWN),
             listing = runCatching { com.jobradar.core.trust.ListingAuthenticity.valueOf(trustListing) }.getOrDefault(com.jobradar.core.trust.ListingAuthenticity.UNVERIFIED),
@@ -125,6 +149,7 @@ data class ListingCacheEntity(
             employmentType = l.employmentType,
             salaryMin = l.salaryMin,
             salaryMax = l.salaryMax,
+            salaryCurrency = l.salaryCurrency,
             description = l.description,
             skillsCsv = l.skills.joinToString(","),
             postedHoursAgo = l.postedHoursAgo,
@@ -135,6 +160,13 @@ data class ListingCacheEntity(
             requiresLicense = l.requiresLicense,
             requiresClearance = l.requiresClearance,
             languageRequirement = l.languageRequirement,
+            sponsorshipState = l.sponsorship.wire,
+            remoteScope = l.remoteScope.wire,
+            remoteCountriesCsv = l.remoteCountries.joinToString(",") { it.uppercase() },
+            eligibilityState = l.eligibility.wire,
+            eligibilityEvidenceCsv = l.eligibilityEvidence.joinToString("\u001f"),
+            firstSeenAt = l.firstSeenAt,
+            lastVerifiedAt = l.lastVerifiedAt,
             trustEmployer = l.trust.employer.name,
             trustListing = l.trust.listing.name,
             trustActivity = l.trust.activity.name,
@@ -170,7 +202,7 @@ interface ListingCacheDao {
         InboxSignalEntity::class,
         ListingCacheEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -402,13 +434,44 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 adds the canonical contract columns (sponsorship, remote scope,
+         * eligibility, salary currency, provenance). Additive only: old rows
+         * keep neutral values and no data is dropped.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE listing_cache ADD COLUMN salaryCurrency TEXT")
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN sponsorshipState TEXT NOT NULL DEFAULT 'UNKNOWN'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN remoteScope TEXT NOT NULL DEFAULT 'UNCLEAR'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN remoteCountriesCsv TEXT NOT NULL DEFAULT ''"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN eligibilityState TEXT NOT NULL DEFAULT 'UNCLEAR'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN eligibilityEvidenceCsv TEXT NOT NULL DEFAULT ''"
+                )
+                database.execSQL("ALTER TABLE listing_cache ADD COLUMN firstSeenAt TEXT")
+                database.execSQL("ALTER TABLE listing_cache ADD COLUMN lastVerifiedAt TEXT")
+            }
+        }
+
         fun build(context: Context): RadarDatabase {
             val app = context.applicationContext
             System.loadLibrary("sqlcipher")
             val passphrase = DbKeyStore.passphrase(app)
             val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
             val builder = Room.databaseBuilder(app, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
+                    MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                )
             if (encryptionReady) {
                 builder.openHelperFactory(
                     SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)),

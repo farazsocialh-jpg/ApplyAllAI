@@ -151,7 +151,22 @@ report and a stop for approval.
 - No "AI probability of being hired" metric.
 - No feature additions beyond the listed phases without approval.
 
-## 6. Phase 0 status
+## 6. Phase status
 
-Phase 0 is complete: audit and roadmap written, baseline builds and tests run,
-no source code changed. Awaiting approval before Phase 1.
+### Phase 0 — complete
+
+Audit and roadmap written, baseline builds and tests run, no source code
+changed.
+
+### Phase 1 — complete, awaiting approval
+
+- Canonical vocabulary and value types in `core/.../contracts/JobContracts.kt`
+  and `backend/app/contracts.py`, compared by a contract test.
+- Contract fields added to the search payload, the Android `Listing` model and
+  the Room cache: sponsorship, remote scope, eligibility, salary currency,
+  provenance timestamps.
+- Room v7 -> v8 additive migration with a migration test.
+- Authority decision recorded in `docs/CORE_DATA_CONTRACTS.md`: backend owns
+  facts, Android owns display order and the displayed match value.
+- No eligibility, sponsorship or ranking logic changed. Phase 2 starts from
+  this contract.
