@@ -73,6 +73,7 @@ import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.data.RankedListing
+import com.jobradar.app.data.seniorityLabel
 import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MatteInk
@@ -149,6 +150,9 @@ fun RadarFeedScreen(
     // Draft filter values: applied to the ViewModel only on Apply.
     var workModes by remember { mutableStateOf(state.workModeFilter) }
     var employmentTypes by remember { mutableStateOf(state.employmentTypeFilter) }
+    var remoteScopes by remember { mutableStateOf(state.remoteScopeFilter) }
+    var seniorities by remember { mutableStateOf(state.seniorityFilter) }
+    var postedWithinDaysDraft by remember { mutableStateOf(state.postedWithinDays) }
     var minMatch by remember { mutableStateOf(state.minMatchPercent) }
     var closingSoonDraft by remember { mutableStateOf(state.closingSoonOnly) }
     var customCity by remember { mutableStateOf("") }
@@ -159,12 +163,17 @@ fun RadarFeedScreen(
         if (showFilters) {
             workModes = state.workModeFilter
             employmentTypes = state.employmentTypeFilter
+            remoteScopes = state.remoteScopeFilter
+            seniorities = state.seniorityFilter
+            postedWithinDaysDraft = state.postedWithinDays
             minMatch = state.minMatchPercent
             closingSoonDraft = state.closingSoonOnly
         }
     }
 
     val activeFilters = state.workModeFilter.size + state.employmentTypeFilter.size +
+        state.remoteScopeFilter.size + state.seniorityFilter.size +
+        (if (state.postedWithinDays > 0) 1 else 0) +
         (if (state.minMatchPercent > 0) 1 else 0) +
         (if (state.closingSoonOnly) 1 else 0)
     val isUrl = query.trim().startsWith("http://") || query.trim().startsWith("https://")
@@ -341,6 +350,9 @@ fun RadarFeedScreen(
                     state.employmentTypeFilter.isEmpty() ||
                         state.employmentTypeFilter.any { it.equals(ranked.listing.employmentType, ignoreCase = true) }
                     ) &&
+                (state.remoteScopeFilter.isEmpty() || ranked.listing.remoteScope.name in state.remoteScopeFilter) &&
+                (state.seniorityFilter.isEmpty() || seniorityLabel(ranked.listing.title) in state.seniorityFilter) &&
+                (state.postedWithinDays <= 0 || ranked.listing.postedHoursAgo <= state.postedWithinDays * 24.0) &&
                 ranked.percent >= state.minMatchPercent
         }
 
@@ -453,6 +465,50 @@ fun RadarFeedScreen(
                         )
                     }
                 }
+                Text("Remote scope", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = remoteScopes.isEmpty(),
+                        onClick = { remoteScopes = emptySet() },
+                        label = { Text("Any") },
+                    )
+                    listOf("WORLDWIDE", "REGION", "COUNTRY", "UNCLEAR").forEach { value ->
+                        FilterChip(
+                            selected = value in remoteScopes,
+                            onClick = {
+                                remoteScopes = if (value in remoteScopes) remoteScopes - value else remoteScopes + value
+                            },
+                            label = { Text(value.lowercase().replaceFirstChar { it.uppercase() }) },
+                        )
+                    }
+                }
+                Text("Seniority", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = seniorities.isEmpty(),
+                        onClick = { seniorities = emptySet() },
+                        label = { Text("Any") },
+                    )
+                    listOf("Intern", "Graduate", "Junior", "Mid", "Senior", "Staff", "Lead", "Principal", "Head", "Director", "Chief", "VP", "Unspecified").forEach { value ->
+                        FilterChip(
+                            selected = value in seniorities,
+                            onClick = {
+                                seniorities = if (value in seniorities) seniorities - value else seniorities + value
+                            },
+                            label = { Text(value) },
+                        )
+                    }
+                }
+                Text("Posted", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "Any", 1 to "24h", 7 to "7d", 30 to "30d").forEach { (days, label) ->
+                        FilterChip(
+                            selected = postedWithinDaysDraft == days,
+                            onClick = { postedWithinDaysDraft = days },
+                            label = { Text(label) },
+                        )
+                    }
+                }
                 Text(
                     if (minMatch == 0) "Minimum match · Any" else "Minimum match · $minMatch%+",
                     style = MaterialTheme.typography.titleSmall,
@@ -482,13 +538,16 @@ fun RadarFeedScreen(
                     TextButton(onClick = {
                         workModes = emptySet()
                         employmentTypes = emptySet()
+                        remoteScopes = emptySet()
+                        seniorities = emptySet()
+                        postedWithinDaysDraft = 0
                         minMatch = 0
                         closingSoonDraft = false
                         vm.resetFilters()
                         showFilters = false
                     }) { Text("Reset") }
                     Button(onClick = {
-                        vm.applyFilters(workModes, employmentTypes, minMatch, closingSoonDraft)
+                        vm.applyFilters(workModes, employmentTypes, minMatch, closingSoonDraft, remoteScopes, seniorities, postedWithinDaysDraft)
                         showFilters = false
                     }) { Text("Apply") }
                 }

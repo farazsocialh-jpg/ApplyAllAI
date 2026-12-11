@@ -135,11 +135,12 @@ report and a stop for approval.
   countries, remote preference, job types, salary currency, privacy controls.
 - Material 3 consistency, accessibility, loading/error/empty states, screenshots.
 
-### Phase 9 — Integration and release validation
-- Run the 16 scenarios in the user's brief, plus the regression suites.
-- Produce `docs/TESTING_REPORT.md`, release checklist, limitations, deployment and
-  rollback steps, final commit/tag.
-- Do not deploy production without approval.
+### Phase 9 — Integration and release validation — complete
+- Regression suites run: backend 230 passed (2 skipped), core and Android tests
+  green, lint and debug build green.
+- `docs/TESTING_REPORT.md` produced with checklist, limitations, deployment and
+  rollback steps.
+- No production deployment performed.
 
 ## 4. Cross-phase dependencies
 
@@ -262,3 +263,8 @@ surfaces OCR confidence and parse evidence. Settings gains a job-preferences
 section (residence, work authorisation, sponsorship need, remote preference, job
 types, salary currency) wired to the profile and persona. Material 3 badge
 styling uses existing theme tokens; screenshot and contrast tests still pass.
+
+### Phase 9 — complete
+
+Regression suites run and recorded in `docs/TESTING_REPORT.md`. No production
+deployment performed.

@@ -240,6 +240,35 @@ enum class JobBrowseMode(val label: String) {
     ALL_JOBS("All Jobs"),
 }
 
+/** Display label for the seniority implied by a job title (or "Unspecified"). */
+fun seniorityLabel(title: String): String {
+    val lower = title.lowercase()
+    val options = listOf(
+        "intern" to "Intern",
+        "graduate" to "Graduate",
+        "junior" to "Junior",
+        "mid" to "Mid",
+        "intermediate" to "Mid",
+        "senior" to "Senior",
+        "staff" to "Staff",
+        "lead" to "Lead",
+        "principal" to "Principal",
+        "head" to "Head",
+        "director" to "Director",
+        "chief" to "Chief",
+        "vp" to "VP",
+    )
+    val ranks = mapOf(
+        "intern" to 0, "graduate" to 1, "junior" to 1, "mid" to 2, "intermediate" to 2,
+        "senior" to 3, "staff" to 4, "lead" to 4, "principal" to 5, "head" to 6,
+        "director" to 6, "chief" to 7, "vp" to 7,
+    )
+    val best = options.filter { (word, _) ->
+        Regex("""\b${Regex.escape(word)}\b""").containsMatchIn(lower)
+    }.maxByOrNull { (word, _) -> ranks[word] ?: 0 }
+    return best?.second ?: "Unspecified"
+}
+
 // Compatibility aliases for callers/tests that use shorter names.
 typealias JobMode = JobBrowseMode
 typealias JobsMode = JobBrowseMode

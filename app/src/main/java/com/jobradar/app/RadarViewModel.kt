@@ -346,6 +346,12 @@ data class RadarUiState(
     val workModeFilter: Set<String> = emptySet(),
     /** Active employment-type chips (display labels). Empty means any. */
     val employmentTypeFilter: Set<String> = emptySet(),
+    /** Active remote-scope chips (enum names). Empty means any. */
+    val remoteScopeFilter: Set<String> = emptySet(),
+    /** Active seniority chips (display labels). Empty means any. */
+    val seniorityFilter: Set<String> = emptySet(),
+    /** Keep only jobs posted within this many days; 0 means any age. */
+    val postedWithinDays: Int = 0,
     /** Minimum match percent (0-90) applied to the ranked feed. */
     val minMatchPercent: Int = 0,
     /** Dynamic country/city options loaded from the backend. */
@@ -2238,6 +2244,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     snapshot.selectedCity.isBlank() &&
                     snapshot.workModeFilter.isEmpty() &&
                     snapshot.employmentTypeFilter.isEmpty() &&
+                    snapshot.remoteScopeFilter.isEmpty() &&
+                    snapshot.seniorityFilter.isEmpty() &&
+                    snapshot.postedWithinDays == 0 &&
                     !snapshot.closingSoonOnly
                 // Only fall back to the tenant feed when there is no explicit search
                 // and no country/city/work-mode/employment/closing-soon filter is active.
@@ -2472,11 +2481,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         employmentTypes: Set<String> = emptySet(),
         minMatchPercent: Int = 0,
         closingSoon: Boolean = false,
+        remoteScopes: Set<String> = emptySet(),
+        seniorities: Set<String> = emptySet(),
+        postedWithinDays: Int = 0,
     ) {
         update {
             it.copy(
                 workModeFilter = workModes.map { mode -> mode.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
                 employmentTypeFilter = employmentTypes,
+                remoteScopeFilter = remoteScopes,
+                seniorityFilter = seniorities,
+                postedWithinDays = postedWithinDays.coerceAtLeast(0),
                 minMatchPercent = minMatchPercent.coerceIn(0, 90),
                 closingSoonOnly = closingSoon,
                 jobOffset = 0,
@@ -2492,6 +2507,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             it.copy(
                 workModeFilter = emptySet(),
                 employmentTypeFilter = emptySet(),
+                remoteScopeFilter = emptySet(),
+                seniorityFilter = emptySet(),
+                postedWithinDays = 0,
                 minMatchPercent = 0,
                 closingSoonOnly = false,
                 jobOffset = 0,
