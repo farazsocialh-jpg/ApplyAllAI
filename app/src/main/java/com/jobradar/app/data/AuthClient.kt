@@ -87,8 +87,8 @@ object AuthClient {
             val result = parseAuthResponse(code, responseBody)
             if (result is AuthResult.Success) {
                 preferences.edit()
-                    .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
-                    .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt(result.accessToken))
+                    .putString(REFRESH_TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt(result.refreshToken))
                     .putBoolean("outbox_paused_auth", false)
                     .apply()
             }
@@ -139,7 +139,7 @@ object AuthClient {
     /** Exchange a stored refresh token for a new access/refresh pair. */
     suspend fun refresh(preferences: SharedPreferences, allowHttp: Boolean = false): AuthResult =
         withContext(Dispatchers.IO) {
-            val refreshToken = preferences.getString(REFRESH_TOKEN_PREFS_KEY, null)?.trim().orEmpty()
+            val refreshToken = AuthTokenCrypto.decrypt(preferences.getString(REFRESH_TOKEN_PREFS_KEY, null))
             if (refreshToken.isBlank()) return@withContext AuthResult.Failure("No refresh token stored.")
             val base = CvImportClient.baseUrl(preferences)
             val parsedUrl = runCatching { URL(base + REFRESH_ENDPOINT) }.getOrNull()
@@ -176,8 +176,8 @@ object AuthClient {
                 val newRefresh = root["refresh_token"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { refreshToken }
                 if (accessToken.isBlank()) return@withContext AuthResult.Failure("Backend did not return an access token.")
                 preferences.edit()
-                    .putString(CvImportClient.TOKEN_PREFS_KEY, accessToken)
-                    .putString(REFRESH_TOKEN_PREFS_KEY, newRefresh)
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt(accessToken))
+                    .putString(REFRESH_TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt(newRefresh))
                     .putBoolean("outbox_paused_auth", false)
                     .apply()
                 AuthResult.Success(accessToken, newRefresh)
@@ -259,8 +259,8 @@ object AuthClient {
             val result = parseAuthResponse(code, responseBody)
             if (result is AuthResult.Success) {
                 preferences.edit()
-                    .putString(CvImportClient.TOKEN_PREFS_KEY, result.accessToken)
-                    .putString(REFRESH_TOKEN_PREFS_KEY, result.refreshToken)
+                    .putString(CvImportClient.TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt(result.accessToken))
+                    .putString(REFRESH_TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt(result.refreshToken))
                     .putBoolean("outbox_paused_auth", false)
                     .apply()
             }

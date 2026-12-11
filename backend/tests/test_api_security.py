@@ -48,8 +48,14 @@ class _FakeUpload:
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
     main.rate_limiter.reset()
+    throttle = getattr(main.auth_store, "login_throttle", None)
+    if throttle is not None:
+        throttle.reset()
     yield
     main.rate_limiter.reset()
+    throttle = getattr(main.auth_store, "login_throttle", None)
+    if throttle is not None:
+        throttle.reset()
 
 
 def test_health_is_public(monkeypatch):

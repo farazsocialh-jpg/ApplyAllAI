@@ -25,7 +25,7 @@ object CvImportClient {
             ?: DEFAULT_BASE_URL
 
     fun authToken(preferences: SharedPreferences): String =
-        preferences.getString(TOKEN_PREFS_KEY, null)?.trim().orEmpty()
+        AuthTokenCrypto.decrypt(preferences.getString(TOKEN_PREFS_KEY, null))
 
     fun isDebuggable(context: Context): Boolean =
         (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0

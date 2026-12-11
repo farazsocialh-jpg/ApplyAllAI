@@ -1,4 +1,7 @@
 fastapi
+PyJWT
+cryptography
+psycopg[binary]
 duckdb
 upstash-redis
 huggingface_hub

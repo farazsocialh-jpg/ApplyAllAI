@@ -474,12 +474,25 @@ def create_app() -> Any:
     @app.post("/api/v1/auth/login")
     async def auth_login(request: Request) -> dict[str, Any]:
         payload = await json_object(request)
-        result = auth_store.login(
-            str(payload.get("email") or ""),
-            str(payload.get("password") or ""),
-        )
+        email = str(payload.get("email") or "")
+        if getattr(auth_store, "is_login_locked", lambda _e: False)(email):
+            retry_after = getattr(auth_store, "login_retry_after", lambda _e: 0.0)(email)
+            raise HTTPException(
+                status_code=429,
+                detail="account temporarily locked",
+                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+            )
+        result = auth_store.login(email, str(payload.get("password") or ""))
         if result is None:
+            if getattr(auth_store, "is_login_locked", lambda _e: False)(email):
+                retry_after = getattr(auth_store, "login_retry_after", lambda _e: 0.0)(email)
+                raise HTTPException(
+                    status_code=429,
+                    detail="account temporarily locked",
+                    headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+                )
             raise HTTPException(status_code=401, detail="invalid credentials")
+        auth_store.record_login_success(email)
         user_id, access_token, refresh_token = result
         return {
             "user_id": user_id,

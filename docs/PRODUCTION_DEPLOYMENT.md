@@ -1,0 +1,83 @@
+# Production deployment notes (Phase 7)
+
+## In-memory state (P2-7)
+
+The following state is process-local and is **not** shared across workers:
+
+- `SlidingWindowRateLimiter` (`main.py:rate_limiter`) and the 30 req/min limit.
+- `IdempotencyStore` (`main.py:idempotency_store`).
+- `_CURRENT_PROFILE_ETAG` and `_DELETION_STATUS`.
+- `LoginThrottle` (`auth_store.login_throttle`).
+
+Deploy as a **single uvicorn worker** (`--workers 1`) unless these are moved to
+Redis/Postgres. The `AuthStore`/`TenantStore` factories already select the
+Postgres-backed implementations when `DATABASE_URL` is set, so user accounts,
+revoked tokens, feeds and outbox rows survive restarts. Rate limits,
+idempotency keys and profile ETags do not.
+
+## Secrets and configuration
+
+- `JWT_SECRET` is mandatory when `APP_ENV=production` (auth.py raises otherwise).
+- `DATABASE_URL` selects Postgres stores; unset → in-memory (dev only).
+- `API_AUTH_TOKEN` optional service token; when set, anonymous dev fallback is
+  disabled.
+- `GOOGLE_CLIENT_ID` pins the Google ID token audience (JWKS + tokeninfo).
+- Never commit `.env`; secrets are injected via the host environment.
+
+## Login throttling (P2-12)
+
+`/api/v1/auth/login` is limited to 5 failed attempts per normalised e-mail
+within 15 minutes, then locked for 15 minutes (HTTP 429 with `Retry-After`).
+Counts are per process (see above).
+
+## Google verification (P2-11)
+
+`verify_google_id_token` prefers offline JWKS (RS256) validation via PyJWT and
+falls back to the tokeninfo endpoint. `GOOGLE_CLIENT_ID` pins the audience.
+
+## Uploads, SSRF and CV storage
+
+- Uploads capped at 10 MiB and validated by extension, MIME and magic bytes
+  (`validate_upload`); documents are sanitised (`sanitize_document`).
+- Outbound URLs pass `assert_public_url` (blocks private/reserved ranges and
+  metadata hosts) before any fetch; `guard_source_url` allow-lists connector
+  hosts.
+- CV files are parsed on the device; the backend `/api/v1/profiles/import`
+  route exists but has no Android caller. Consent is implicit in the user
+  starting an explicit export/tailoring action.
+
+## Log redaction
+
+`safe_log_fields` allow-lists only non-PII keys and drops values that look like
+free text or contain `@`/newlines. CV text, names, e-mails, phones and
+filenames are never logged.
+
+## Tokens on Android (P1-6)
+
+Access/refresh tokens are now encrypted with a non-exportable AES-256 key in the
+Android Keystore (`AuthTokenCrypto`) before being written to SharedPreferences.
+Legacy plaintext values are read as-is for one release (migration). The Keystore
+key and ciphertext are removed by "Delete everything".
+
+## Backups and recovery
+
+- `allowBackup=false` in the manifest; tokens are Keystore-bound and will not
+  restore on a new device.
+- SQLCipher passphrase is Keystore-bound (`DbKeyStore`); a Keystore
+  invalidation makes the database unreadable rather than silently re-keying.
+- Postgres is the system of record for accounts/feeds/outbox; back it up with
+  standard `pg_dump`. RLS policies are defined in `RLS_SCHEMA_SQL`.
+
+## RLS verification (P2-7)
+
+`test_postgres_rls_isolation.py` and `test_db_rls.py` run only when
+`DATABASE_URL` points at a reachable Postgres. They were not executed in this
+environment (no database). Re-run with `DATABASE_URL=... pytest -m integration`.
+
+## Dependency and container scans
+
+- Backend: `pip check` reported no broken requirements; `pip list --outdated`
+  reported no outdated packages in the pinned venv.
+- Android/Gradle: no automated CVE scan tooling is present in CI (Trivy/Syft
+  steps exist only for the backend image). Record a follow-up to add a scan
+  step before release. No container image was built in this environment.

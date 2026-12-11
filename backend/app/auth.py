@@ -80,15 +80,65 @@ def decode_jwt(token: str, *, expected_type: str = "access") -> dict | None:
         return None
 
 
-def verify_google_id_token(id_token: str) -> dict:
-    """Validate a Google ID token with Google's tokeninfo endpoint.
+_GOOGLE_JWKS_CLIENT = None
 
-    Returns the decoded claims on success and raises ``ValueError`` otherwise.
+
+def _google_jwks_client():
+    """Cached PyJWKClient for Google's public signing keys (offline validation)."""
+    global _GOOGLE_JWKS_CLIENT
+    if _GOOGLE_JWKS_CLIENT is not None:
+        return _GOOGLE_JWKS_CLIENT
+    try:
+        from jwt import PyJWKClient  # type: ignore[import-not-found]
+    except Exception:  # pragma: no cover - optional dependency
+        return None
+    _GOOGLE_JWKS_CLIENT = PyJWKClient(
+        "https://www.googleapis.com/oauth2/v3/certs", cache_keys=True, lifespan=3600
+    )
+    return _GOOGLE_JWKS_CLIENT
+
+
+def verify_google_id_token(id_token: str) -> dict:
+    """Validate a Google ID token.
+
+    Prefers offline JWKS (RS256) validation when PyJWT is available; falls back
+    to Google's tokeninfo endpoint otherwise. Raises ``ValueError`` on failure.
     Optional ``GOOGLE_CLIENT_ID`` pins the expected audience.
     """
     token = (id_token or "").strip()
     if not token or token.count(".") != 2:
         raise ValueError("invalid id_token")
+    expected_aud = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+
+    # Offline JWKS path (preferred, no per-request network call to tokeninfo).
+    try:
+        import jwt  # type: ignore[import-not-found]
+    except Exception:  # pragma: no cover - optional dependency
+        jwt = None
+    if jwt is not None:
+        client = _google_jwks_client()
+        if client is not None:
+            try:
+                signing_key = client.get_signing_key_from_jwt(token)
+                options = {"verify_aud": bool(expected_aud)}
+                claims = jwt.decode(
+                    token,
+                    signing_key.key,
+                    algorithms=["RS256"],
+                    audience=expected_aud or None,
+                    options=options,
+                )
+                if not isinstance(claims, dict) or not claims.get("sub") or not claims.get("email"):
+                    raise ValueError("id_token missing subject or email")
+                if claims.get("email_verified") not in (True, "true", "1"):
+                    raise ValueError("email not verified by Google")
+                return claims
+            except ValueError:
+                raise
+            except Exception as exc:  # fall through to tokeninfo
+                pass
+
+    # Fallback: Google tokeninfo endpoint (network dependency).
     from urllib.parse import quote
     from urllib.request import Request, urlopen
 
@@ -102,10 +152,82 @@ def verify_google_id_token(id_token: str) -> dict:
         raise ValueError("id_token missing subject or email")
     if claims.get("email_verified") not in (True, "true", "1"):
         raise ValueError("email not verified by Google")
-    expected_aud = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
     if expected_aud and claims.get("aud") != expected_aud:
         raise ValueError("id_token audience mismatch")
     return claims
+
+
+
+@dataclass
+class LoginThrottle:
+    """In-memory login failure tracker with temporary lockout.
+
+    Tracks failed attempts per normalised key (e-mail). After ``max_failures``
+    failures inside ``window_seconds`` the key is locked for ``lockout_seconds``.
+    A successful login clears the failure history. Single-process only; document
+    the single-instance requirement for multi-worker deployments.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_failures: int = 5,
+        window_seconds: float = 900.0,
+        lockout_seconds: float = 900.0,
+    ) -> None:
+        self.max_failures = max_failures
+        self.window_seconds = window_seconds
+        self.lockout_seconds = lockout_seconds
+        self._failures: dict[str, list[float]] = {}
+        self._locked_until: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(email: str) -> str:
+        return (email or "").strip().lower()
+
+    def _now(self) -> float:
+        return time.monotonic()
+
+    def is_locked(self, email: str) -> bool:
+        key = self._key(email)
+        now = self._now()
+        with self._lock:
+            until = self._locked_until.get(key, 0.0)
+            if until > now:
+                return True
+            if until and until <= now:
+                self._locked_until.pop(key, None)
+                self._failures.pop(key, None)
+            return False
+
+    def retry_after(self, email: str) -> float:
+        key = self._key(email)
+        now = self._now()
+        with self._lock:
+            until = self._locked_until.get(key, 0.0)
+            return max(0.0, until - now)
+
+    def record_failure(self, email: str) -> None:
+        key = self._key(email)
+        now = self._now()
+        with self._lock:
+            failures = [t for t in self._failures.get(key, []) if now - t <= self.window_seconds]
+            failures.append(now)
+            self._failures[key] = failures
+            if len(failures) >= self.max_failures:
+                self._locked_until[key] = now + self.lockout_seconds
+
+    def record_success(self, email: str) -> None:
+        key = self._key(email)
+        with self._lock:
+            self._failures.pop(key, None)
+            self._locked_until.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._failures.clear()
+            self._locked_until.clear()
 
 
 @dataclass
@@ -121,6 +243,19 @@ class AuthStore:
         self._users_by_email_hash: dict[str, UserRecord] = {}
         self._revoked_jti: set[str] = set()
         self._lock = threading.Lock()
+        self.login_throttle = LoginThrottle()
+
+    def is_login_locked(self, email: str) -> bool:
+        return self.login_throttle.is_locked(email)
+
+    def login_retry_after(self, email: str) -> float:
+        return self.login_throttle.retry_after(email)
+
+    def record_login_failure(self, email: str) -> None:
+        self.login_throttle.record_failure(email)
+
+    def record_login_success(self, email: str) -> None:
+        self.login_throttle.record_success(email)
 
     @staticmethod
     def _email_hash(email: str) -> str:
@@ -138,11 +273,15 @@ class AuthStore:
         return user, issue_jwt(user.user_id, ttl_seconds=900, token_type="access"), issue_jwt(user.user_id, ttl_seconds=7 * 86400, token_type="refresh")
 
     def login(self, email: str, password: str) -> tuple[str, str, str] | None:
+        if self.login_throttle.is_locked(email):
+            return None
         eh = self._email_hash(email)
         with self._lock:
             user = self._users_by_email_hash.get(eh)
         if user is None or not verify_password(password, user.password_hash):
+            self.login_throttle.record_failure(email)
             return None
+        self.login_throttle.record_success(email)
         return user.user_id, issue_jwt(user.user_id, ttl_seconds=900, token_type="access"), issue_jwt(user.user_id, ttl_seconds=7 * 86400, token_type="refresh")
 
     def refresh(self, refresh_token: str) -> tuple[str, str] | None:
@@ -193,6 +332,19 @@ class AuthStore:
 class PostgresAuthStore:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn.strip()
+        self.login_throttle = LoginThrottle()
+
+    def is_login_locked(self, email: str) -> bool:
+        return self.login_throttle.is_locked(email)
+
+    def login_retry_after(self, email: str) -> float:
+        return self.login_throttle.retry_after(email)
+
+    def record_login_failure(self, email: str) -> None:
+        self.login_throttle.record_failure(email)
+
+    def record_login_success(self, email: str) -> None:
+        self.login_throttle.record_success(email)
 
     @staticmethod
     def _email_hash(email: str) -> str:
@@ -247,6 +399,8 @@ class PostgresAuthStore:
         )
 
     def login(self, email: str, password: str) -> tuple[str, str, str] | None:
+        if self.login_throttle.is_locked(email):
+            return None
         eh = self._email_hash(email)
         conn = self._connect()
         try:
@@ -255,10 +409,13 @@ class PostgresAuthStore:
                     "SELECT user_id, password_hash FROM users WHERE email_hash = %s", (eh,)
                 ).fetchone()
             if row is None:
+                self.login_throttle.record_failure(email)
                 return None
             user_id, ph = row
             if not verify_password(password, ph):
+                self.login_throttle.record_failure(email)
                 return None
+            self.login_throttle.record_success(email)
             return user_id, issue_jwt(user_id, ttl_seconds=900, token_type="access"), issue_jwt(
                 user_id, ttl_seconds=7 * 86400, token_type="refresh"
             )

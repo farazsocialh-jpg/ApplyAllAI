@@ -244,3 +244,12 @@ sweeps, connector health.
 
 Sticky 401 pause cleared on sign-in and refresh; retries capped; outbox kept.
 Idempotent replay dedupes acked ids; observable sync states added.
+
+### Phase 7 — complete
+
+Login throttling/lockout added (5 failures / 15 min) in AuthStore and
+PostgresAuthStore, surfaced as HTTP 429. Google verification prefers offline
+JWKS (RS256) with tokeninfo fallback. Android tokens moved to Keystore-backed
+encrypted storage (AuthTokenCrypto) with legacy plaintext migration. Production
+deployment notes, RLS verification instructions and scan results recorded in
+`docs/PRODUCTION_DEPLOYMENT.md`.

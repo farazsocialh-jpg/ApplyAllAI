@@ -24,6 +24,7 @@ import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.CvFileParser
 import com.jobradar.app.data.CvImportClient
+import com.jobradar.app.data.AuthTokenCrypto
 import com.jobradar.app.data.DbKeyStore
 import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
@@ -2644,6 +2645,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 storeRef = null
                 outboxRef = null
                 runCatching { DbKeyStore.delete(app) }
+                runCatching { AuthTokenCrypto.delete(app) }
                 runCatching { app.deleteDatabase("radar.db") }
             }
             androidx.work.WorkManager.getInstance(app).cancelUniqueWork("outbox_sync")

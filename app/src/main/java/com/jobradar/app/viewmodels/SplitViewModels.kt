@@ -1699,7 +1699,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
     fun setApiAuthToken(token: String) {
         val o = host ?: return
         val clean = token.trim()
-        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, clean).apply()
+        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, com.jobradar.app.data.AuthTokenCrypto.encrypt(clean)).apply()
         update {
             it.copy(
                 apiAuthToken = clean,
