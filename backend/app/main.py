@@ -990,6 +990,28 @@ def create_app() -> Any:
         _enforce_rate_limit(caller_id)
         return await _run_job_search(search_request, caller_id)
 
+    @app.get("/api/v1/jobs/description")
+    async def job_description(
+        country: str,
+        category: str,
+        job_id: str,
+        caller: str | None = Depends(_optional_auth),
+    ) -> dict[str, Any]:
+        """Lazy-load a full Hugging Face posting description on demand."""
+        from .services.engines.common import get_search_cache as _gsc, stable_key as _sk
+        cache = _gsc()
+        key = _sk("hf_desc", country.upper(), category, job_id)
+        cached = cache.get(key)
+        if isinstance(cached, dict):
+            return cached
+        row = await asyncio.to_thread(
+            job_search.get_hf_job_description, country.upper(), category, job_id
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="Description not found")
+        cache.set(key, row, ttl=3600)
+        return row
+
     def _research_contact(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         domain = str(payload.get("company_domain") or "").strip()
         if not domain:

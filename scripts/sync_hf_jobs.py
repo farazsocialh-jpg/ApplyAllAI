@@ -2,10 +2,12 @@
 """Sync active job records into a partitioned Hugging Face dataset."""
 
 import argparse
+import gzip
 import json
 import os
 import sys
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -91,6 +93,84 @@ def generate_stub_records():
             "description_text": "<div>Analyze data.</div>",
         },
     ]
+
+
+def write_edge_shard(con, country: str, category: str, out_root: Path, max_rows: int = 400) -> Path:
+    """Write a ~150-300 KB gzipped JSON shard for instant Android CDN hydration."""
+    shard_dir = out_root / "shards" / str(country)
+    shard_dir.mkdir(parents=True, exist_ok=True)
+    shard_path = shard_dir / f"{category}.json.gz"
+
+    rows = con.execute(
+        """
+        SELECT job_id, title, company, country, category, location, remote,
+               salary_min, salary_max, CAST(posted_at AS VARCHAR) AS posted_at,
+               CAST(closing_date AS VARCHAR) AS closing_date, apply_url
+        FROM merged_index_dedup
+        ORDER BY posted_at DESC NULLS LAST
+        LIMIT ?
+        """,
+        [max_rows],
+    ).fetchall()
+    cols = ["id", "title", "company", "country", "category", "location_text",
+            "remote", "salary_min", "salary_max", "posted_at", "closing_at", "job_url"]
+    listings = []
+    for row in rows:
+        item = dict(zip(cols, row))
+        item["source"] = "huggingface"
+        item["work_mode"] = "remote" if item.pop("remote", False) else "unknown"
+        listings.append(item)
+
+    with gzip.open(shard_path, "wt", encoding="utf-8") as gz:
+        json.dump({"listings": listings}, gz, separators=(",", ":"), ensure_ascii=False)
+    return shard_path
+
+
+def sync_neon_hot_index(records: list[dict], dsn: str, keep_days: int = 14) -> int:
+    """Upsert lean 14-day hot index into Neon and prune older rows."""
+    if not dsn:
+        return 0
+    sys.path.insert(0, str(ROOT))
+    from backend.app.services.job_index import NormalizedJob, PostgresJobIndex
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days)
+    hot_jobs: list[NormalizedJob] = []
+    for r in records:
+        posted = r.get("posted_at")
+        if isinstance(posted, str) and posted[:10] < cutoff.strftime("%Y-%m-%d"):
+            continue
+        desc = (r.get("description_text") or "").strip()
+        try:
+            hot_jobs.append(
+                NormalizedJob(
+                    source=r.get("source") or "huggingface",
+                    source_job_id=str(r.get("job_id") or "") or None,
+                    title=r["title"],
+                    company=r.get("company") or "Unspecified employer",
+                    location_text=r.get("location"),
+                    country=r.get("country"),
+                    work_mode="remote" if r.get("remote") else (r.get("work_mode") or "unknown"),
+                    employment_type=r.get("employment_type") or "full-time",
+                    salary_min=r.get("salary_min"),
+                    salary_max=r.get("salary_max"),
+                    description=desc[:300] if desc else None,
+                    posted_at=r.get("posted_at"),
+                    closing_at=r.get("closing_date"),
+                    job_url=r["apply_url"],
+                    raw={},
+                )
+            )
+        except Exception:
+            continue
+
+    index = PostgresJobIndex(dsn)
+    added = index.upsert(hot_jobs)
+    with index._connect() as conn:
+        conn.execute(
+            "DELETE FROM job_index WHERE posted_at IS NOT NULL AND posted_at < now() - (%s || ' days')::interval",
+            [str(keep_days)],
+        )
+    return added
 
 
 def main():
@@ -291,11 +371,14 @@ def main():
             COPY (
                 SELECT {INDEX_COLS}
                 FROM merged_index_dedup
-                ORDER BY category, posted_at DESC
-            ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
+                ORDER BY country, category, posted_at DESC NULLS LAST
+            ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 10000)
             """,
             [str(index_path)],
         )
+
+        # Edge shard for instant Android CDN hydration
+        write_edge_shard(con, country, category, out_root)
 
         # descriptions merge (prefer new)
         con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text, 0 AS _prio FROM active WHERE 1=0")
@@ -342,6 +425,13 @@ def main():
 
     total = con.execute("SELECT COUNT(*) FROM active").fetchone()[0]
     print(f"Prepared {total} active jobs into {out_root} ({len(partitions)} partitions)")
+
+    # Sync lean 14-day hot index to Neon (best-effort; requires NEON_DATABASE_URL).
+    try:
+        added = sync_neon_hot_index(records, os.environ.get("NEON_DATABASE_URL", ""))
+        print(f"Synced {added} hot jobs to Neon")
+    except Exception as exc:  # noqa: BLE001
+        print(f"Neon hot index sync failed: {exc}")
 
     if args.dry_run:
         print("Dry run: skipping Hugging Face upload.")

@@ -488,11 +488,6 @@ def rank_search_results(
         work_mode = str(job.get("work_mode") or "unknown").lower()
         employment_type = str(job.get("employment_type") or "unknown").lower()
         job_country = str(job.get("country") or "").upper()
-        # GLOBAL_REMOTE is an unscoped remote partition, not a literal country:
-        # treat it like a missing country so the remote-scope coverage pass
-        # below decides whether it covers the selected country.
-        if job_country in {"GLOBAL_REMOTE", "WORLDWIDE"}:
-            job_country = ""
         if wanted_modes and work_mode not in wanted_modes and work_mode != "unknown":
             continue
         if wanted_types and employment_type not in wanted_types and employment_type != "unknown":
@@ -542,7 +537,8 @@ def rank_search_results(
             wanted_cname = country_name_for(wanted_country).strip().lower()
             job_cname = str(job.get("country_name") or "").strip().lower()
             job_loc_low = str(job.get("location_text") or "").lower()
-            if job_country:
+            is_global_remote = job_country in {"", "GLOBAL_REMOTE", "WORLDWIDE"}
+            if job_country and not is_global_remote:
                 if job_country != wanted_country:
                     continue
             else:

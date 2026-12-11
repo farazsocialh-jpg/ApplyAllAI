@@ -2188,6 +2188,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
                 if (cached.isNotEmpty()) {
                     update { refreshFeed(it.copy(liveListings = cached)) }
+                } else {
+                    val roleHint = state.activePersona.targetTitles.joinToString(" ")
+                    val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                        country = state.selectedCountry.takeIf { it.isNotBlank() },
+                        roleText = roleHint,
+                    )
+                    if (shard is com.jobradar.app.data.DiscoveryResult.Success && shard.listings.isNotEmpty()) {
+                        update { refreshFeed(it.copy(liveListings = shard.listings)) }
+                    }
                 }
             }
             update { it.copy(discoveryInFlight = true) }

@@ -537,54 +537,29 @@ def search_jobs(
 
         def _fetch_hf() -> list[NormalizedJob]:
             remote_only = [m.lower() for m in (request.work_modes or [])] == ["remote"]
-            # Route HF categories by the requested role family so a data/BI
-            # profile does not get starved by it_software rows.
             wanted_text = " ".join(
                 [*(request.roles or []), request.query or "", *(request.skills or [])]
             ).lower()
             data_terms = ("data", "analytics", "bi", "ml", "business intelligence", "sql", "warehouse", "etl")
-            targets_data = any(term in wanted_text for term in data_terms)
             base_cats = list(HF_CATEGORIES)
-            if targets_data:
+            if any(term in wanted_text for term in data_terms):
                 base_cats = ["data_ai"] + [c for c in base_cats if c != "data_ai"]
-            cats = base_cats
-            # Country partitions first, then GLOBAL_REMOTE as a fallback so a
-            # thin/missing country partition does not empty the feed.
-            partitions: list[tuple[str, str]] = [
-                ((request.country or "GLOBAL_REMOTE").upper(), cat) for cat in cats
-            ]
-            if request.country:
-                partitions.extend(("GLOBAL_REMOTE", cat) for cat in cats)
-            if request.country is None:
-                partitions.extend((c, cat) for c in ("US", "GB") for cat in base_cats)
-            hf_per_partition_limit = max(4, MIN_LOCAL_MATCHES // 2)
-            # Cap total scans: first 2 partitions plus at most one GLOBAL_REMOTE
-            # fallback. Never scan partitions[HF_MAX_PARTITION_SCANS:] in one
-            # request (that previously pulled 6+ partitions and OOM'd Render).
-            scan_list: list[tuple[str, str]] = list(partitions[:HF_MAX_PARTITION_SCANS])
-            fallback = ("GLOBAL_REMOTE", (cats[0] if cats else "general"))
-            if fallback not in scan_list and len(scan_list) < (HF_MAX_PARTITION_SCANS + 1):
-                scan_list.append(fallback)
-            # De-duplicate while preserving order, then hard-cap.
-            seen_parts: set[tuple[str, str]] = set()
-            unique_scan_list: list[tuple[str, str]] = []
-            for part in scan_list:
-                if part in seen_parts:
-                    continue
-                seen_parts.add(part)
-                unique_scan_list.append(part)
-            scan_list = unique_scan_list[: (HF_MAX_PARTITION_SCANS + 1)]
 
+            if request.country:
+                cc = request.country.upper()
+                partitions = [(cc, base_cats[0]), ("GLOBAL_REMOTE", base_cats[0])]
+            else:
+                partitions = [("GLOBAL_REMOTE", cat) for cat in base_cats[:2]]
+
+            per_partition_limit = max(5, MIN_LOCAL_MATCHES // len(partitions))
             collected: list[NormalizedJob] = []
-            for country, category in scan_list:
-                if len(collected) >= MIN_LOCAL_MATCHES:
-                    break
+            for country, category in partitions[:HF_MAX_PARTITION_SCANS]:
                 try:
                     rows = search_hf_partitions(
                         [(country, category)],
                         query=index_query or None,
                         remote_only=remote_only,
-                        limit=hf_per_partition_limit,
+                        limit=per_partition_limit,
                     )
                     for row in rows or []:
                         job = _convert_hf_row(row)
@@ -597,13 +572,9 @@ def search_jobs(
                         category,
                         type(exc).__name__,
                     )
-                    continue
                 finally:
                     _reset_hf_connection()
-                    try:
-                        gc.collect()
-                    except Exception:  # noqa: BLE001
-                        pass
+                    gc.collect()
             return collected
 
         hf_jobs = _run_single_flight(
@@ -662,7 +633,7 @@ def search_jobs(
         "has_more": has_more,
         "next_cursor": next_cursor,
     }
-    cache.set(cache_key, result, ttl=60)
+    cache.set(cache_key, result, ttl=600)
     return result
 
 

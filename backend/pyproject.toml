@@ -25,7 +25,6 @@ dependencies = [
     "beautifulsoup4>=4.12,<5",           # MIT (LinkedIn guest cards)
     "lxml>=5.2,<7",                      # BSD-3-Clause (BeautifulSoup parser)
     "extruct>=0.17,<1",                  # MIT (Schema.org JSON-LD)
-    "python-jobspy>=1.1,<2",             # MIT (multi-board JobSpy)
     "geonamescache>=2.0,<3",             # MIT (dynamic country/city names)
 ]
 
@@ -36,6 +35,9 @@ prod = [
     "psycopg[binary]>=3.2,<4",
     "redis>=5,<6",
     "duckdb>=1.1,<2",                   # MIT (Hugging Face Parquet search)
+]
+crawl = [
+    "python-jobspy>=1.1,<2",            # MIT (multi-board JobSpy)
 ]
 # Heavy / model-backed engines are optional and imported lazily at runtime.
 # They are never required for the unit tests or for the raw-text-only path.

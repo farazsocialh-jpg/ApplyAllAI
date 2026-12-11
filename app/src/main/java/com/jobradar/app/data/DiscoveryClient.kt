@@ -22,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.GZIPInputStream
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -259,6 +260,48 @@ object DiscoveryClient {
             }
         }
         return@withContext DiscoveryResult.Failure(lastError)
+    }
+
+    suspend fun fetchEdgeShard(
+        country: String?,
+        roleText: String,
+    ): DiscoveryResult = withContext(Dispatchers.IO) {
+        val cc = country?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "GLOBAL_REMOTE"
+        val lower = roleText.lowercase()
+        val category = if (listOf("data", "analytics", "bi", "ml", "sql").any { it in lower }) {
+            "data_ai"
+        } else {
+            "it_software"
+        }
+        val url = runCatching {
+            URL("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/$category.json.gz")
+        }.getOrNull() ?: return@withContext DiscoveryResult.Failure("Invalid shard URL.")
+
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 edge-shard")
+            }
+            if (connection.responseCode !in 200..299) {
+                return@withContext DiscoveryResult.Failure("Shard unavailable (HTTP ${connection.responseCode}).")
+            }
+            val body = GZIPInputStream(connection.inputStream).use { gz ->
+                String(gz.readBytes(), Charsets.UTF_8)
+            }
+            val root = Json.parseToJsonElement(body).jsonObject
+            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                (el as? JsonObject)?.let(::parseSearchListing)
+            }
+            DiscoveryResult.Success(items, total = items.size, hasMore = false)
+        } catch (_: Exception) {
+            DiscoveryResult.Failure("Could not load edge shard.")
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     /**
