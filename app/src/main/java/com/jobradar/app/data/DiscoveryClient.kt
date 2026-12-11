@@ -275,7 +275,9 @@ object DiscoveryClient {
         if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext false
         val token = CvImportClient.authToken(preferences)
         if (probeHealth(parsedUrl, token)) return@withContext true
-        Thread.sleep(750L)
+        Thread.sleep(2_000L)
+        if (probeHealth(parsedUrl, token)) return@withContext true
+        Thread.sleep(3_000L)
         probeHealth(parsedUrl, token)
     }
 
@@ -285,8 +287,8 @@ object DiscoveryClient {
         return try {
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 4_000
-                readTimeout = 5_000
+                connectTimeout = 10_000
+                readTimeout = 20_000
                 doInput = true
                 useCaches = false
                 instanceFollowRedirects = false

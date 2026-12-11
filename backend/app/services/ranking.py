@@ -683,7 +683,11 @@ def rank_search_results(
 
     results.sort(key=lambda item: (-item["match_score"], str(item["id"])))
     if (query or "").strip() or wanted_roles:
-        results = [r for r in results if (r.get("match_score") or 0) / 100.0 >= 0.18]
+        filtered = [r for r in results if (r.get("match_score") or 0) / 100.0 >= 0.18]
+        # Never return an empty feed solely because of the score cutoff: fall
+        # back to the top-scored candidates instead.
+        if filtered:
+            results = filtered
     return results[:limit] if limit else results
 
 

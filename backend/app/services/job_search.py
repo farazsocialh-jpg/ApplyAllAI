@@ -536,20 +536,37 @@ def search_jobs(
 
         def _fetch_hf() -> list[NormalizedJob]:
             remote_only = [m.lower() for m in (request.work_modes or [])] == ["remote"]
-            cats = ("general", "it_software", "data_ai", "operations_ngo") if request.country else HF_CATEGORIES
+            # Route HF categories by the requested role family so a data/BI
+            # profile does not get starved by it_software rows.
+            wanted_text = " ".join(
+                [*(request.roles or []), request.query or "", *(request.skills or [])]
+            ).lower()
+            data_terms = ("data", "analytics", "bi", "ml", "business intelligence", "sql", "warehouse", "etl")
+            targets_data = any(term in wanted_text for term in data_terms)
+            base_cats = list(HF_CATEGORIES)
+            if targets_data:
+                base_cats = ["data_ai"] + [c for c in base_cats if c != "data_ai"]
+            cats = base_cats if request.country else ("general", "it_software", "data_ai", "operations_ngo")
+            # Country partitions first, then GLOBAL_REMOTE as a fallback so a
+            # thin/missing country partition does not empty the feed.
             partitions: list[tuple[str, str]] = [
                 ((request.country or "GLOBAL_REMOTE").upper(), cat) for cat in cats
             ]
+            if request.country:
+                partitions.extend(("GLOBAL_REMOTE", cat) for cat in cats)
             if request.country is None:
-                partitions.extend((c, cat) for c in ("US", "GB") for cat in HF_CATEGORIES)
+                partitions.extend((c, cat) for c in ("US", "GB") for cat in base_cats)
+            # Split the row budget across partitions instead of letting the first
+            # partition fill MIN_LOCAL_MATCHES on its own.
+            hf_per_partition_limit = max(4, MIN_LOCAL_MATCHES // 2)
             batches = (
-                [partitions[:HF_MAX_PARTITION_SCANS], partitions[HF_MAX_PARTITION_SCANS:4]]
+                [partitions[:HF_MAX_PARTITION_SCANS], partitions[HF_MAX_PARTITION_SCANS:]]
                 if request.country
                 else [partitions[:HF_MAX_PARTITION_SCANS]]
             )
             collected: list[NormalizedJob] = []
             for batch in batches:
-                if len(collected) >= MIN_LOCAL_MATCHES or (collected and request.country):
+                if len(collected) >= MIN_LOCAL_MATCHES:
                     break
                 try:
                     for country, category in batch:
@@ -560,7 +577,7 @@ def search_jobs(
                                 [(country, category)],
                                 query=index_query or None,
                                 remote_only=remote_only,
-                                limit=MIN_LOCAL_MATCHES,
+                                limit=hf_per_partition_limit,
                             )
                         except Exception as exc:  # noqa: BLE001 - skip this partition
                             logger.warning(

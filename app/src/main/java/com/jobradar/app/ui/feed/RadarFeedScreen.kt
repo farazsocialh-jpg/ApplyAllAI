@@ -345,7 +345,7 @@ fun RadarFeedScreen(
 
         val visibleFeed = state.feed.filter { ranked ->
             val mode = ranked.listing.workMode.trim().lowercase()
-            (state.workModeFilter.isEmpty() || mode in state.workModeFilter) &&
+            (state.workModeFilter.isEmpty() || mode in state.workModeFilter || mode == "unknown") &&
                 (
                     state.employmentTypeFilter.isEmpty() ||
                         state.employmentTypeFilter.any { it.equals(ranked.listing.employmentType, ignoreCase = true) }
