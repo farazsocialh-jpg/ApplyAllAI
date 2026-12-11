@@ -116,6 +116,13 @@ class RadarFeedViewModel(
         it.copy(personas = updated)
     }
 
+    fun setSalaryCurrency(currency: String) = update {
+        val updated = it.personas.map { p ->
+            if (p.id == it.activePersonaId) p.copy(salaryCurrency = currency.trim().ifBlank { null }) else p
+        }
+        it.copy(personas = updated)
+    }
+
     // The debounced refresh lives in RadarViewModel; keep the reset here.
     fun setSearch(query: String) = update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
 

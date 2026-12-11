@@ -2,6 +2,8 @@ package com.jobradar.app.ui.feed
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,10 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.app.ui.theme.MatteInk
+import com.jobradar.app.ui.components.EligibilityBadge
+import com.jobradar.app.ui.components.SponsorshipBadge
+import com.jobradar.app.ui.components.SponsorLicenceBadge
+import com.jobradar.app.ui.components.RemoteScopeBadge
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.trust.TrustAssessment
 import com.jobradar.core.trust.TrustStatus
@@ -171,6 +177,7 @@ fun MatchScoreBadge(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JobCard(
     ranked: RankedListing,
@@ -211,6 +218,13 @@ fun JobCard(
                     )
                     blockedBadgeText(ranked)?.let { reason ->
                         BlockedPill(badge = reason)
+                    }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        EligibilityBadge(listing.eligibility)
+                        SponsorshipBadge(listing.sponsorship)
+                        SponsorLicenceBadge(listing.sponsorLicence)
+                        RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
                     }
                 }
                 Box(

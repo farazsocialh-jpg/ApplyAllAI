@@ -133,6 +133,43 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             }
         }
 
+        val onboarding = state.onboarding
+        if (onboarding.ocrPages.isNotEmpty() || onboarding.provenance.isNotEmpty()) {
+            Surface(
+                color = com.jobradar.app.ui.theme.LocalRadarColors.current.warningBg,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (onboarding.ocrPages.isNotEmpty()) {
+                        Text("Some text came from OCR", style = MaterialTheme.typography.titleSmall, color = com.jobradar.app.ui.theme.LocalRadarColors.current.warning)
+                        Text(
+                            "Page(s) ${onboarding.ocrPages.joinToString(", ")}. " +
+                                "${onboarding.ocrLowConfidenceLines} line(s) below 70% recognition confidence.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                        )
+                    }
+                    if (onboarding.provenance.isNotEmpty()) {
+                        var showEvidence by remember(onboarding.provenance) { mutableStateOf(false) }
+                        TextButton(onClick = { showEvidence = !showEvidence }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                            Text(if (showEvidence) "Hide parse evidence" else "Show parse evidence")
+                        }
+                        if (showEvidence) {
+                            onboarding.provenance.take(16).forEach { entry ->
+                                val page = entry.page?.let { " · p$it" }.orEmpty()
+                                Text(
+                                    "${entry.field}$page · ${entry.section.ifBlank { "unknown section" }} · ${entry.pass.ifBlank { "parser" }} · ${entry.origin.name.lowercase()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         var tailorTab by remember { mutableStateOf(0) }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             SegmentedButton(selected = tailorTab == 0, onClick = { tailorTab = 0 }, shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3)) { Text("Tailor CV") }

@@ -65,6 +65,10 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.feed.MatchScoreBadge
+import com.jobradar.app.ui.components.EligibilityBadge
+import com.jobradar.app.ui.components.SponsorshipBadge
+import com.jobradar.app.ui.components.SponsorLicenceBadge
+import com.jobradar.app.ui.components.RemoteScopeBadge
 import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.TrustPill
 import com.jobradar.app.ui.feed.postedLabel
@@ -280,6 +284,36 @@ fun JobDeepDiveScreen(
                             "the rerank bar here is a deterministic local proxy.",
                         style = MaterialTheme.typography.labelSmall,
                         color = extras.muted,
+                    )
+                }
+
+                SectionCard {
+                    Text("Eligibility, sponsorship & remote scope", style = MaterialTheme.typography.titleMedium)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+                    ) {
+                        EligibilityBadge(listing.eligibility)
+                        SponsorshipBadge(listing.sponsorship)
+                        SponsorLicenceBadge(listing.sponsorLicence)
+                        RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
+                    }
+                    if (listing.eligibilityEvidence.isNotEmpty()) {
+                        Text("Eligibility evidence", style = MaterialTheme.typography.titleSmall)
+                        listing.eligibilityEvidence.forEach { line ->
+                            Text("· $line", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (listing.eligibilityBlockers.isNotEmpty()) {
+                        Text("Blockers", style = MaterialTheme.typography.titleSmall)
+                        listing.eligibilityBlockers.forEach { line ->
+                            Text("! $line", style = MaterialTheme.typography.bodySmall, color = extras.danger)
+                        }
+                    }
+                    Text(
+                        "Remote scope: ${listing.remoteScope.name.lowercase().replaceFirstChar { it.uppercase() }}" +
+                            if (listing.remoteCountries.isNotEmpty()) " · ${listing.remoteCountries.joinToString(", ")}" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 

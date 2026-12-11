@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,7 +75,7 @@ private fun timezoneMatches(current: String, query: String): List<String> {
         .toList()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     val extras = LocalRadarColors.current
@@ -93,6 +95,11 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var devExpanded by remember { mutableStateOf(false) }
     var trustGate by remember { mutableStateOf(state.plausibleOptIn) }
     var anonymousDiscovery by remember { mutableStateOf(false) }
+    var residence by remember(state.profile) { mutableStateOf(state.profile?.location ?: "") }
+    var needsSponsorship by remember(state.profile) { mutableStateOf(state.profile?.needsSponsorship ?: false) }
+    var holdsLicense by remember(state.profile) { mutableStateOf(state.profile?.holdsLicense ?: false) }
+    var holdsClearance by remember(state.profile) { mutableStateOf(state.profile?.holdsClearance ?: false) }
+    var salaryCurrency by remember(state.activePersona) { mutableStateOf(state.activePersona.salaryCurrency ?: "") }
     val onboarding = state.onboarding
     val activity = LocalContext.current as? android.app.Activity
     val context = LocalContext.current
@@ -182,6 +189,99 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsRow("Export JSON") { vm.exportData() }
+                }
+
+                // Section 1b: Job preferences
+                SettingsGroup {
+                    Text("Job preferences", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = residence,
+                        onValueChange = { residence = it },
+                        label = { Text("Residence / location") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            val profile = state.profile ?: return@TextButton
+                            val titles = state.activePersona.targetTitles
+                            vm.saveMasterProfile(profile.copy(location = residence.trim()), titles)
+                        }) { Text("Save residence") }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Needs visa sponsorship", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = needsSponsorship, onCheckedChange = {
+                            needsSponsorship = it
+                            val profile = state.profile ?: return@Switch
+                            val titles = state.activePersona.targetTitles
+                            vm.saveMasterProfile(profile.copy(needsSponsorship = it), titles)
+                        })
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Holds work licence", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = holdsLicense, onCheckedChange = {
+                            holdsLicense = it
+                            val profile = state.profile ?: return@Switch
+                            val titles = state.activePersona.targetTitles
+                            vm.saveMasterProfile(profile.copy(holdsLicense = it), titles)
+                        })
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Holds security clearance", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Switch(checked = holdsClearance, onCheckedChange = {
+                            holdsClearance = it
+                            val profile = state.profile ?: return@Switch
+                            val titles = state.activePersona.targetTitles
+                            vm.saveMasterProfile(profile.copy(holdsClearance = it), titles)
+                        })
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Remote preference", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Any", "remote", "hybrid", "onsite").forEach { value ->
+                            FilterChip(
+                                selected = (value == "Any" && state.activePersona.workMode.isBlank()) || value.equals(state.activePersona.workMode, ignoreCase = true),
+                                onClick = {
+                                    vm.setWorkModeFilter(if (value == "Any") null else value)
+                                },
+                                label = { Text(value.replaceFirstChar { it.uppercase() }) },
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("Job types", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Full-time", "Part-time", "Contract", "Fractional", "Internship").forEach { value ->
+                            FilterChip(
+                                selected = value in state.activePersona.employmentTypes,
+                                onClick = {
+                                    val current = state.activePersona.employmentTypes
+                                    val updated = if (value in current) current - value else current + value
+                                    vm.setEmploymentTypeFilter(updated.ifEmpty { null })
+                                },
+                                label = { Text(value) },
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    OutlinedTextField(
+                        value = salaryCurrency,
+                        onValueChange = { salaryCurrency = it },
+                        label = { Text("Salary currency (ISO 4217)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            vm.setSalaryCurrency(salaryCurrency)
+                            val profile = state.profile ?: return@TextButton
+                            val titles = state.activePersona.targetTitles
+                            vm.saveMasterProfile(profile, titles)
+                        }) { Text("Save currency") }
+                    }
                 }
 
                 // Section 2: Preferences

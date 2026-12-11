@@ -253,3 +253,12 @@ JWKS (RS256) with tokeninfo fallback. Android tokens moved to Keystore-backed
 encrypted storage (AuthTokenCrypto) with legacy plaintext migration. Production
 deployment notes, RLS verification instructions and scan results recorded in
 `docs/PRODUCTION_DEPLOYMENT.md`.
+
+### Phase 8 — complete
+
+Badges for tier, eligibility, sponsorship, licence and remote scope added to feed
+ cards and the deep dive, with eligibility evidence and blockers shown. CV Lab
+surfaces OCR confidence and parse evidence. Settings gains a job-preferences
+section (residence, work authorisation, sponsorship need, remote preference, job
+types, salary currency) wired to the profile and persona. Material 3 badge
+styling uses existing theme tokens; screenshot and contrast tests still pass.

@@ -77,6 +77,10 @@ import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MatteInk
 import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.components.EligibilityBadge
+import com.jobradar.app.ui.components.SponsorshipBadge
+import com.jobradar.app.ui.components.SponsorLicenceBadge
+import com.jobradar.app.ui.components.RemoteScopeBadge
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
@@ -720,6 +724,14 @@ private fun CompactJobCard(
             // backend decision.
             blockedBadgeText(ranked)?.let { reason ->
                 BlockedPill(badge = reason, modifier = Modifier.fillMaxWidth())
+            }
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                EligibilityBadge(listing.eligibility)
+                SponsorshipBadge(listing.sponsorship)
+                SponsorLicenceBadge(listing.sponsorLicence)
+                RemoteScopeBadge(listing.remoteScope, region = null, countries = listing.remoteCountries)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(

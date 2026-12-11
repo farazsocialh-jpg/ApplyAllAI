@@ -1298,6 +1298,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setFilter(filter: FeedFilter) = screens.feed.setFilter(filter)
     fun setWorkModeFilter(mode: String?) = screens.feed.setWorkModeFilter(mode)
     fun setEmploymentTypeFilter(types: Set<String>?) = screens.feed.setEmploymentTypeFilter(types)
+    fun setSalaryCurrency(currency: String) = screens.feed.setSalaryCurrency(currency)
 
     fun setAllJobsMode(enabled: Boolean) = screens.feed.setAllJobsMode(enabled)
     fun setAllJobs(enabled: Boolean) = screens.feed.setAllJobs(enabled)
