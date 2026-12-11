@@ -119,6 +119,11 @@ def write_edge_shard(con, country: str, category: str, out_root: Path, max_rows:
         item = dict(zip(cols, row))
         item["source"] = "huggingface"
         item["work_mode"] = "remote" if item.pop("remote", False) else "unknown"
+        item.setdefault("employment_type", "full-time")
+        item.setdefault("description", f"{item.get('title', '')} at {item.get('company', '')}")
+        item.setdefault("skills", [])
+        item.setdefault("salary_currency", None)
+        item.setdefault("remote_scope", "UNCLEAR")
         listings.append(item)
 
     with gzip.open(shard_path, "wt", encoding="utf-8") as gz:
