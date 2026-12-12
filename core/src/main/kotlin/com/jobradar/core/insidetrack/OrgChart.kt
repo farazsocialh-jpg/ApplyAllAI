@@ -25,6 +25,9 @@ data class OrgChartResult(
     val named: Boolean = false,
 )
 
+/** One targeted LinkedIn X-Ray search the user can open in one tap. */
+data class TargetRoleLink(val label: String, val queryUrl: String)
+
 object OrgChart {
 
     private val emailPattern = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
@@ -62,6 +65,11 @@ object OrgChart {
         "people", "operations", "team", "lead", "engineering", "human", "resources",
         "head", "director", "partner", "specialist", "coordinator", "opportunity",
         "employer", "equal",
+    )
+
+    private val reportingPattern = Regex(
+        "(?:reporting|reports)\\s+(?:directly\\s+)?to\\s+(?:the\\s+)?([A-Z][A-Za-z &/,-]{4,55})",
+        RegexOption.IGNORE_CASE,
     )
 
     fun searchUrl(company: String, role: String): String {
@@ -126,6 +134,53 @@ object OrgChart {
             searchUrl = searchUrl(company, role),
             named = people.any { it.name.isNotBlank() },
         )
+    }
+
+    /**
+     * Three X-Ray searches that target a real person. The department comes from
+     * the job title; a "reporting to ..." clue in the posting names the boss
+     * title. Every link is a search, never an invented person.
+     */
+    fun inferTargetLinks(company: String, jobTitle: String, description: String?): List<TargetRoleLink> {
+        val dept = jobTitle.substringAfter("-", missingDelimiterValue = jobTitle)
+            .replace(Regex("\\b(senior|junior|expert|lead|analyst|engineer)\\b", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { jobTitle }
+
+        val bossTitle = reportingPattern.find(description.orEmpty())
+            ?.groupValues?.getOrNull(1)?.trim()
+
+        fun peopleUrl(query: String): String =
+            "https://www.linkedin.com/search/results/people/?keywords=" +
+                URLEncoder.encode(query, "UTF-8")
+
+        return listOf(
+            TargetRoleLink(
+                label = bossTitle?.let { "Find $it" } ?: "Find hiring manager",
+                queryUrl = peopleUrl("\"$company\" \"$dept\" (Manager OR Head OR Director)"),
+            ),
+            TargetRoleLink(
+                label = "Find recruiter",
+                queryUrl = peopleUrl("\"$company\" (\"Talent Acquisition\" OR Recruiter OR HR)"),
+            ),
+            TargetRoleLink(
+                label = "Find team peers",
+                queryUrl = peopleUrl("\"$company\" \"$dept\""),
+            ),
+        )
+    }
+
+    /** A short outreach message the user can copy and send. */
+    fun buildOutreachDraft(
+        contactName: String?,
+        company: String,
+        jobTitle: String,
+        topSkills: List<String>,
+    ): String {
+        val greeting = if (!contactName.isNullOrBlank()) "Hi ${contactName.substringBefore(" ")}," else "Hi,"
+        val skills = topSkills.take(3).joinToString(", ").ifBlank { "the skills listed in your posting" }
+        return "$greeting I saw the $jobTitle opening at $company. " +
+            "I have hands-on experience in $skills and would love to connect or share my profile."
     }
 
     private fun findEmails(text: String): List<String> =

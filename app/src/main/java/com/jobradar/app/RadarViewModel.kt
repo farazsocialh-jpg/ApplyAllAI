@@ -1415,11 +1415,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             fun check(method: String): Pair<Int, String?> = runCatching {
                 val connection = parsed.openConnection() as HttpURLConnection
                 connection.requestMethod = method
-                connection.connectTimeout = 6000
-                connection.readTimeout = 6000
+                connection.connectTimeout = 4500
+                connection.readTimeout = 4500
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
-                connection.setRequestProperty("User-Agent", "APPLYALLAI/0.2 link-check")
+                connection.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+                )
                 if (method == "GET") connection.setRequestProperty("Range", "bytes=0-0")
                 val code = connection.responseCode
                 val location = connection.getHeaderField("Location")
@@ -1444,10 +1447,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 current = redirectUrl
                 continue
             }
-            return@withContext UrlCheck(code in 200..399, buildString {
-                append("HTTP ").append(code)
-                if (!location.isNullOrBlank()) append(" → ").append(location)
-            })
+            // Only hard-block confirmed dead pages. Anti-bot answers
+            // (403/405/429/999) and timeouts must still open in the browser.
+            if (code == 404 || code == 410) {
+                return@withContext UrlCheck(false, "Listing removed (HTTP $code)")
+            }
+            return@withContext UrlCheck(
+                true,
+                if (code in 200..399) "HTTP $code" else "Opening in browser",
+            )
         }
         UrlCheck(false, "Too many redirects")
     }

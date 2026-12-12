@@ -3,6 +3,7 @@ export interface Env {
   JWT_SECRET: string;
   GH_PAT: string; // GitHub PAT with Actions:write
   CORS_ORIGIN?: string; // Optional: pin the allowed origin instead of "*"
+  BRAVE_SEARCH_KEY?: string; // Optional: people lookup returns [] when unset
 }
 
 // ---------- Password hashing (PBKDF2-SHA256, WebCrypto) ----------
@@ -147,6 +148,61 @@ export default {
     const expected = userId ? await sha256(userId + env.JWT_SECRET) : "";
     if (!userId || !sig || !timingSafeEqual(sig, expected)) {
       return json(env, req, { detail: "Unauthorized" }, 401);
+    }
+
+    // Real people for the Inside Track card, cached in D1 for 30 days.
+    // Protected: only signed-in clients may spend the search quota.
+    if (url.pathname === "/api/v1/jobs/people" && req.method === "GET") {
+      const company = (url.searchParams.get("company") || "").trim();
+      const role = (url.searchParams.get("role") || "").trim();
+      const city = (url.searchParams.get("city") || "").trim();
+      if (!company) return json(env, req, { detail: "company required" }, 400);
+
+      const cacheKey = `${company.toLowerCase()}::${role.toLowerCase()}::${city.toLowerCase()}`;
+      const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+      const cached = await env.DB.prepare(
+        "SELECT results_json, updated_at FROM company_people_cache WHERE cache_key = ?"
+      )
+        .bind(cacheKey)
+        .first<{ results_json: string; updated_at: number }>();
+
+      if (cached && cached.updated_at > thirtyDaysAgo) {
+        return json(env, req, { people: JSON.parse(cached.results_json), cached: true });
+      }
+
+      // No key configured: the app keeps its on-device search links.
+      if (!env.BRAVE_SEARCH_KEY) {
+        return json(env, req, { people: [], cached: false });
+      }
+
+      const q = `site:linkedin.com/in "${company}" ("${role}" OR "Talent Acquisition" OR "Hiring Manager") ${city}`.trim();
+      const res = await fetch(
+        `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(q)}&count=5`,
+        { headers: { "X-Subscription-Token": env.BRAVE_SEARCH_KEY, Accept: "application/json" } }
+      );
+      if (!res.ok) {
+        return json(env, req, { people: [], cached: false, detail: "Search provider error" });
+      }
+      const data = (await res.json()) as { web?: { results?: Array<{ title: string; url: string }> } };
+      const people = (data.web?.results || [])
+        .filter((r) => r.url.includes("linkedin.com/in/"))
+        .map((r) => {
+          const parts = r.title.replace(" | LinkedIn", "").split(" - ");
+          return {
+            name: parts[0]?.trim() || "",
+            roleTitle: parts[1]?.trim() || "Hiring Team",
+            linkedinUrl: r.url,
+          };
+        })
+        .filter((p) => p.name.length > 0);
+
+      await env.DB.prepare(
+        "INSERT OR REPLACE INTO company_people_cache (cache_key, results_json, updated_at) VALUES (?, ?, ?)"
+      )
+        .bind(cacheKey, JSON.stringify(people), Date.now())
+        .run();
+
+      return json(env, req, { people, cached: false });
     }
 
     if (url.pathname === "/api/v1/sync/outbox" && req.method === "POST") {

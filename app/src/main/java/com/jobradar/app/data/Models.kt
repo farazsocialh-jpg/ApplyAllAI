@@ -224,7 +224,8 @@ data class RankedListing(
      */
     val fit: FitResult = FitResult(score = 0.0, tier = FitTier.POSSIBLE_FIT, scored = false),
 ) {
-    val percent: Int get() = fit.percent
+    /** Falls back to the blended score when the fit could not be scored. */
+    val percent: Int get() = if (fit.scored) fit.percent else score.percent
 }
 
 enum class FeedFilter(val label: String) {

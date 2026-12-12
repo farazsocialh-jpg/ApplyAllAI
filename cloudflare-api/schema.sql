@@ -20,3 +20,10 @@ CREATE TABLE IF NOT EXISTS outbox_events (
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_user ON outbox_events(user_id, created_at);
+
+-- Real-person lookup results, cached for 30 days.
+CREATE TABLE IF NOT EXISTS company_people_cache (
+  cache_key TEXT PRIMARY KEY,
+  results_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

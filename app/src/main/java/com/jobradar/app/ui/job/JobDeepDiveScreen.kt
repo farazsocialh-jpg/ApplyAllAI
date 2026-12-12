@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,9 +20,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -48,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -63,14 +67,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
+import com.jobradar.app.data.CompanyAggregator
 import com.jobradar.app.data.RankedListing
-import com.jobradar.app.ui.feed.MatchScoreBadge
 import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
 import com.jobradar.app.ui.components.RemoteScopeBadge
 import com.jobradar.app.ui.feed.MatchDnaStrip
-import com.jobradar.app.ui.feed.TrustPill
 import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
@@ -94,6 +97,7 @@ fun JobDeepDiveScreen(
 ) {
     val listing = ranked.listing
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val extras = LocalRadarColors.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var paused by remember { mutableStateOf(false) }
@@ -123,10 +127,15 @@ fun JobDeepDiveScreen(
         val check = state.urlCheck ?: return@LaunchedEffect
         if (check.ok) {
             vm.markApplyLaunched(listing.applyUrl)
-            val customTabsIntent = CustomTabsIntent.Builder().setShowTitle(true).build()
             // Record launch timestamp on Custom Tab navigation/start.
             vm.recordCustomTabEvent("launch", listing.applyUrl)
-            customTabsIntent.launchUrl(context, Uri.parse(listing.applyUrl))
+            val uri = Uri.parse(listing.applyUrl)
+            // No Custom Tabs capable browser: open the same link in any browser.
+            runCatching {
+                CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, uri)
+            }.onFailure {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            }
         }
     }
 
@@ -155,35 +164,16 @@ fun JobDeepDiveScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(listing.title, style = MaterialTheme.typography.headlineLarge)
-                        Text(
-                            "${listing.employer} · ${listing.location} · ${listing.employmentType}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            "${postedLabel(listing.postedHoursAgo)} · ${listing.sourceLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    MatchScoreBadge(
-                        percent = ranked.percent,
-                        tierLabel = ranked.fit.label,
-                        blocked = !ranked.score.eligible,
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TrustPill(ranked.trust)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(listing.title, style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        if (ranked.trust.inFeed) "Visible in the radar" else "Not shown in the feed",
+                        "${postedLabel(listing.postedHoursAgo)} · ${listing.sourceLabel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+
+                DeepDiveBentoHeader(ranked = ranked, onTrustClick = { trustExpanded = true })
 
                 TimelineStrip(listing)
 
@@ -275,16 +265,9 @@ fun JobDeepDiveScreen(
                         Text(note, style = MaterialTheme.typography.labelSmall, color = extras.muted)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    BreakdownRow("Skill overlap (ESCO labels)", ranked.score.breakdown.skill)
-                    BreakdownRow("Rerank (local proxy)", ranked.score.breakdown.rerank)
-                    BreakdownRow("Recency · 14d half-life", ranked.score.breakdown.recency)
-                    BreakdownRow("Persona preference", ranked.score.breakdown.preference)
-                    Text(
-                        "The Qwen3 cross-encoder, BM25 and pgvector stages run server-side; " +
-                            "the rerank bar here is a deterministic local proxy.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extras.muted,
-                    )
+                    PlainBreakdownBar("Skills match", ranked.score.breakdown.skill)
+                    PlainBreakdownBar("Role & experience fit", ranked.score.breakdown.preference)
+                    PlainBreakdownBar("Listing freshness", ranked.score.breakdown.recency)
                 }
 
                 SectionCard {
@@ -322,9 +305,9 @@ fun JobDeepDiveScreen(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Trust evidence · 3 dimensions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text("Is this listing safe?", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         TextButton(onClick = { trustExpanded = !trustExpanded }) {
-                            Text(if (trustExpanded) "Hide" else "Evidence")
+                            Text(if (trustExpanded) "Hide" else "Show why")
                         }
                     }
                     if (trustExpanded) {
@@ -342,7 +325,7 @@ fun JobDeepDiveScreen(
                         }
                     } else {
                         Text(
-                            "Open the evidence drawer to see why this listing has its trust status.",
+                            "Open the checklist to see why this listing has its trust status.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -440,6 +423,9 @@ fun JobDeepDiveScreen(
                     val chart = remember(listing.id, listing.employer, listing.title, listing.description) {
                         OrgChart.extract(listing.employer, listing.title, listing.description)
                     }
+                    val targetLinks = remember(listing.id, listing.employer, listing.title) {
+                        OrgChart.inferTargetLinks(listing.employer, listing.title, listing.description)
+                    }
                     var orgExpanded by remember(listing.id) { mutableStateOf(false) }
                     val reported = remember(listing.id) { mutableStateMapOf<String, Boolean>() }
                     Text("Inside Track · org chart", style = MaterialTheme.typography.titleMedium)
@@ -467,6 +453,32 @@ fun JobDeepDiveScreen(
                             }
                         }
                     }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        targetLinks.forEach { link ->
+                            AssistChip(
+                                onClick = { openExternal(context, link.queryUrl) },
+                                label = { Text(link.label) },
+                            )
+                        }
+                    }
+                    val outreachDraft = remember(listing.id) {
+                        OrgChart.buildOutreachDraft(
+                            contactName = chart.people.firstOrNull { it.name.isNotBlank() }?.name,
+                            company = listing.employer,
+                            jobTitle = listing.title,
+                            topSkills = ranked.fit.matchedSkills,
+                        )
+                    }
+                    Text("Outreach message", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        outreachDraft,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(outreachDraft))
+                        vm.update { it.copy(message = "Outreach message copied") }
+                    }) { Text("Copy message") }
                     if (orgExpanded) {
                         chart.people.forEach { person ->
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -501,6 +513,67 @@ fun JobDeepDiveScreen(
                                     !person.email.isNullOrBlank() -> TextButton(
                                         onClick = { openExternal(context, "mailto:${person.email}") },
                                     ) { Text("Email") }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val company = remember(listing.id, state.feed) {
+                    CompanyAggregator.buildSnapshot(ranked, state.feed)
+                }
+                val otherRoles = company.others(ranked)
+                SectionCard {
+                    var companyExpanded by remember(listing.id) { mutableStateOf(false) }
+                    Text("Company snapshot", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "${company.openRoles.size}",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SignalLime,
+                        )
+                        Text(
+                            if (company.openRoles.size == 1) "open role in your feed" else "open roles in your feed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                        )
+                    }
+                    Text(
+                        listOfNotNull(
+                            company.primaryLocation?.takeIf { it.isNotBlank() },
+                            company.domain,
+                            if (company.activeHirer) "Hiring more than one role" else null,
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (otherRoles.isNotEmpty()) {
+                        TextButton(onClick = { companyExpanded = !companyExpanded }) {
+                            Text(
+                                if (companyExpanded) "Hide other roles"
+                                else "View all ${otherRoles.size} other roles ▾",
+                            )
+                        }
+                        if (companyExpanded) {
+                            otherRoles.take(20).forEach { other ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            other.listing.title,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            "${other.listing.location} · ${postedLabel(other.listing.postedHoursAgo)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = extras.muted,
+                                        )
+                                    }
+                                    TextButton(onClick = { vm.openJob(other.listing.id) }) { Text("Open") }
                                 }
                             }
                         }
@@ -746,5 +819,204 @@ private fun BreakdownRow(label: String, value: Double) {
             )
         }
         Text("${(value * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** Plain-English label above a bar. No method names, no model names. */
+@Composable
+private fun PlainBreakdownBar(label: String, value: Double) {
+    val safe = value.coerceIn(0.0, 1.0)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            Text("${(safe * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp)),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(safe.toFloat())
+                    .fillMaxHeight()
+                    .background(SignalLime, RoundedCornerShape(3.dp)),
+            )
+        }
+    }
+}
+
+/** One Bento block that lists skills as chips, or a single plain sentence. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BentoSkillCard(
+    title: String,
+    subtitle: String,
+    skills: List<String>,
+    emptyText: String,
+    positive: Boolean,
+) {
+    val extras = LocalRadarColors.current
+    SectionCard {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+        if (skills.isEmpty()) {
+            Text(
+                emptyText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                skills.forEach { skill ->
+                    Box(
+                        Modifier
+                            .background(
+                                if (positive) SignalLime.copy(alpha = 0.22f) else extras.warningBg,
+                                RoundedCornerShape(999.dp),
+                            )
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            skill,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (positive) DeepMoss else extras.warning,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Bento header: monogram, trust chip, a 2x2 grid of fit and freshness, the
+ * matched and missing skills, and the work setup.
+ */
+@Composable
+private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit) {
+    val listing = ranked.listing
+    val extras = LocalRadarColors.current
+    val displayPercent = ranked.percent
+    val fitLabel = when {
+        displayPercent >= 75 -> "Strong fit"
+        displayPercent >= 50 -> "Good fit"
+        else -> "Possible fit"
+    }
+    var breakdownExpanded by remember(listing.id) { mutableStateOf(false) }
+    val trustName = ranked.trust.status.name
+    val verified = trustName.startsWith("VERIFIED") || trustName == "PLAUSIBLE"
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    listing.employer.take(2).uppercase(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(listing.employer, style = MaterialTheme.typography.bodyMedium)
+                Text(listing.location, style = MaterialTheme.typography.labelSmall, color = extras.muted)
+            }
+            AssistChip(
+                onClick = onTrustClick,
+                label = { Text(if (verified) "✓ Verified listing" else "⚠ Check source") },
+            )
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                onClick = { breakdownExpanded = !breakdownExpanded },
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "$displayPercent%",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = DeepMoss,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(fitLabel, style = MaterialTheme.typography.labelLarge, color = DeepMoss)
+                    Text("Tap for details", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                }
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.weight(1f),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        postedLabel(listing.postedHoursAgo),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text("Freshness", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                    Text(
+                        listing.employmentType.ifBlank { "Full-Time" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
+                }
+            }
+        }
+
+        if (breakdownExpanded) {
+            SectionCard {
+                PlainBreakdownBar("Skills match", ranked.score.breakdown.skill)
+                PlainBreakdownBar("Role & experience fit", ranked.score.breakdown.preference)
+                PlainBreakdownBar("Listing freshness", ranked.score.breakdown.recency)
+            }
+        }
+
+        BentoSkillCard(
+            title = "Your edge",
+            subtitle = "Skills that match this role",
+            skills = ranked.fit.matchedSkills.take(12),
+            emptyText = "Matches your core profile and experience",
+            positive = true,
+        )
+        BentoSkillCard(
+            title = "Gap to address",
+            subtitle = "Highlight these in your CV",
+            skills = ranked.fit.gapSkills.take(12),
+            emptyText = "No major skill gaps found",
+            positive = false,
+        )
+
+        val visaText = when (listing.sponsorship.name) {
+            "PROVIDED" -> "Visa sponsored ✓"
+            "NOT_PROVIDED" -> "No visa sponsorship"
+            else -> "Visa: not mentioned"
+        }
+        val remoteText = when (listing.workMode.lowercase()) {
+            "remote" -> "Remote"
+            "hybrid" -> "Hybrid"
+            "onsite" -> "On-site"
+            else -> "On-site / unspecified"
+        }
+        SectionCard {
+            Text("Work setup & visa", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                "${listing.location} · $remoteText · $visaText",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

@@ -87,13 +87,23 @@ class FitScoringTest {
     }
 
     @Test
-    fun `unknown strength skills are neither matches nor gaps`() {
-        val result = FitScorer.score(
+    fun `unknown strength skills are scored but never count as gaps`() {
+        // An unlabelled posting is now scored, so the card cannot read 0%.
+        val matched = FitScorer.score(
+            listOf(requirement("SQL", RequirementStrength.UNKNOWN)),
+            CandidateFitProfile(skills = listOf("SQL")),
+        )
+        assertTrue(matched.mandatoryGaps.isEmpty())
+        assertTrue(matched.scored)
+        assertEquals(100, matched.percent)
+
+        val missed = FitScorer.score(
             listOf(requirement("Excel", RequirementStrength.UNKNOWN)),
             CandidateFitProfile(skills = listOf("SQL")),
         )
-        assertTrue(result.mandatoryGaps.isEmpty())
-        assertFalse(result.scored)
+        assertTrue(missed.mandatoryGaps.isEmpty())
+        assertTrue(missed.scored)
+        assertEquals(0, missed.percent)
     }
 
     @Test

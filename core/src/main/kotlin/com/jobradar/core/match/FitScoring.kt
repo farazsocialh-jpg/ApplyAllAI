@@ -282,6 +282,7 @@ object FitScorer {
 
         val mandatory = matches.filter { it.requirement.strength == RequirementStrength.MANDATORY }
         val preferred = matches.filter { it.requirement.strength == RequirementStrength.PREFERRED }
+        val unknownSkills = matches.filter { it.requirement.strength == RequirementStrength.UNKNOWN }
         val mandatoryGaps = mandatory.filter { !it.link.satisfiesMandatory }
 
         val parts = mutableListOf<Pair<Double, Double>>() // weight to value
@@ -290,6 +291,10 @@ object FitScorer {
         }
         if (preferred.isNotEmpty()) {
             parts += PREFERRED_WEIGHT to preferred.sumOf { it.link.weight } / preferred.size
+        } else if (mandatory.isEmpty() && unknownSkills.isNotEmpty()) {
+            // Score unlabelled skills when the posting did not split
+            // Must-Have from Nice-to-Have; otherwise the fit reads as 0%.
+            parts += (PREFERRED_WEIGHT * 0.75) to unknownSkills.sumOf { it.link.weight } / unknownSkills.size
         }
 
         val experienceMet: Boolean?
