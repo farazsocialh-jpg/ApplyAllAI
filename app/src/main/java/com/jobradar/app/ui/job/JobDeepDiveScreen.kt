@@ -899,11 +899,8 @@ private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit)
     val listing = ranked.listing
     val extras = LocalRadarColors.current
     val displayPercent = ranked.percent
-    val fitLabel = when {
-        displayPercent >= 75 -> "Strong fit"
-        displayPercent >= 50 -> "Good fit"
-        else -> "Possible fit"
-    }
+    // The card and the deep dive must show the same tier label.
+    val fitLabel = ranked.fit.label
     var breakdownExpanded by remember(listing.id) { mutableStateOf(false) }
     val trustName = ranked.trust.status.name
     val verified = trustName.startsWith("VERIFIED") || trustName == "PLAUSIBLE"

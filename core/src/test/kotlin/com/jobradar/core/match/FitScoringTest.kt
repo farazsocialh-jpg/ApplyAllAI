@@ -87,8 +87,8 @@ class FitScoringTest {
     }
 
     @Test
-    fun `unknown strength skills are scored but never count as gaps`() {
-        // An unlabelled posting is now scored, so the card cannot read 0%.
+    fun `unknown strength skills are scored only when one is matched`() {
+        // An unlabelled posting is scored from its skill overlap, not from 0%.
         val matched = FitScorer.score(
             listOf(requirement("SQL", RequirementStrength.UNKNOWN)),
             CandidateFitProfile(skills = listOf("SQL")),
@@ -97,13 +97,34 @@ class FitScoringTest {
         assertTrue(matched.scored)
         assertEquals(100, matched.percent)
 
+        // No skill overlap is no evidence: the fit stays unscored.
         val missed = FitScorer.score(
             listOf(requirement("Excel", RequirementStrength.UNKNOWN)),
             CandidateFitProfile(skills = listOf("SQL")),
         )
         assertTrue(missed.mandatoryGaps.isEmpty())
-        assertTrue(missed.scored)
+        assertFalse(missed.scored)
         assertEquals(0, missed.percent)
+    }
+
+    @Test
+    fun `seniority alone never earns a strong fit`() {
+        // The reported bug: an unrelated senior role scored 100% on rank alone.
+        val result = FitScorer.score(
+            listOf(
+                requirement("Kubernetes", RequirementStrength.UNKNOWN),
+                requirement("Go", RequirementStrength.UNKNOWN),
+            ),
+            CandidateFitProfile(
+                skills = listOf("Environmental Chemistry", "GC-MS"),
+                yearsOfExperience = 8,
+                seniorityRank = 3,
+            ),
+            jobSeniorityRank = 3,
+        )
+        assertFalse(result.scored)
+        assertEquals(FitTier.POSSIBLE_FIT, result.tier)
+        assertEquals(0, result.percent)
     }
 
     @Test

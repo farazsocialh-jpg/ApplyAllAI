@@ -43,6 +43,10 @@ import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
 import com.jobradar.app.ui.components.RemoteScopeBadge
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
+import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.trust.TrustAssessment
 import com.jobradar.core.trust.TrustStatus
@@ -220,11 +224,14 @@ fun JobCard(
                         BlockedPill(badge = reason)
                     }
                     @OptIn(ExperimentalLayoutApi::class)
+                    // Only known facts are shown; an unclear or unknown state is not a pill.
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        EligibilityBadge(listing.eligibility)
-                        SponsorshipBadge(listing.sponsorship)
-                        SponsorLicenceBadge(listing.sponsorLicence)
-                        RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
+                        if (listing.eligibility != EligibilityState.UNCLEAR) EligibilityBadge(listing.eligibility)
+                        if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
+                        if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
+                        if (listing.remoteScope != RemoteScope.UNCLEAR) {
+                            RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
+                        }
                     }
                 }
                 Box(

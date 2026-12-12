@@ -82,6 +82,11 @@ import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
 import com.jobradar.app.ui.components.RemoteScopeBadge
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
+import com.jobradar.core.contracts.SponsorshipState
+import com.jobradar.core.match.SkillLink
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
@@ -91,11 +96,21 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * True when the listing shares a skill or a target-role word with the profile.
+ * Used by the Matched tab so unrelated roles stay under Explore.
+ */
+private fun hasRoleTie(ranked: RankedListing): Boolean =
+    ranked.skillHits.isNotEmpty() ||
+        ranked.fit.matches.any { it.link != SkillLink.NONE } ||
+        ranked.dna.domainBar >= 0.10f
+
 /** `Posted Dec 7 (2d ago)` from an ISO-8601 instant. */
 private fun postedLine(iso: String?, hoursAgo: Double): String {
     val instant = parseInstant(iso)
     return if (instant == null) {
-        "Posted ${postedLabel(hoursAgo)}"
+        // postedLabel already starts with "posted", so only its first letter changes.
+        postedLabel(hoursAgo).replaceFirstChar { it.uppercase() }
     } else {
         val date = DateTimeFormatter.ofPattern("MMM d", Locale.US).withZone(ZoneOffset.UTC).format(instant)
         "Posted $date (${agoLabel(instant)})"
@@ -345,7 +360,10 @@ fun RadarFeedScreen(
 
         val visibleFeed = state.feed.filter { ranked ->
             val mode = ranked.listing.workMode.trim().lowercase()
-            (state.workModeFilter.isEmpty() || mode in state.workModeFilter || mode == "unknown") &&
+            // Matched keeps only roles with a skill or target-title tie.
+            // Roles with no overlap stay under Explore.
+            (allJobs || hasRoleTie(ranked)) &&
+                (state.workModeFilter.isEmpty() || mode in state.workModeFilter || mode == "unknown") &&
                 (
                     state.employmentTypeFilter.isEmpty() ||
                         state.employmentTypeFilter.any { it.equals(ranked.listing.employmentType, ignoreCase = true) }
@@ -781,13 +799,16 @@ private fun CompactJobCard(
             blockedBadgeText(ranked)?.let { reason ->
                 BlockedPill(badge = reason, modifier = Modifier.fillMaxWidth())
             }
+            // Only known facts are shown; an unclear or unknown state is not a pill.
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                EligibilityBadge(listing.eligibility)
-                SponsorshipBadge(listing.sponsorship)
-                SponsorLicenceBadge(listing.sponsorLicence)
-                RemoteScopeBadge(listing.remoteScope, region = null, countries = listing.remoteCountries)
+                if (listing.eligibility != EligibilityState.UNCLEAR) EligibilityBadge(listing.eligibility)
+                if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
+                if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
+                if (listing.remoteScope != RemoteScope.UNCLEAR) {
+                    RemoteScopeBadge(listing.remoteScope, region = null, countries = listing.remoteCountries)
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(

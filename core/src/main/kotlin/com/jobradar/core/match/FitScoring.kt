@@ -324,7 +324,10 @@ object FitScorer {
             seniorityNote = null
         }
 
-        val scored = parts.isNotEmpty()
+        // Skill evidence is required before any fit is claimed: seniority or
+        // experience alone is context, not a match.
+        val hasSkillEvidence = matches.any { it.link != SkillLink.NONE }
+        val scored = parts.isNotEmpty() && hasSkillEvidence
         val score = if (!scored) 0.0 else {
             val totalWeight = parts.sumOf { it.first }
             parts.sumOf { (weight, value) -> weight * value } / totalWeight
@@ -334,7 +337,8 @@ object FitScorer {
         // tier: a stated fact outranks a high skill score.
         val tier = when {
             mandatoryGaps.isNotEmpty() -> FitTier.SKILL_GAP
-            !scored -> FitTier.POSSIBLE_FIT
+            // Never "Strong fit" on seniority alone.
+            !hasSkillEvidence -> FitTier.POSSIBLE_FIT
             experienceMet == false -> FitTier.POSSIBLE_FIT
             score >= 0.85 -> FitTier.STRONG_FIT
             score >= 0.60 -> FitTier.GOOD_FIT
