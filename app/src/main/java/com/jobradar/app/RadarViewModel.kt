@@ -2385,6 +2385,37 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
             }
 
+            // Phase C: zero-backend deep search. The .json.gz shards only hold
+            // the newest rows; a typed query falls through to the full Hugging
+            // Face Parquet catalog when the Render backend is unreachable or
+            // not configured (no auth token and no profile).
+            val backendDisabled = state.apiAuthToken.isBlank() && state.profile == null
+            if (state.search.isNotBlank() && fetched.isEmpty() &&
+                (failureError != null || backendDisabled)
+            ) {
+                when (
+                    val hf = com.jobradar.app.data.DiscoveryClient.searchHuggingFaceCatalog(
+                        query = state.search,
+                        country = state.selectedCountry.takeIf {
+                            it.isNotBlank() && !it.equals("GLOBAL_REMOTE", ignoreCase = true)
+                        },
+                        offset = startOffset,
+                    )
+                ) {
+                    is com.jobradar.app.data.DiscoveryResult.Success -> {
+                        fetched = hf.listings
+                        fetchedHasMore = hf.hasMore
+                        fetchedTotal = hf.total
+                        if (fetched.isNotEmpty() && !append) {
+                            message = "Catalog search · ${fetched.size} listing(s)"
+                        }
+                    }
+                    is com.jobradar.app.data.DiscoveryResult.Failure -> {
+                        if (failureError == null) failureError = hf.error
+                    }
+                }
+            }
+
             withContext(Dispatchers.IO) {
                 if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
             }

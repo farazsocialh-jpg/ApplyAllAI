@@ -393,6 +393,111 @@ object DiscoveryClient {
         }
     }
 
+    /**
+     * Zero-backend deep search over the full Hugging Face Parquet catalog using
+     * the free hosted datasets-server. The `.json.gz` shards only hold the
+     * newest rows, so a typed query goes here to reach every indexed job.
+     */
+    suspend fun searchHuggingFaceCatalog(
+        query: String,
+        country: String? = null,
+        limit: Int = 50,
+        offset: Int = 0,
+    ): DiscoveryResult = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext DiscoveryResult.Success(emptyList(), hasMore = false, total = 0)
+        val encodedQ = URLEncoder.encode(q, "UTF-8")
+        val endpoint = buildString {
+            append("https://datasets-server.huggingface.co/search")
+            append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
+            append("&query=").append(encodedQ)
+            append("&offset=").append(offset.coerceAtLeast(0))
+            append("&length=").append(limit.coerceIn(1, 100))
+        }
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 15_000
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 hf-search")
+                setRequestProperty("Accept", "application/json")
+            }
+            if (connection.responseCode !in 200..299) {
+                return@withContext DiscoveryResult.Failure("HF catalog search returned ${connection.responseCode}")
+            }
+            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+            val root = Json.parseToJsonElement(body).jsonObject
+            val rows = (root["rows"] as? JsonArray).orEmpty()
+            val ccFilter = country?.trim()?.uppercase()?.takeIf { it.length == 2 }
+            val items = rows.mapNotNull { element ->
+                val row = ((element as? JsonObject)?.get("row") as? JsonObject) ?: return@mapNotNull null
+                val rowCountry = row.str("country").orEmpty().uppercase()
+                if (ccFilter != null && rowCountry.isNotBlank() && rowCountry != ccFilter) {
+                    return@mapNotNull null
+                }
+                val title = row.str("title") ?: return@mapNotNull null
+                val applyUrl = row.str("apply_url")
+                    ?: row.str("job_url")
+                    ?: row.str("canonical_url")
+                    ?: row.str("url")
+                    ?: return@mapNotNull null
+                val employer = row.str("company") ?: row.str("employer") ?: "Company"
+                val postedAt = row.str("posted_at")
+                val workMode = row.str("work_mode")
+                val remote = row.bool("remote")
+                    ?: (workMode.equals("remote", ignoreCase = true) || rowCountry == "GLOBAL_REMOTE")
+                val location = row.str("location")
+                    ?: row.str("location_text")
+                    ?: rowCountry.takeIf { it.isNotBlank() }
+                    ?: "Remote"
+                val scope = when {
+                    rowCountry == "GLOBAL_REMOTE" -> RemoteScope.WORLDWIDE
+                    rowCountry.length == 2 -> RemoteScope.COUNTRY
+                    else -> RemoteScope.UNCLEAR
+                }
+                Listing(
+                    id = row.str("job_id") ?: row.str("id") ?: applyUrl,
+                    title = title,
+                    employer = employer,
+                    location = location,
+                    remote = remote,
+                    workMode = if (remote) "remote" else "onsite",
+                    employmentType = row.str("employment_type")
+                        ?.let(::displayEmploymentType) ?: "Full-Time",
+                    salaryMin = row.num("salary_min")?.toInt(),
+                    salaryMax = row.num("salary_max")?.toInt(),
+                    description = row.str("description_text") ?: row.str("description")
+                        ?: "$title at $employer",
+                    skills = emptyList(),
+                    postedHoursAgo = hoursSince(postedAt) ?: 24.0,
+                    sourceTier = 2,
+                    sourceLabel = "hf_catalog",
+                    applyUrl = applyUrl,
+                    trust = TrustDraft(
+                        employer = EmployerLegitimacy.PROBABLE,
+                        listing = ListingAuthenticity.PLAUSIBLE,
+                        activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
+                        evidence = listOf("Full-catalog search via Hugging Face datasets-server"),
+                    ),
+                    postedAt = postedAt,
+                    closingAt = row.str("closing_date") ?: row.str("closing_at"),
+                    remoteScope = scope,
+                )
+            }
+            val total = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: rows.size
+            DiscoveryResult.Success(
+                items,
+                hasMore = offset + rows.size < total,
+                total = total,
+            )
+        } catch (e: Exception) {
+            DiscoveryResult.Failure(e.message ?: "HF catalog search failed")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     private fun parseGzipShard(gzBytes: ByteArray): List<Listing> {
         val body = GZIPInputStream(gzBytes.inputStream()).use { gz ->
             String(gz.readBytes(), Charsets.UTF_8)
@@ -830,4 +935,17 @@ object DiscoveryClient {
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.bool(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.let { primitive ->
+            if (primitive.isString) {
+                when (primitive.content.trim().lowercase()) {
+                    "true", "1", "yes" -> true
+                    "false", "0", "no" -> false
+                    else -> null
+                }
+            } else {
+                primitive.content.trim().toBooleanStrictOrNull()
+            }
+        }
 }
