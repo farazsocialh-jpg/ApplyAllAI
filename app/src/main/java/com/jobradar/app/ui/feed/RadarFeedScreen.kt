@@ -1,5 +1,12 @@
 package com.jobradar.app.ui.feed
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -66,6 +74,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.jobradar.app.FeedMode
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -87,7 +96,9 @@ import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.SkillLink
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -183,6 +194,44 @@ fun RadarFeedScreen(
             postedWithinDaysDraft = state.postedWithinDays
             minMatch = state.minMatchPercent
             closingSoonDraft = state.closingSoonOnly
+        }
+    }
+
+    // Coarse location: only asked while the country is still unknown, and only
+    // fills fields the CV/persona did not already provide.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun detectCoarseLocation() {
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                    val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                    val loc = providers
+                        .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+                        .firstOrNull()
+                    if (loc == null) return@runCatching null
+                    @Suppress("DEPRECATION")
+                    val address = Geocoder(context, Locale.getDefault())
+                        .getFromLocation(loc.latitude, loc.longitude, 1)
+                        ?.firstOrNull()
+                    if (address == null) null
+                    else address.countryCode.orEmpty() to (address.locality ?: address.subAdminArea).orEmpty()
+                }.getOrNull()
+            }
+            resolved?.let { (cc, city) -> vm.applyDetectedLocation(cc, city) }
+        }
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) detectCoarseLocation() }
+    LaunchedEffect(Unit) {
+        if (state.selectedCountry.isBlank()) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) detectCoarseLocation() else locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
     }
 

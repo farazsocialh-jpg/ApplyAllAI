@@ -274,10 +274,11 @@ object DiscoveryClient {
         roleText: String,
         allJobs: Boolean = false,
         cacheDir: java.io.File? = null,
+        page: Int = 0,
     ): EdgeShardResult = withContext(Dispatchers.IO) {
         val rawCountry = country?.trim().orEmpty()
         val cc = when {
-            rawCountry.isEmpty() -> "GLOBAL_REMOTE"
+            rawCountry.isEmpty() || rawCountry.equals("GLOBAL_REMOTE", ignoreCase = true) -> "GLOBAL_REMOTE"
             rawCountry.length == 2 && rawCountry.all { it.isLetter() } -> rawCountry.uppercase()
             else -> when (rawCountry.lowercase()) {
                 "qatar", "doha" -> "QA"
@@ -311,13 +312,13 @@ object DiscoveryClient {
             else -> "all"
         }
 
+        fun pageFile(cat: String) = if (page <= 0) "$cat.json.gz" else "${cat}_p${page}.json.gz"
+        // Strict shard isolation: a country feed never mixes in GLOBAL_REMOTE,
+        // and the remote feed never reaches into a country shard.
         val candidates = buildList {
-            add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/$category.json.gz")
+            add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/${pageFile(category)}")
             if (category != "all") {
-                add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/all.json.gz")
-            }
-            if (cc != "GLOBAL_REMOTE") {
-                add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/GLOBAL_REMOTE/$category.json.gz")
+                add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/${pageFile("all")}")
             }
         }
 

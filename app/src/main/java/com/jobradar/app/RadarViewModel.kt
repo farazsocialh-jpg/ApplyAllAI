@@ -988,6 +988,25 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         return map.firstOrNull { (k, _) -> Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(low) }?.second
     }
 
+    private fun inferCityName(location: String): String {
+        val low = location.trim().lowercase()
+        if (low.isEmpty()) return ""
+        val map = listOf(
+            "doha" to "Doha", "al wakrah" to "Al Wakrah", "lusail" to "Lusail",
+            "dubai" to "Dubai", "abu dhabi" to "Abu Dhabi", "sharjah" to "Sharjah",
+            "riyadh" to "Riyadh", "jeddah" to "Jeddah", "manama" to "Manama",
+            "kuwait city" to "Kuwait City", "muscat" to "Muscat",
+            "rawalpindi" to "Rawalpindi", "islamabad" to "Islamabad", "lahore" to "Lahore", "karachi" to "Karachi",
+            "bangalore" to "Bangalore", "mumbai" to "Mumbai", "delhi" to "Delhi",
+            "london" to "London", "manchester" to "Manchester",
+            "berlin" to "Berlin", "munich" to "Munich", "frankfurt" to "Frankfurt",
+            "amsterdam" to "Amsterdam", "paris" to "Paris", "dublin" to "Dublin",
+            "new york" to "New York", "san francisco" to "San Francisco",
+            "toronto" to "Toronto", "singapore" to "Singapore", "sydney" to "Sydney",
+        )
+        return map.firstOrNull { (k, _) -> Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(low) }?.second ?: ""
+    }
+
     private val SKILL_LOCATION_WORDS = Regex(
         "(?i)\\b(sql|power\\s*bi|python|etl|elt|cloud|azure|aws|gcp|spark|tableau|excel|bi|analytics|engineering|data)\\b",
     )
@@ -1295,6 +1314,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         refreshLiveFeed()
     }
 
+    /**
+     * Adopt a coarse location resolved on-device. Never overwrites a country or
+     * city the user already picked; an unchanged detection is a no-op.
+     */
+    fun applyDetectedLocation(countryIso: String, city: String) {
+        val cc = countryIso.trim().uppercase()
+        val c = city.trim()
+        if (cc.isBlank() && c.isBlank()) return
+        val changed = (cc.isNotBlank() && state.selectedCountry.isBlank()) ||
+            (c.isNotBlank() && state.selectedCity.isBlank())
+        if (!changed) return
+        update { cur ->
+            refreshFeed(
+                cur.copy(
+                    selectedCountry = cur.selectedCountry.ifBlank { cc },
+                    selectedCity = cur.selectedCity.ifBlank { c },
+                ),
+            )
+        }
+        refreshLiveFeed(false)
+    }
+
     // ---------------------------------------------------------------------- feed
 
     override fun refreshFeedPublic(current: RadarUiState): RadarUiState = refreshFeed(current)
@@ -1313,6 +1354,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             search = current.search,
             filter = current.filter,
             showPlausible = current.plausibleOptIn,
+            preferredCity = current.selectedCity.ifBlank {
+                inferCityName(profile.location.ifBlank { current.activePersona.location })
+            },
+            exploreMode = current.allJobsMode || current.jobBrowseMode == JobBrowseMode.ALL_JOBS,
         )
         return current.copy(feed = feed, focusIndex = 0)
     }
@@ -2213,20 +2258,31 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     /** One pull of the live feed. The startup gate awaits this directly. */
     internal suspend fun performLiveFeed(append: Boolean = false) {
         if (append && !state.hasMoreJobs) return
+        val remoteOnly = "remote" in state.workModeFilter && state.selectedCountry.isBlank()
+        val shardCountry = if (remoteOnly) "GLOBAL_REMOTE" else state.selectedCountry.takeIf { it.isNotBlank() }
         // Hydrate from the HF edge shard first so the feed is never blocked on Render.
         if (!append) {
             val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
             val roleHint = state.activePersona.targetTitles.joinToString(" ")
             when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
                 preferences = preferences,
-                country = state.selectedCountry.takeIf { it.isNotBlank() },
+                country = shardCountry,
                 roleText = roleHint,
-                allJobs = allJobs,
+                // Explore widens geography, not relevance: keep the role hint
+                // driving the category shard unless there is no hint at all.
+                allJobs = allJobs && roleHint.isBlank(),
                 cacheDir = getApplication<Application>().cacheDir,
             )) {
                 is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
                     withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
-                    update { refreshFeed(it.copy(liveListings = shard.listings)) }
+                    update { cur ->
+                        val merged = if (cur.search.isBlank()) {
+                            (shard.listings + cur.liveListings).distinctBy { listing -> listing.id }
+                        } else {
+                            shard.listings
+                        }
+                        refreshFeed(cur.copy(liveListings = merged))
+                    }
                 }
                 else -> Unit
             }
@@ -2243,9 +2299,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
                     val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
                         preferences = preferences,
-                        country = state.selectedCountry.takeIf { it.isNotBlank() },
+                        country = shardCountry,
                         roleText = roleHint,
-                        allJobs = allJobs,
+                        allJobs = allJobs && roleHint.isBlank(),
                         cacheDir = getApplication<Application>().cacheDir,
                     )
                     if (shard is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated && shard.listings.isNotEmpty()) {

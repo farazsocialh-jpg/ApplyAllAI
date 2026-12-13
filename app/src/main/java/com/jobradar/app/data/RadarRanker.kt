@@ -30,6 +30,8 @@ object RadarRanker {
         search: String,
         filter: FeedFilter,
         showPlausible: Boolean,
+        preferredCity: String = "",
+        exploreMode: Boolean = false,
     ): List<RankedListing> {
         val query = search.trim().lowercase()
 
@@ -141,6 +143,14 @@ object RadarRanker {
                 jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
             )
 
+            // Explore widens geography, not relevance: drop postings with no
+            // overlap at all when the user is not searching by text.
+            if (exploreMode && query.isEmpty() &&
+                !(fit.score > 0 || fit.matchedSkills.isNotEmpty() || listing.skills.isEmpty())
+            ) {
+                return@mapNotNull null
+            }
+
             val jobTokens = MinHash.tokens("${listing.title} ${listing.description}").toSet()
             val rerank = MatchScorer.localRerankProxy(
                 targetTitles = persona.targetTitles,
@@ -191,11 +201,43 @@ object RadarRanker {
             }
             if (matchesFilter) ranked else null
         }.sortedWith(
-            // The displayed value and the order are the same number, so a card
-            // can never show a higher score above a lower one.
-            FitRanking.byScore<RankedListing> { it.fit }
+            // City proximity first, then the displayed fit score, then a stable id.
+            compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
+                .then(FitRanking.byScore<RankedListing> { it.fit })
                 .thenBy { it.listing.id },
         )
+    }
+
+    private val CITY_COORDS: Map<String, Pair<Double, Double>> = mapOf(
+        "doha" to (25.2854 to 51.5310), "al wakrah" to (25.1715 to 51.6034), "lusail" to (25.4195 to 51.4906),
+        "dubai" to (25.2048 to 55.2708), "abu dhabi" to (24.4539 to 54.3773), "sharjah" to (25.3463 to 55.4209),
+        "riyadh" to (24.7136 to 46.6753), "jeddah" to (21.4858 to 39.1925), "manama" to (26.2285 to 50.5860),
+        "kuwait city" to (29.3759 to 47.9774), "muscat" to (23.5880 to 58.3829),
+        "rawalpindi" to (33.5651 to 73.0169), "islamabad" to (33.6844 to 73.0479),
+        "lahore" to (31.5204 to 74.3587), "karachi" to (24.8607 to 67.0011),
+        "bangalore" to (12.9716 to 77.5946), "mumbai" to (19.0760 to 72.8777), "delhi" to (28.7041 to 77.1025),
+        "london" to (51.5072 to -0.1276), "manchester" to (53.4808 to -2.2426),
+        "berlin" to (52.5200 to 13.4050), "munich" to (48.1351 to 11.5820), "frankfurt" to (50.1109 to 8.6821),
+        "amsterdam" to (52.3676 to 4.9041), "paris" to (48.8566 to 2.3522), "dublin" to (53.3498 to -6.2603),
+        "new york" to (40.7128 to -74.0060), "san francisco" to (37.7749 to -122.4194),
+        "toronto" to (43.6532 to -79.3832), "singapore" to (1.3521 to 103.8198), "sydney" to (-33.8688 to 151.2093),
+    )
+
+    private fun cityDistanceKm(preferredCity: String, jobLocation: String): Double {
+        val target = preferredCity.trim().lowercase()
+        if (target.isEmpty()) return 0.0
+        val jobLoc = jobLocation.trim().lowercase()
+        if (jobLoc.contains(target)) return 0.0
+        val (lat1, lon1) = CITY_COORDS[target] ?: return 100_000.0
+        val matched = CITY_COORDS.entries.firstOrNull { (name, _) -> jobLoc.contains(name) }?.value
+            ?: return 50_000.0
+        val (lat2, lon2) = matched
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+            kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+            kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+        return 6371.0 * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
     }
 
     private fun yearsOfExperience(profile: Profile): Int? {
