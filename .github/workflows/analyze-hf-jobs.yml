@@ -16,6 +16,8 @@ jobs:
       - run: pip install -r requirements.txt
       - name: Run DuckDB aggregation
         run: python scripts/analyze_hf_jobs.py | tee analysis_output.txt
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
           name: hf-jobs-analysis
