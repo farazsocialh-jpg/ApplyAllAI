@@ -100,6 +100,69 @@ def main():
         print(f"Query failed: {exc}", file=sys.stderr)
         traceback.print_exc()
 
+    print("\n=== DUPLICATES BY job_id ===")
+    try:
+        df = con.execute(f"""
+            SELECT COUNT(*) AS total_rows,
+                   COUNT(DISTINCT job_id) AS distinct_job_ids,
+                   COUNT(*) - COUNT(DISTINCT job_id) AS extra_rows
+            FROM {src}
+        """, params).fetchdf()
+        print(df.to_string(index=False))
+        df2 = con.execute(f"""
+            SELECT job_id, COUNT(*) AS n
+            FROM {src}
+            GROUP BY job_id
+            HAVING COUNT(*) > 1
+            ORDER BY n DESC, job_id
+            LIMIT 20
+        """, params).fetchdf()
+        print("\nTop duplicate job_ids:")
+        print(df2.to_string(index=False))
+    except Exception as exc:
+        print(f"Query failed: {exc}", file=sys.stderr)
+        traceback.print_exc()
+
+    print("\n=== DUPLICATES BY canonical key (company|title|country) ===")
+    try:
+        df = con.execute(f"""
+            WITH base AS (
+                SELECT lower(trim(coalesce(company, ''))) || '|' ||
+                       lower(trim(coalesce(title, ''))) || '|' ||
+                       lower(trim(coalesce(country, ''))) AS ckey
+                FROM {src}
+            ),
+            grouped AS (
+                SELECT ckey, COUNT(*) AS cnt FROM base GROUP BY ckey
+            )
+            SELECT
+                (SELECT COUNT(*) FROM base) AS total_rows,
+                (SELECT COUNT(DISTINCT ckey) FROM base) AS distinct_keys,
+                (SELECT COUNT(*) FROM base) - (SELECT COUNT(DISTINCT ckey) FROM base) AS extra_rows,
+                (SELECT COUNT(*) FROM grouped WHERE cnt > 1) AS dup_groups
+        """, params).fetchdf()
+        print(df.to_string(index=False))
+        df2 = con.execute(f"""
+            WITH base AS (
+                SELECT lower(trim(coalesce(company, ''))) || '|' ||
+                       lower(trim(coalesce(title, ''))) || '|' ||
+                       lower(trim(coalesce(country, ''))) AS ckey,
+                       company, title, country
+                FROM {src}
+            )
+            SELECT company, title, country, COUNT(*) AS n
+            FROM base
+            GROUP BY company, title, country
+            HAVING COUNT(*) > 1
+            ORDER BY n DESC, company, title
+            LIMIT 20
+        """, params).fetchdf()
+        print("\nTop duplicate canonical keys:")
+        print(df2.to_string(index=False))
+    except Exception as exc:
+        print(f"Query failed: {exc}", file=sys.stderr)
+        traceback.print_exc()
+
 
 if __name__ == "__main__":
     main()
