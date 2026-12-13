@@ -24,6 +24,8 @@ data class Persona(
     val exclusions: List<String> = emptyList(),
     /** ISO 4217 code for [salaryFloor]; null means the currency is unstated. */
     val salaryCurrency: String? = null,
+    /** Default ISO country codes for the location filter, most preferred first. */
+    val preferredCountries: List<String> = emptyList(),
 )
 
 data class Listing(

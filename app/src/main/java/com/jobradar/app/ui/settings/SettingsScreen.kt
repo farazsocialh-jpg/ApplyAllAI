@@ -100,6 +100,9 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var holdsLicense by remember(state.profile) { mutableStateOf(state.profile?.holdsLicense ?: false) }
     var holdsClearance by remember(state.profile) { mutableStateOf(state.profile?.holdsClearance ?: false) }
     var salaryCurrency by remember(state.activePersona) { mutableStateOf(state.activePersona.salaryCurrency ?: "") }
+    var preferredCountriesText by remember(state.activePersona) {
+        mutableStateOf(state.activePersona.preferredCountries.joinToString(", "))
+    }
     val onboarding = state.onboarding
     val activity = LocalContext.current as? android.app.Activity
     val context = LocalContext.current
@@ -281,6 +284,32 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                             val titles = state.activePersona.targetTitles
                             vm.saveMasterProfile(profile, titles)
                         }) { Text("Save currency") }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    OutlinedTextField(
+                        value = preferredCountriesText,
+                        onValueChange = { preferredCountriesText = it },
+                        label = { Text("Preferred countries (ISO codes, comma separated)") },
+                        supportingText = {
+                            Text("The first country is used when no location filter is set.")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            val countries = preferredCountriesText.split(",")
+                                .map { it.trim().uppercase() }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                            vm.setPreferredCountries(countries)
+                            val profile = state.profile ?: return@TextButton
+                            val titles = state.activePersona.targetTitles
+                            vm.saveMasterProfile(
+                                profile.copy(persona = profile.persona.copy(preferredCountries = countries)),
+                                titles,
+                            )
+                        }) { Text("Save countries") }
                     }
                 }
 

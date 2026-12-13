@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
+import os
 import re
 import socket
 import threading
@@ -229,6 +231,106 @@ class SlidingWindowRateLimiter:
     def reset(self) -> None:
         with self._lock:
             self._events.clear()
+
+
+def _redis_from_env() -> Any | None:
+    """A Redis client when ``REDIS_URL`` is set and importable, else None."""
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return None
+    try:
+        import redis  # type: ignore[import-not-found]  # lazy, optional
+
+        return redis.Redis.from_url(url, decode_responses=True)
+    except Exception:  # noqa: BLE001 - Redis is optional
+        return None
+
+
+class RedisSlidingWindowRateLimiter:
+    """Per-key fixed-window limiter shared by every worker through Redis.
+
+    ``check`` keeps the ``(allowed, retry_after_seconds)`` contract of
+    :class:`SlidingWindowRateLimiter`.  Each window is its own key, so no
+    cleanup step is needed.  When Redis is unset, unreachable or errors the
+    call falls back to the in-process limiter (correct for a single worker).
+    """
+
+    def __init__(self, client: Any | None = None) -> None:
+        self._client = client
+        self._local = SlidingWindowRateLimiter()
+
+    def check(self, key: str, *, limit: int, window_seconds: float) -> tuple[bool, float]:
+        if limit <= 0:
+            return True, 0.0
+        if self._client is None:
+            return self._local.check(key, limit=limit, window_seconds=window_seconds)
+        try:
+            window = max(1, int(window_seconds))
+            now = time.time()
+            index = int(now // window)
+            bucket = f"rl:{key}:{index}"
+            count = int(self._client.incr(bucket))
+            if count == 1:
+                self._client.expire(bucket, window + 1)
+            if count <= limit:
+                return True, 0.0
+            return False, max(0.0, (index + 1) * window - now)
+        except Exception:  # noqa: BLE001 - never fail open on a Redis hiccup
+            return self._local.check(key, limit=limit, window_seconds=window_seconds)
+
+    def reset(self) -> None:
+        self._local.reset()
+
+
+def build_rate_limiter() -> RedisSlidingWindowRateLimiter:
+    """Limiter backed by Redis when ``REDIS_URL`` is set."""
+    return RedisSlidingWindowRateLimiter(_redis_from_env())
+
+
+class SharedKeyValue:
+    """Small JSON key/value store on Redis with an in-process fallback.
+
+    Replaces per-process dicts (profile ETags, deletion progress) so every
+    worker sees the same value.  A Redis error degrades to the local dict
+    instead of failing the request.
+    """
+
+    def __init__(self, prefix: str, client: Any | None = None) -> None:
+        self._prefix = prefix
+        self._client = client
+        self._local: dict[str, str] = {}
+
+    def get(self, key: str) -> Any | None:
+        storage_key = self._prefix + key
+        raw: str | None = None
+        if self._client is not None:
+            try:
+                raw = self._client.get(storage_key)
+            except Exception:  # noqa: BLE001 - fall back to local state
+                raw = None
+        if raw is None:
+            raw = self._local.get(storage_key)
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+
+    def set(self, key: str, value: Any) -> None:
+        storage_key = self._prefix + key
+        raw = json.dumps(value)
+        self._local[storage_key] = raw
+        if self._client is not None:
+            try:
+                self._client.set(storage_key, raw)
+            except Exception:  # noqa: BLE001 - local copy still answers
+                pass
+
+
+def build_shared_kv(prefix: str) -> SharedKeyValue:
+    """Shared store backed by Redis when ``REDIS_URL`` is set."""
+    return SharedKeyValue(prefix, _redis_from_env())
 
 
 # ---------------------------------------------------------------------------

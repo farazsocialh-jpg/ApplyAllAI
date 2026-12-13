@@ -210,15 +210,27 @@ export default {
       const stmt = env.DB.prepare(
         "INSERT OR IGNORE INTO outbox_events (id, user_id, event_type, job_id, payload_json) VALUES (?, ?, ?, ?, ?)"
       );
-      const list = events || [];
+      const list = Array.isArray(events) ? events : [];
+      // Acknowledge the deterministic ids the client sent (OutboxSyncWorker
+      // parses {"acked_ids": [...]}).  A missing id is generated and acked so
+      // the event is never replayed forever.
+      const ackedIds: string[] = [];
       if (list.length > 0) {
         await env.DB.batch(
-          list.map((e: any) =>
-            stmt.bind(e.id || crypto.randomUUID(), userId, e.type, e.job_id, JSON.stringify(e.payload || {}))
-          )
+          list.map((e: any) => {
+            const eventId = String(e.event_id || e.id || crypto.randomUUID());
+            ackedIds.push(eventId);
+            return stmt.bind(
+              eventId,
+              userId,
+              String(e.type || e.event_type || "unknown"),
+              String(e.job_id || e.jobId || ""),
+              JSON.stringify(e.payload || {})
+            );
+          })
         );
       }
-      return json(env, req, { synced: list.length });
+      return json(env, req, { acked_ids: ackedIds, synced: ackedIds.length });
     }
 
     if (url.pathname === "/api/v1/profiles" && (req.method === "GET" || req.method === "PUT")) {

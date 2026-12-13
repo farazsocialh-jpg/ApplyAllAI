@@ -2,18 +2,23 @@
 
 ## In-memory state (P2-7)
 
-The following state is process-local and is **not** shared across workers:
+When `REDIS_URL` is set, these are shared across workers:
 
-- `SlidingWindowRateLimiter` (`main.py:rate_limiter`) and the 30 req/min limit.
+- `rate_limiter` (`main.py`) — one fixed window per caller, so the 30 req/min
+  limit is global.
+- `_CURRENT_PROFILE_ETAG` and `_DELETION_STATUS` — `SharedKeyValue` on Redis.
+
+These remain process-local:
+
 - `IdempotencyStore` (`main.py:idempotency_store`).
-- `_CURRENT_PROFILE_ETAG` and `_DELETION_STATUS`.
 - `LoginThrottle` (`auth_store.login_throttle`).
 
-Deploy as a **single uvicorn worker** (`--workers 1`) unless these are moved to
-Redis/Postgres. The `AuthStore`/`TenantStore` factories already select the
-Postgres-backed implementations when `DATABASE_URL` is set, so user accounts,
-revoked tokens, feeds and outbox rows survive restarts. Rate limits,
-idempotency keys and profile ETags do not.
+Without `REDIS_URL` every store falls back to process memory, so deploy as a
+**single uvicorn worker** (`--workers 1`) in that case. The
+`AuthStore`/`TenantStore` factories select the Postgres-backed implementations
+when `DATABASE_URL` is set, so user accounts, revoked tokens, feeds and outbox
+rows survive restarts. Idempotency keys and login throttles are still per
+process.
 
 ## Secrets and configuration
 

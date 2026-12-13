@@ -1305,6 +1305,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setWorkModeFilter(mode: String?) = screens.feed.setWorkModeFilter(mode)
     fun setEmploymentTypeFilter(types: Set<String>?) = screens.feed.setEmploymentTypeFilter(types)
     fun setSalaryCurrency(currency: String) = screens.feed.setSalaryCurrency(currency)
+    fun setPreferredCountries(countries: List<String>) =
+        screens.feed.setPreferredCountries(countries)
 
     fun setAllJobsMode(enabled: Boolean) = screens.feed.setAllJobsMode(enabled)
     fun setAllJobs(enabled: Boolean) = screens.feed.setAllJobs(enabled)
@@ -2254,7 +2256,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     roles = if (allJobs) emptyList() else snapshot.activePersona.targetTitles,
                     skills = if (allJobs) emptyList() else snapshot.profile?.skills.orEmpty(),
                     location = if (allJobs) null else snapshot.activePersona.location.takeIf { it.isNotBlank() },
-                    country = snapshot.selectedCountry.takeIf { it.isNotBlank() },
+                    country = snapshot.selectedCountry.takeIf { it.isNotBlank() }
+                        ?: snapshot.activePersona.preferredCountries.firstOrNull(),
                     city = snapshot.selectedCity.takeIf { it.isNotBlank() },
                     workModes = workModes,
                     employmentTypes = employmentTypes,

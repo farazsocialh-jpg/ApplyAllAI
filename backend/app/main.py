@@ -30,9 +30,10 @@ from .db import TenantStore, create_tenant_store
 from .http_helpers import (
     FileValidationError,
     IdempotencyStore,
-    SlidingWindowRateLimiter,
     SSRFError,
     assert_public_url,
+    build_rate_limiter,
+    build_shared_kv,
     check_optimistic_concurrency,
     compute_etag,
     etag_weak_match,
@@ -72,10 +73,10 @@ parser = CvEnsembleParser()
 auth_store = create_auth_store()
 tenant_store = create_tenant_store()
 
-# In-memory ETag bookkeeping for the single current profile version, scoped by
-# authenticated caller so concurrent tenants never collide on If-Match.  In a
-# multi-worker deployment back this with Redis / a version column in Postgres.
-_CURRENT_PROFILE_ETAG: dict[str, str] = {}
+# ETag bookkeeping for the single current profile version, scoped by
+# authenticated caller so concurrent tenants never collide on If-Match.  Backed
+# by Redis when REDIS_URL is set, so every worker agrees; local dict otherwise.
+_CURRENT_PROFILE_ETAG = build_shared_kv("applyall:profile_etag:")
 _PROFILE_SCOPE_PREFIX = "profile:current:"
 
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -102,7 +103,7 @@ def _v24_deps() -> api_v24.V24Deps:
     return _V24_DEPS
 
 
-rate_limiter = SlidingWindowRateLimiter()
+rate_limiter = build_rate_limiter()
 _RATE_LIMIT_REQUESTS = 30
 _RATE_LIMIT_WINDOW_SECONDS = 60.0
 _ETAG_JSON = dict(sort_keys=True, separators=(",", ":"))
@@ -127,9 +128,9 @@ _PREFERENCE_TYPES: dict[str, type] = {
     "timezone": str,
 }
 
-#: Privacy deletion progress, keyed by opaque caller scope.  In-memory for the
-#: single-process deployment; move to Redis/Postgres for multi-worker setups.
-_DELETION_STATUS: dict[str, dict[str, Any]] = {}
+#: Privacy deletion progress, keyed by opaque caller scope.  Redis-backed when
+#: REDIS_URL is set so a follow-up request can hit any worker.
+_DELETION_STATUS = build_shared_kv("applyall:deletion:")
 
 
 def _caller_user_id(caller: str) -> str | None:
@@ -625,7 +626,7 @@ def create_app() -> Any:
             if_match = request.headers.get("if-match")
             if current and if_match and not check_optimistic_concurrency(if_match, current):
                 raise HTTPException(status_code=412, detail="profile version conflict")
-            _CURRENT_PROFILE_ETAG[profile_scope] = etag
+            _CURRENT_PROFILE_ETAG.set(profile_scope, etag)
 
         logger.info(
             "profile_import",
@@ -784,7 +785,7 @@ def create_app() -> Any:
             "account_deleted": account_deleted,
             "crypto_shredded": crypto_shredded,
         }
-        _DELETION_STATUS[scope] = status
+        _DELETION_STATUS.set(scope, status)
         return status
 
     @app.get("/api/v1/privacy/deletion-status")
