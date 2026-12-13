@@ -21,6 +21,7 @@ import concurrent.futures
 import gc
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, Mapping
@@ -64,7 +65,32 @@ INDEX_QUERY_LIMIT = 200
 #: query that buffers its own parquet pages, so two is the safe ceiling for a
 #: 512 MB box; the loop stops early once enough rows are collected.
 HF_MAX_PARTITION_SCANS = 2
-HF_CATEGORIES = ("it_software", "data_ai", "operations_ngo", "general")
+HF_CATEGORIES = (
+    "it_software",
+    "data_ai",
+    "healthcare",
+    "finance",
+    "design",
+    "sales_marketing",
+    "trades_manual",
+    "operations_ngo",
+    "general",
+)
+_COUNTRY_NAME_ISO = {
+    "united states": "US", "usa": "US", "united kingdom": "GB", "uk": "GB",
+    "canada": "CA", "australia": "AU", "india": "IN", "germany": "DE",
+    "france": "FR", "spain": "ES", "italy": "IT", "netherlands": "NL",
+    "singapore": "SG", "qatar": "QA", "united arab emirates": "AE", "uae": "AE",
+    "saudi arabia": "SA", "bahrain": "BH", "kuwait": "KW", "oman": "OM",
+    "pakistan": "PK", "remote": "GLOBAL_REMOTE", "worldwide": "GLOBAL_REMOTE",
+}
+
+
+def _normalize_hf_country(value: str) -> str:
+    v = (value or "").strip()
+    if len(v) == 2 and v.isalpha():
+        return v.upper()
+    return _COUNTRY_NAME_ISO.get(v.lower(), v.upper())
 #: Only these indexed columns are read; never ``SELECT *`` from the parquet.
 HF_INDEX_COLUMNS = (
     "job_id",
@@ -540,24 +566,36 @@ def search_jobs(
             wanted_text = " ".join(
                 [*(request.roles or []), request.query or "", *(request.skills or [])]
             ).lower()
-            data_terms = ("data", "analytics", "bi", "ml", "business intelligence", "sql", "warehouse", "etl")
-            base_cats = list(HF_CATEGORIES)
-            if any(term in wanted_text for term in data_terms):
-                base_cats = ["data_ai"] + [c for c in base_cats if c != "data_ai"]
+            cat_rules = [
+                (r"\b(data|analytics|bi|ml|machine learning|artificial intelligence|business intelligence|sql|warehouse|etl)\b", "data_ai"),
+                (r"\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist|therapist)\b", "healthcare"),
+                (r"\b(accountant|finance|financial|banker|auditor|tax|payroll|treasury|controller)\b", "finance"),
+                (r"\b(designer|ux|ui|graphic|product design|illustrator|art director)\b", "design"),
+                (r"\b(sales|marketing|growth|account executive|business development|seo|content|brand)\b", "sales_marketing"),
+                (r"\b(electrician|plumber|carpenter|mechanic|welder|technician|maintenance)\b", "trades_manual"),
+                (r"\b(operations|project coordinator|logistics|supply chain|humanitarian|ngo|program officer)\b", "operations_ngo"),
+            ]
+            primary_cat = "it_software"
+            for pat, cat in cat_rules:
+                if re.search(pat, wanted_text):
+                    primary_cat = cat
+                    break
+            base_cats = [primary_cat] + [c for c in HF_CATEGORIES if c != primary_cat]
 
             if request.country:
-                cc = request.country.upper()
+                cc = _normalize_hf_country(request.country)
                 partitions = [(cc, base_cats[0]), ("GLOBAL_REMOTE", base_cats[0])]
             else:
                 partitions = [("GLOBAL_REMOTE", cat) for cat in base_cats[:2]]
 
-            per_partition_limit = max(5, MIN_LOCAL_MATCHES // len(partitions))
+            role_query = index_query or next((r.strip() for r in (request.roles or []) if r and r.strip()), None)
+            per_partition_limit = max(15, request.limit // max(1, len(partitions)))
             collected: list[NormalizedJob] = []
             for country, category in partitions[:HF_MAX_PARTITION_SCANS]:
                 try:
                     rows = search_hf_partitions(
                         [(country, category)],
-                        query=index_query or None,
+                        query=role_query,
                         remote_only=remote_only,
                         limit=per_partition_limit,
                     )

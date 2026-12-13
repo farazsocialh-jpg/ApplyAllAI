@@ -20,14 +20,30 @@ REGIONS_PATH = ROOT / "data" / "regions.json"
 SLUGS_PATH = ROOT / "data" / "company_slugs.json"
 
 COUNTRY_NAME_TO_ISO = {
-    "united states": "US", "usa": "US", "united kingdom": "GB", "uk": "GB",
-    "canada": "CA", "australia": "AU", "india": "IN", "germany": "DE",
-    "france": "FR", "spain": "ES", "italy": "IT", "netherlands": "NL",
-    "brazil": "BR", "mexico": "MX", "japan": "JP", "china": "CN",
-    "singapore": "SG", "united arab emirates": "AE", "saudi arabia": "SA",
-    "south africa": "ZA", "nigeria": "NG", "kenya": "KE", "egypt": "EG",
+    "united states": "US", "usa": "US", "u.s.": "US", "united kingdom": "GB", "uk": "GB",
+    "canada": "CA", "australia": "AU", "india": "IN", "germany": "DE", "austria": "AT",
+    "switzerland": "CH", "france": "FR", "spain": "ES", "italy": "IT", "netherlands": "NL",
+    "belgium": "BE", "ireland": "IE", "poland": "PL", "portugal": "PT", "sweden": "SE",
+    "norway": "NO", "denmark": "DK", "finland": "FI", "brazil": "BR", "mexico": "MX",
+    "japan": "JP", "china": "CN", "singapore": "SG", "south korea": "KR",
+    "qatar": "QA", "doha": "QA",
+    "united arab emirates": "AE", "uae": "AE", "dubai": "AE", "abu dhabi": "AE",
+    "saudi arabia": "SA", "ksa": "SA", "riyadh": "SA", "jeddah": "SA",
+    "bahrain": "BH", "manama": "BH", "kuwait": "KW", "oman": "OM", "muscat": "OM",
+    "jordan": "JO", "pakistan": "PK", "islamabad": "PK", "lahore": "PK", "karachi": "PK",
+    "south africa": "ZA", "nigeria": "NG", "kenya": "KE", "egypt": "EG", "turkey": "TR",
     "remote": "GLOBAL_REMOTE", "anywhere": "GLOBAL_REMOTE", "worldwide": "GLOBAL_REMOTE",
 }
+
+
+def infer_country_from_location(location):
+    if not location:
+        return None
+    low = str(location).lower()
+    for name, iso in sorted(COUNTRY_NAME_TO_ISO.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(name)}\b", low):
+            return iso
+    return None
 
 
 def normalize_country(value):
@@ -35,13 +51,14 @@ def normalize_country(value):
         return None
     if isinstance(value, str):
         v = value.strip()
+        if not v:
+            return None
         if len(v) == 2 and v.isalpha():
             return v.upper()
         low = v.lower()
         if low in COUNTRY_NAME_TO_ISO:
             return COUNTRY_NAME_TO_ISO[low]
-        # try country name mapping via common
-        return COUNTRY_NAME_TO_ISO.get(low, v.upper()[:2] if v else None)
+        return infer_country_from_location(v)
     if isinstance(value, dict):
         for key in ("iso", "code", "country_code", "alpha2", "iso2"):
             if value.get(key):
@@ -640,10 +657,13 @@ async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3):
         except Exception as e:
             print(f"[portals] {e}")
 
-    # normalize country None -> GLOBAL_REMOTE for remote-ish? keep None -> UNKNOWN later
     for r in out:
         if not r.get("country"):
-            r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
+            inferred = infer_country_from_location(r.get("location"))
+            if inferred:
+                r["country"] = inferred
+            else:
+                r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
     return out
 
 

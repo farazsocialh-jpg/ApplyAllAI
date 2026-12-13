@@ -250,7 +250,7 @@ def main():
         SELECT * FROM deduped
         WHERE NOT (
             (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
-            OR (closing_date IS NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+            OR (closing_date IS NULL AND posted_at IS NOT NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
         )
         """
     )
@@ -324,7 +324,7 @@ def main():
             """
             DELETE FROM merged_index_dedup
             WHERE (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
-               OR (closing_date IS NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+               OR (closing_date IS NULL AND posted_at IS NOT NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
             """
         )
 
@@ -378,7 +378,7 @@ def main():
             """
         )
 
-        # active_with_desc for edge shards
+        # active_with_desc for this (country, category) edge shard
         con.execute(
             """
             CREATE OR REPLACE TABLE active_with_desc AS
@@ -388,14 +388,11 @@ def main():
             """
         )
 
-        # Edge shards for instant Android CDN hydration
+        # Edge shard for this (country, category); country-level "all.json.gz" is
+        # built below after all categories for the country are materialized.
         write_edge_shard(
             con, country=country, category=category, out_root=out_root,
             where_sql="country = ? AND category = ?", params=[country, category],
-        )
-        write_edge_shard(
-            con, country=country, category="all", out_root=out_root,
-            where_sql="country = ?", params=[country],
         )
 
         con.execute(
@@ -407,6 +404,29 @@ def main():
             """,
             [str(desc_path)],
         )
+
+    # Build country-wide "all.json.gz" shards from the union of all categories per country
+    countries_written = sorted({c for (c, _cat) in partitions})
+    for cc in countries_written:
+        idx_glob = str(out_root / cc / "*" / "index.parquet")
+        desc_glob = str(out_root / cc / "*" / "descriptions.parquet")
+        try:
+            con.execute(
+                """
+                CREATE OR REPLACE TABLE active_with_desc AS
+                SELECT i.*, d.description_text
+                FROM read_parquet(?, union_by_name=true) i
+                LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                """,
+                [idx_glob, desc_glob],
+            )
+            write_edge_shard(
+                con, country=cc, category="all", out_root=out_root,
+                where_sql="country = ?", params=[cc],
+            )
+        except Exception as exc:
+            print(f"Warning: failed to build {cc}/all.json.gz: {exc}")
 
     try:
         tmp_json.unlink(missing_ok=True)

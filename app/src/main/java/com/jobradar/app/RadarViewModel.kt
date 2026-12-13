@@ -966,8 +966,27 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     private val COMPANY_SUFFIX = Regex(
-        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|airways|authority|bank|limited|services|systems|group|corp|corporation|technologies)\\b",
+        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|limited|corporation|gmbh|plc)\\.?$",
     )
+
+    private fun inferCountryIso(location: String): String? {
+        val low = location.trim().lowercase()
+        if (low.isEmpty()) return null
+        val map = listOf(
+            "qatar" to "QA", "doha" to "QA",
+            "united arab emirates" to "AE", "uae" to "AE", "dubai" to "AE", "abu dhabi" to "AE",
+            "saudi arabia" to "SA", "ksa" to "SA", "riyadh" to "SA", "jeddah" to "SA",
+            "bahrain" to "BH", "kuwait" to "KW", "oman" to "OM",
+            "pakistan" to "PK", "islamabad" to "PK", "lahore" to "PK", "karachi" to "PK",
+            "india" to "IN", "bangalore" to "IN", "mumbai" to "IN",
+            "united kingdom" to "GB", "london" to "GB",
+            "united states" to "US", "usa" to "US",
+            "germany" to "DE", "berlin" to "DE", "munich" to "DE",
+            "canada" to "CA", "toronto" to "CA",
+            "singapore" to "SG", "australia" to "AU",
+        )
+        return map.firstOrNull { (k, _) -> Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(low) }?.second
+    }
 
     private val SKILL_LOCATION_WORDS = Regex(
         "(?i)\\b(sql|power\\s*bi|python|etl|elt|cloud|azure|aws|gcp|spark|tableau|excel|bi|analytics|engineering|data)\\b",
@@ -1259,18 +1278,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun enterRadar() {
-        // Cold-start recovery: try cached/live discovery; never depend on DemoData.
-        refreshLiveFeed()
-        update {
-            val next = it.copy(stage = Stage.RADAR, onboarding = it.onboarding.copy(step = 0))
+        // Derive country ISO from CV/persona location if not already selected.
+        update { cur ->
+            val inferred = cur.selectedCountry.takeIf { it.isNotBlank() }
+                ?: inferCountryIso(cur.profile?.location ?: cur.activePersona.location.ifBlank { cur.onboarding.location })
+                ?: ""
+            val next = cur.copy(
+                stage = Stage.RADAR,
+                selectedCountry = inferred,
+                discoveryInFlight = true,
+                onboarding = cur.onboarding.copy(step = 0),
+                message = "Loading jobs for your CV...",
+            )
             refreshFeed(next)
         }
-        update {
-            val msg = if (it.feed.isEmpty() && it.liveListings.isEmpty()) {
-                "Radar ready · no feed yet. Broaden radius/roles or paste a Tier 3 job URL."
-            } else "Radar ready"
-            it.copy(message = msg)
-        }
+        refreshLiveFeed()
     }
 
     // ---------------------------------------------------------------------- feed
@@ -2314,6 +2336,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val merged = when {
                     fetched.isEmpty() -> current.liveListings
                     append -> (current.liveListings + fetched).distinctBy { it.id }
+                    searchBlank -> (fetched + current.liveListings).distinctBy { it.id }
                     else -> fetched.distinctBy { it.id }
                 }
                 val newOffset = if (fetched.isEmpty()) current.jobOffset else if (append) current.jobOffset + fetched.size else fetched.size

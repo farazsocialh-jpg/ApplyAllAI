@@ -275,25 +275,61 @@ object DiscoveryClient {
         allJobs: Boolean = false,
         cacheDir: java.io.File? = null,
     ): EdgeShardResult = withContext(Dispatchers.IO) {
-        val cc = country?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: "GLOBAL_REMOTE"
+        val rawCountry = country?.trim().orEmpty()
+        val cc = when {
+            rawCountry.isEmpty() -> "GLOBAL_REMOTE"
+            rawCountry.length == 2 && rawCountry.all { it.isLetter() } -> rawCountry.uppercase()
+            else -> when (rawCountry.lowercase()) {
+                "qatar", "doha" -> "QA"
+                "united arab emirates", "uae", "dubai", "abu dhabi" -> "AE"
+                "saudi arabia", "ksa", "riyadh" -> "SA"
+                "bahrain" -> "BH"
+                "kuwait" -> "KW"
+                "oman" -> "OM"
+                "united states", "usa" -> "US"
+                "united kingdom", "uk" -> "GB"
+                "germany" -> "DE"
+                "canada" -> "CA"
+                "india" -> "IN"
+                "pakistan" -> "PK"
+                "singapore" -> "SG"
+                "australia" -> "AU"
+                else -> rawCountry.uppercase()
+            }
+        }
         val lower = roleText.lowercase()
         val category = when {
             allJobs -> "all"
-            listOf("data", "analytics", "bi", "ml", "sql", "warehouse", "etl").any { it in lower } -> "data_ai"
-            else -> "it_software"
+            Regex("\\b(data|analytics|bi|ml|machine learning|sql|warehouse|etl)\\b").containsMatchIn(lower) -> "data_ai"
+            Regex("\\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist)\\b").containsMatchIn(lower) -> "healthcare"
+            Regex("\\b(accountant|finance|financial|banker|auditor|tax|payroll|treasury)\\b").containsMatchIn(lower) -> "finance"
+            Regex("\\b(designer|ux|ui|graphic|product design|illustrator)\\b").containsMatchIn(lower) -> "design"
+            Regex("\\b(sales|marketing|growth|account executive|business development|seo|brand)\\b").containsMatchIn(lower) -> "sales_marketing"
+            Regex("\\b(electrician|plumber|carpenter|mechanic|welder|technician|maintenance)\\b").containsMatchIn(lower) -> "trades_manual"
+            Regex("\\b(operations|project coordinator|logistics|supply chain|humanitarian|ngo|program officer)\\b").containsMatchIn(lower) -> "operations_ngo"
+            Regex("\\b(software|developer|programmer|devops|backend|frontend|fullstack|sre|cloud|cyber|systems? admin)\\b").containsMatchIn(lower) -> "it_software"
+            else -> "all"
         }
 
-        val candidates = listOfNotNull(
-            "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/$category.json.gz",
-            if (category != "all") "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/all.json.gz" else null,
-            if (cc != "GLOBAL_REMOTE") "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/GLOBAL_REMOTE/$category.json.gz" else null,
-        )
+        val candidates = buildList {
+            add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/$category.json.gz")
+            if (category != "all") {
+                add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/all.json.gz")
+            }
+            if (cc != "GLOBAL_REMOTE") {
+                add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/GLOBAL_REMOTE/$category.json.gz")
+            }
+        }
 
         // Keep the last downloaded shard on disk so a 304 Not Modified (or a
         // network failure) still fills the feed after a country/mode switch.
         val shardDir = cacheDir?.let { java.io.File(it, "edge_shards").apply { mkdirs() } }
 
+        val collected = mutableListOf<Listing>()
+        var gotCountryHit = false
         for (urlStr in candidates) {
+            val isCountryShard = cc != "GLOBAL_REMOTE" && "/shards/$cc/" in urlStr
+            if (isCountryShard && gotCountryHit) continue
             val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
             val key = urlStr.hashCode().toString()
             val etagKey = "edge_etag_$key"
@@ -318,7 +354,10 @@ object DiscoveryClient {
                 val code = connection.responseCode
                 if (code == 304 && cacheFile?.exists() == true) {
                     val items = parseGzipShard(cacheFile.readBytes())
-                    if (items.isNotEmpty()) return@withContext EdgeShardResult.Updated(items)
+                    if (items.isNotEmpty()) {
+                        collected += items
+                        if (isCountryShard) gotCountryHit = true
+                    }
                     continue
                 }
                 if (code !in 200..299) continue
@@ -330,18 +369,27 @@ object DiscoveryClient {
                     connection.getHeaderField("ETag")?.let { etag ->
                         preferences.edit().putString(etagKey, etag).apply()
                     }
-                    return@withContext EdgeShardResult.Updated(items)
+                    collected += items
+                    if (isCountryShard) gotCountryHit = true
                 }
             } catch (_: Exception) {
                 if (cacheFile?.exists() == true) {
                     val items = runCatching { parseGzipShard(cacheFile.readBytes()) }.getOrDefault(emptyList())
-                    if (items.isNotEmpty()) return@withContext EdgeShardResult.Updated(items)
+                    if (items.isNotEmpty()) {
+                        collected += items
+                        if (isCountryShard) gotCountryHit = true
+                    }
                 }
             } finally {
                 connection?.disconnect()
             }
         }
-        EdgeShardResult.Failure("No edge shard available.")
+        val deduped = collected.distinctBy { it.id }
+        if (deduped.isNotEmpty()) {
+            EdgeShardResult.Updated(deduped)
+        } else {
+            EdgeShardResult.Failure("No edge shard available.")
+        }
     }
 
     private fun parseGzipShard(gzBytes: ByteArray): List<Listing> {
