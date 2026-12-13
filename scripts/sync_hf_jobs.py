@@ -245,6 +245,26 @@ def main():
         out_root = Path(tempfile.mkdtemp(prefix="hf_jobs_"))
     out_root.mkdir(parents=True, exist_ok=True)
 
+    # Tell Hugging Face datasets-server to index only index.parquet as the
+    # train split. Without this README, the mixed schemas (index.parquet,
+    # descriptions.parquet, shards/*.json.gz) make the viewer fail to infer
+    # the split.
+    (out_root / "README.md").write_text(
+        "---\n"
+        "configs:\n"
+        "  - config_name: default\n"
+        "    data_files:\n"
+        "      - split: train\n"
+        "        path: \"*/*/index.parquet\"\n"
+        "---\n"
+        "\n"
+        "# ApplyAllAI Jobs\n"
+        "\n"
+        "Partitioned job catalog. Each ``country/category/index.parquet`` file\n"
+        "holds the indexed rows consumed by the datasets-server search endpoint.\n",
+        encoding="utf-8",
+    )
+
     tmp_json = Path(tempfile.mktemp(suffix=".jsonl"))
     write_jsonl(records, tmp_json)
 
