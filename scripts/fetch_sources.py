@@ -36,6 +36,7 @@ COUNTRY_NAME_TO_ISO = {
     "jordan": "JO", "pakistan": "PK", "islamabad": "PK", "lahore": "PK", "karachi": "PK",
     "south africa": "ZA", "nigeria": "NG", "kenya": "KE", "egypt": "EG", "turkey": "TR",
     "remote": "GLOBAL_REMOTE", "anywhere": "GLOBAL_REMOTE", "worldwide": "GLOBAL_REMOTE",
+    "global": "GLOBAL_REMOTE", "global remote": "GLOBAL_REMOTE", "global_remote": "GLOBAL_REMOTE",
 }
 
 

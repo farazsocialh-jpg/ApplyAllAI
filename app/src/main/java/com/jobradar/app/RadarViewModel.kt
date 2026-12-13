@@ -1299,12 +1299,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun enterRadar() {
         // Derive country ISO from CV/persona location if not already selected.
         update { cur ->
-            val inferred = cur.selectedCountry.takeIf { it.isNotBlank() }
-                ?: inferCountryIso(cur.profile?.location ?: cur.activePersona.location.ifBlank { cur.onboarding.location })
+            val loc = cur.profile?.location ?: cur.activePersona.location.ifBlank { cur.onboarding.location }
+            val inferredCountry = cur.selectedCountry.takeIf { it.isNotBlank() }
+                ?: inferCountryIso(loc)
                 ?: ""
+            val inferredCity = cur.selectedCity.takeIf { it.isNotBlank() }
+                ?: inferCityName(loc)
             val next = cur.copy(
                 stage = Stage.RADAR,
-                selectedCountry = inferred,
+                selectedCountry = inferredCountry,
+                selectedCity = inferredCity,
                 discoveryInFlight = true,
                 onboarding = cur.onboarding.copy(step = 0),
                 message = "Loading jobs for your CV...",

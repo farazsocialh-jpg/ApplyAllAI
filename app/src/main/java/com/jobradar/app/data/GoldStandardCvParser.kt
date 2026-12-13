@@ -77,7 +77,7 @@ object GoldStandardCvParser {
         "^[A-Z][A-Za-z.'\\-]+(?: [A-Z][A-Za-z.'\\-]+){0,3}, ?(?:[A-Z]{2}|[A-Z][A-Za-z.'\\-]+(?: [A-Z][A-Za-z.'\\-]+){0,2})$",
     )
     private val EMPLOYER_SUFFIX = Regex(
-        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|airways|authority|bank|limited|services|systems|group|corp|corporation|technologies|company|consulting)\\b",
+        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|airways|authority|limited|corporation|company|consulting)\\b",
     )
     private val AWARD_WORDS = Regex(
         """(?i)\b(award|winner|achievement|recognized|recognised|honou?r|scholarship|medal|dean's|top \d+)\b""",

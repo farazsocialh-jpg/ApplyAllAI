@@ -83,6 +83,7 @@ _COUNTRY_NAME_ISO = {
     "singapore": "SG", "qatar": "QA", "united arab emirates": "AE", "uae": "AE",
     "saudi arabia": "SA", "bahrain": "BH", "kuwait": "KW", "oman": "OM",
     "pakistan": "PK", "remote": "GLOBAL_REMOTE", "worldwide": "GLOBAL_REMOTE",
+    "global": "GLOBAL_REMOTE", "global remote": "GLOBAL_REMOTE", "global_remote": "GLOBAL_REMOTE",
 }
 
 

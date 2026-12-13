@@ -230,6 +230,13 @@ def main():
     for r in records:
         r["description_text"] = strip_html(r.get("description_text"))
 
+    # Remap corrupted GL (Greenland) rows that were actually global/remote.
+    for r in records:
+        if str(r.get("country") or "").upper() == "GL":
+            loc = str(r.get("location") or "").lower()
+            if r.get("remote") or any(w in loc for w in ("global", "remote", "worldwide")):
+                r["country"] = "GLOBAL_REMOTE"
+
     # ensure job_id
     import hashlib
     for r in records:
@@ -237,7 +244,15 @@ def main():
             base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
             r["job_id"] = hashlib.md5(base.encode()).hexdigest()
         if not r.get("country"):
-            r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
+            try:
+                import fetch_sources
+                inferred = fetch_sources.infer_country_from_location(r.get("location"))
+            except Exception:
+                inferred = None
+            if inferred:
+                r["country"] = inferred
+            else:
+                r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
 
     if args.output_dir:
         out_root = Path(args.output_dir)
@@ -293,7 +308,7 @@ def main():
 
     con.execute(
         """
-        CREATE TABLE deduped AS
+        CREATE TABLE canon_deduped AS
         SELECT * EXCLUDE (rn) FROM (
             SELECT *,
                 ROW_NUMBER() OVER (
@@ -301,6 +316,22 @@ def main():
                     ORDER BY posted_at DESC NULLS LAST
                 ) AS rn
             FROM raw
+        ) WHERE rn = 1
+        """
+    )
+
+    # Global job_id deduplication: collapse duplicate job_id rows across
+    # partitions, keeping the newest posted_at.
+    con.execute(
+        """
+        CREATE TABLE deduped AS
+        SELECT * EXCLUDE (rn) FROM (
+            SELECT *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY job_id
+                    ORDER BY posted_at DESC NULLS LAST
+                ) AS rn
+            FROM canon_deduped
         ) WHERE rn = 1
         """
     )
@@ -378,6 +409,20 @@ def main():
                         ORDER BY posted_at DESC NULLS LAST, _prio DESC
                     ) AS _rn
                 FROM merged_index
+            ) WHERE _rn = 1
+            """
+        )
+        # global job_id dedup across partitions
+        con.execute(
+            f"""
+            CREATE OR REPLACE TABLE merged_index_dedup AS
+            SELECT {INDEX_COLS} FROM (
+                SELECT *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY job_id
+                        ORDER BY posted_at DESC NULLS LAST, _prio DESC
+                    ) AS _rn
+                FROM merged_index_dedup
             ) WHERE _rn = 1
             """
         )
