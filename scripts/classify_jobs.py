@@ -6,8 +6,14 @@ import json
 import re
 from pathlib import Path
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+try:
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.metrics.pairwise import cosine_similarity
+    HAS_SKLEARN = True
+except ImportError:
+    TfidfVectorizer = None  # type: ignore[assignment]
+    cosine_similarity = None  # type: ignore[assignment]
+    HAS_SKLEARN = False
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,13 +62,16 @@ def stage1(title):
 
 
 # Precompute anchors
-_vectorizer = TfidfVectorizer(stop_words="english")
-_anchor_matrix = _vectorizer.fit_transform([ANCHORS[c] for c in CATEGORIES])
+_vectorizer = None
+_anchor_matrix = None
+if HAS_SKLEARN:
+    _vectorizer = TfidfVectorizer(stop_words="english")
+    _anchor_matrix = _vectorizer.fit_transform([ANCHORS[c] for c in CATEGORIES])
 
 
 def stage2(title, description=""):
     text = f"{title} {description}".strip()
-    if not text:
+    if not text or not HAS_SKLEARN or _vectorizer is None or _anchor_matrix is None:
         return "general"
     try:
         vec = _vectorizer.transform([text])
