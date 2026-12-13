@@ -18,6 +18,9 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 REGIONS_PATH = ROOT / "data" / "regions.json"
 SLUGS_PATH = ROOT / "data" / "company_slugs.json"
+DISCOVERED_PATH = ROOT / "data" / "discovered_boards.json"
+
+ATS_CONCURRENCY = 20
 
 COUNTRY_NAME_TO_ISO = {
     "united states": "US", "usa": "US", "u.s.": "US", "united kingdom": "GB", "uk": "GB",
@@ -145,7 +148,47 @@ def load_regions():
 
 
 def load_slugs():
-    return json.loads(SLUGS_PATH.read_text(encoding="utf-8"))
+    """Merge the curated seed list with boards discovered by discover_boards.py.
+
+    The return shape stays ``{ats: [slug, ...]}`` so existing callers and the
+    mobile-facing pipeline are unaffected.
+    """
+    try:
+        merged = json.loads(SLUGS_PATH.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"[slugs] unable to read {SLUGS_PATH}: {exc}")
+        merged = {}
+    if not isinstance(merged, dict):
+        merged = {}
+
+    normalised = {}
+    for ats, values in merged.items():
+        if isinstance(values, list):
+            normalised[ats] = [str(v) for v in values if v]
+        else:
+            normalised[ats] = []
+
+    try:
+        discovered = json.loads(DISCOVERED_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        discovered = {}
+    except Exception as exc:
+        print(f"[slugs] unable to read {DISCOVERED_PATH}: {exc}")
+        discovered = {}
+
+    if isinstance(discovered, dict):
+        for ats, values in discovered.items():
+            if not isinstance(values, list):
+                continue
+            bucket = normalised.setdefault(ats, [])
+            seen = {item.lower() for item in bucket}
+            for value in values:
+                slug = str(value).strip()
+                if slug and slug.lower() not in seen:
+                    bucket.append(slug)
+                    seen.add(slug.lower())
+
+    return normalised
 
 
 # ---------- Stapply ----------
@@ -340,14 +383,220 @@ async def fetch_smartrecruiters(slugs):
     return out
 
 
-async def fetch_ats_all(slugs):
+async def _gather_board_tasks(tasks, label):
+    """Gather per-board coroutines, isolating failures to a single board."""
+    results = await asyncio.gather(*tasks, return_exceptions=True)
     out = []
-    out += await fetch_greenhouse(slugs.get("greenhouse", []))
-    out += await fetch_lever(slugs.get("lever", []))
-    out += await fetch_ashby(slugs.get("ashby", []))
-    out += await fetch_workable(slugs.get("workable", []))
-    out += await fetch_smartrecruiters(slugs.get("smartrecruiters", []))
+    for result in results:
+        if isinstance(result, list):
+            out.extend(result)
+        elif isinstance(result, Exception):
+            print(f"[{label}] {result}")
     return out
+
+
+async def fetch_workday(entries):
+    """Fetch Workday boards. Entries are ``tenant|wd|site`` strings."""
+    out = []
+    if not entries:
+        return out
+    sem = asyncio.Semaphore(ATS_CONCURRENCY)
+    async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        async def one(entry):
+            try:
+                tenant, wd, site = str(entry).split("|")
+            except ValueError:
+                return []
+            if not tenant or not wd or not site:
+                return []
+            url = f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs"
+            async with sem:
+                try:
+                    r = await client.post(
+                        url,
+                        json={"limit": 20, "offset": 0},
+                        timeout=30,
+                    )
+                    r.raise_for_status()
+                    data = r.json()
+                except Exception as exc:
+                    print(f"[workday] {tenant}/{site} -> {exc}")
+                    return []
+            rows = []
+            base = f"https://{tenant}.{wd}.myworkdayjobs.com/{site}"
+            for j in data.get("jobPostings", []) or []:
+                external_path = j.get("externalPath") or ""
+                location = j.get("locationsText") or ""
+                rec = {
+                    "job_id": j.get("jobReqId") or j.get("id") or external_path,
+                    "title": j.get("title"),
+                    "company": tenant,
+                    "country": None,
+                    "location": location,
+                    "remote": "remote" in str(location).lower(),
+                    "description_text": "",
+                    "salary_min": None,
+                    "salary_max": None,
+                    "posted_at": j.get("postedOn"),
+                    "closing_date": None,
+                    "apply_url": f"{base}{external_path}" if external_path else url,
+                }
+                rows.append(normalize_record(rec, "workday"))
+            return rows
+
+        out.extend(await _gather_board_tasks([one(e) for e in entries], "workday"))
+    return out
+
+
+async def fetch_personio(slugs):
+    """Fetch Personio XML feeds (one <position> per job)."""
+    out = []
+    if not slugs:
+        return out
+    sem = asyncio.Semaphore(ATS_CONCURRENCY)
+    async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        async def one(slug):
+            url = f"https://{slug}.jobs.personio.de/xml"
+            async with sem:
+                try:
+                    r = await client.get(url, timeout=30)
+                    r.raise_for_status()
+                    root = ET.fromstring(r.content)
+                except Exception as exc:
+                    print(f"[personio] {slug} -> {exc}")
+                    return []
+            rows = []
+            for pos in root.findall(".//position"):
+                job_id = pos.findtext("id")
+                title = pos.findtext("name") or pos.findtext("title")
+                if not title:
+                    continue
+                office = pos.findtext("office") or ""
+                rec = {
+                    "job_id": job_id,
+                    "title": title,
+                    "company": slug,
+                    "country": None,
+                    "location": office,
+                    "remote": "remote" in office.lower(),
+                    "description_text": "",
+                    "salary_min": None,
+                    "salary_max": None,
+                    "posted_at": pos.findtext("createdAt"),
+                    "closing_date": None,
+                    "apply_url": (
+                        f"https://{slug}.jobs.personio.de/job/{job_id}"
+                        if job_id
+                        else f"https://{slug}.jobs.personio.de/"
+                    ),
+                }
+                rows.append(normalize_record(rec, "personio"))
+            return rows
+
+        out.extend(await _gather_board_tasks([one(s) for s in slugs], "personio"))
+    return out
+
+
+async def fetch_recruitee(slugs):
+    """Fetch Recruitee public offers API."""
+    out = []
+    if not slugs:
+        return out
+    sem = asyncio.Semaphore(ATS_CONCURRENCY)
+    async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        async def one(slug):
+            async with sem:
+                data = await _get(client, f"https://{slug}.recruitee.com/api/offers/")
+            if not isinstance(data, dict):
+                return []
+            rows = []
+            for j in data.get("offers", []) or []:
+                location = j.get("location") or j.get("city") or ""
+                rec = {
+                    "job_id": j.get("id"),
+                    "title": j.get("title"),
+                    "company": slug,
+                    "country": j.get("country_code") or j.get("country"),
+                    "location": location,
+                    "remote": to_bool(j.get("remote")) or "remote" in str(location).lower(),
+                    "description_text": j.get("description") or j.get("requirements") or "",
+                    "salary_min": None,
+                    "salary_max": None,
+                    "posted_at": j.get("published_at") or j.get("created_at"),
+                    "closing_date": j.get("closing_at"),
+                    "apply_url": j.get("careers_url") or j.get("careers_apply_url") or j.get("url"),
+                }
+                rows.append(normalize_record(rec, "recruitee"))
+            return rows
+
+        out.extend(await _gather_board_tasks([one(s) for s in slugs], "recruitee"))
+    return out
+
+
+async def fetch_bamboohr(slugs):
+    """Fetch BambooHR public careers lists."""
+    out = []
+    if not slugs:
+        return out
+    sem = asyncio.Semaphore(ATS_CONCURRENCY)
+    async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        async def one(slug):
+            async with sem:
+                data = await _get(client, f"https://{slug}.bamboohr.com/careers/list")
+            if not isinstance(data, dict):
+                return []
+            rows = []
+            for j in data.get("result", []) or []:
+                loc = j.get("location") or {}
+                if isinstance(loc, dict):
+                    parts = [loc.get("city"), loc.get("state"), loc.get("country")]
+                    location = ", ".join(str(p) for p in parts if p)
+                    country = loc.get("country")
+                else:
+                    location = str(loc)
+                    country = None
+                rec = {
+                    "job_id": j.get("id"),
+                    "title": j.get("jobOpeningName"),
+                    "company": slug,
+                    "country": country,
+                    "location": location,
+                    "remote": "remote" in location.lower(),
+                    "description_text": j.get("jobDescription") or "",
+                    "salary_min": None,
+                    "salary_max": None,
+                    "posted_at": j.get("datePosted"),
+                    "closing_date": None,
+                    "apply_url": j.get("jobOpeningShareUrl") or "",
+                }
+                rows.append(normalize_record(rec, "bamboohr"))
+            return rows
+
+        out.extend(await _gather_board_tasks([one(s) for s in slugs], "bamboohr"))
+    return out
+
+
+async def fetch_ats_all(slugs, chunk=0, chunks=1):
+    """Fetch every ATS board, sliced across ``chunks`` so the global-snapshot
+    matrix can poll thousands of boards in parallel without timing out."""
+    def sliced(values):
+        items = list(values or [])
+        if chunks and chunks > 1:
+            return items[chunk::chunks]
+        return items
+
+    tasks = [
+        fetch_greenhouse(sliced(slugs.get("greenhouse", []))),
+        fetch_lever(sliced(slugs.get("lever", []))),
+        fetch_ashby(sliced(slugs.get("ashby", []))),
+        fetch_workable(sliced(slugs.get("workable", []))),
+        fetch_smartrecruiters(sliced(slugs.get("smartrecruiters", []))),
+        fetch_workday(sliced(slugs.get("workday", []))),
+        fetch_personio(sliced(slugs.get("personio", []))),
+        fetch_recruitee(sliced(slugs.get("recruitee", []))),
+        fetch_bamboohr(sliced(slugs.get("bamboohr", []))),
+    ]
+    return await _gather_board_tasks(tasks, "ats")
 
 
 # ---------- JobSpy ----------
@@ -627,27 +876,536 @@ async def fetch_portals(region_cfg):
     return out
 
 
+# ---------- National / global public feeds ----------
+async def fetch_arbeitsagentur():
+    """German Bundesagentur fuer Arbeit job board (public API key)."""
+    out = []
+    ref = None
+    try:
+        headers = {
+            "X-API-Key": "jobboerse-jobsuche",
+            "User-Agent": "ApplyAllAI",
+        }
+        async with httpx.AsyncClient(headers=headers) as client:
+            r = await client.get(
+                "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobs",
+                params={"size": 100},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+        for j in data.get("stellenangebote", []) or []:
+            if not isinstance(j, dict):
+                continue
+            ort = j.get("arbeitsort") or {}
+            if not isinstance(ort, dict):
+                ort = {}
+            ref = j.get("refnr") or j.get("hashId")
+            title = j.get("titel") or j.get("beruf")
+            if not title:
+                continue
+            location = ort.get("ort") or ort.get("region") or ""
+            apply_url = j.get("externeUrl")
+            if not apply_url and ref:
+                apply_url = f"https://www.arbeitsagentur.de/jobsuche/jobdetail/{ref}"
+            rec = {
+                "job_id": ref,
+                "title": title,
+                "company": j.get("arbeitgeber") or "",
+                "country": "DE",
+                "location": location,
+                "remote": "remote" in str(location).lower()
+                or "homeoffice" in str(j.get("arbeitszeit") or "").lower(),
+                "description_text": j.get("stellenbeschreibung") or "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": j.get("aktuelleVeroeffentlichungsdatum")
+                or j.get("veroeffentlichungsdatum"),
+                "closing_date": None,
+                "apply_url": apply_url or "",
+            }
+            out.append(normalize_record(rec, "arbeitsagentur"))
+    except Exception as exc:
+        print(f"[arbeitsagentur] error: {exc}")
+    return out
+
+
+async def fetch_jobtech():
+    """Swedish JobTech Dev search API."""
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.get(
+                "https://jobsearch.api.jobtechdev.se/search",
+                params={"limit": 100},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+        for h in data.get("hits", []) or []:
+            addr = h.get("workplace_address") or {}
+            if not isinstance(addr, dict):
+                addr = {}
+            country = addr.get("country_code")
+            if not country:
+                raw_country = str(addr.get("country") or "")
+                if "sverige" in raw_country.lower() or "sweden" in raw_country.lower():
+                    country = "SE"
+                else:
+                    country = raw_country or None
+            desc = h.get("description") or {}
+            application = h.get("application_details") or {}
+            headline = h.get("headline")
+            location = addr.get("municipality") or addr.get("region") or addr.get("country")
+            rec = {
+                "job_id": h.get("id"),
+                "title": headline,
+                "company": (h.get("employer") or {}).get("name"),
+                "country": country,
+                "location": location,
+                "remote": "remote" in str(headline or "").lower()
+                or "remote" in str(desc.get("text") or "").lower(),
+                "description_text": desc.get("text") if isinstance(desc, dict) else "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": h.get("publication_date"),
+                "closing_date": h.get("application_deadline"),
+                "apply_url": application.get("url") or h.get("webpage_url"),
+            }
+            out.append(normalize_record(rec, "jobtech"))
+    except Exception as exc:
+        print(f"[jobtech] error: {exc}")
+    return out
+
+
+async def fetch_mycareersfuture():
+    """Singapore MyCareersFuture public jobs API."""
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.get(
+                "https://api.mycareersfuture.gov.sg/v2/jobs",
+                params={"limit": 100},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+        for j in data.get("results", []) or []:
+            if not isinstance(j, dict):
+                continue
+            uuid = j.get("uuid") or j.get("id")
+            company = j.get("postedCompany") or j.get("company") or {}
+            if isinstance(company, dict):
+                company_name = company.get("name")
+            else:
+                company_name = str(company)
+            address = j.get("address") or {}
+            if isinstance(address, dict):
+                location = (
+                    address.get("region")
+                    or address.get("street")
+                    or j.get("location")
+                )
+            else:
+                location = str(address)
+            meta = j.get("meta") or {}
+            rec = {
+                "job_id": uuid,
+                "title": j.get("title"),
+                "company": company_name,
+                "country": "SG",
+                "location": location,
+                "remote": "remote" in str(location or "").lower(),
+                "description_text": j.get("description") or "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": j.get("postedDate") or (meta.get("createdAt") if isinstance(meta, dict) else None),
+                "closing_date": j.get("expiryDate"),
+                "apply_url": j.get("applyUrl")
+                or (f"https://www.mycareersfuture.gov.sg/job/{uuid}" if uuid else ""),
+            }
+            out.append(normalize_record(rec, "mycareersfuture"))
+    except Exception as exc:
+        print(f"[mycareersfuture] error: {exc}")
+    return out
+
+
+def _join_locations(value):
+    if isinstance(value, list):
+        parts = []
+        for item in value:
+            if isinstance(item, dict):
+                parts.append(item.get("name") or "")
+            elif item:
+                parts.append(str(item))
+        return ", ".join(p for p in parts if p)
+    if value:
+        return str(value)
+    return ""
+
+
+async def fetch_himalayas():
+    """Himalayas remote jobs feed."""
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.get("https://himalayas.app/jobs/api", timeout=30)
+            r.raise_for_status()
+            data = r.json()
+        for j in data.get("jobs", []) or []:
+            location = _join_locations(
+                j.get("locationRestrictions") or j.get("locations")
+            ) or "Remote"
+            rec = {
+                "job_id": j.get("guid") or j.get("id"),
+                "title": j.get("title"),
+                "company": j.get("companyName") or j.get("company"),
+                "country": "GLOBAL_REMOTE",
+                "location": location,
+                "remote": True,
+                "description_text": j.get("description") or j.get("excerpt") or "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": j.get("pubDate"),
+                "closing_date": None,
+                "apply_url": j.get("applicationLink") or j.get("url") or "",
+            }
+            out.append(normalize_record(rec, "himalayas"))
+    except Exception as exc:
+        print(f"[himalayas] error: {exc}")
+    return out
+
+
+async def fetch_jobicy():
+    """Jobicy remote jobs feed."""
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.get(
+                "https://jobicy.com/api/v2/remote-jobs",
+                params={"count": 100},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+        for j in data.get("jobs", []) or []:
+            rec = {
+                "job_id": j.get("id"),
+                "title": j.get("jobTitle"),
+                "company": j.get("companyName"),
+                "country": "GLOBAL_REMOTE",
+                "location": j.get("jobGeo") or "Remote",
+                "remote": True,
+                "description_text": j.get("jobDescription") or "",
+                "salary_min": j.get("annualSalaryMin"),
+                "salary_max": j.get("annualSalaryMax"),
+                "posted_at": j.get("pubDate"),
+                "closing_date": None,
+                "apply_url": j.get("url") or "",
+            }
+            out.append(normalize_record(rec, "jobicy"))
+    except Exception as exc:
+        print(f"[jobicy] error: {exc}")
+    return out
+
+
+async def fetch_workingnomads():
+    """Working Nomads remote jobs feed."""
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.get("https://workingnomads.com/api/external", timeout=30)
+            r.raise_for_status()
+            data = r.json()
+        jobs = data if isinstance(data, list) else data.get("jobs", [])
+        for j in jobs or []:
+            if not isinstance(j, dict):
+                continue
+            rec = {
+                "job_id": j.get("id"),
+                "title": j.get("title"),
+                "company": j.get("company_name") or j.get("company"),
+                "country": "GLOBAL_REMOTE",
+                "location": j.get("location") or "Remote",
+                "remote": True,
+                "description_text": j.get("description") or "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": j.get("pub_date") or j.get("published"),
+                "closing_date": None,
+                "apply_url": j.get("url") or "",
+            }
+            out.append(normalize_record(rec, "workingnomads"))
+    except Exception as exc:
+        print(f"[workingnomads] error: {exc}")
+    return out
+
+
+async def fetch_themuse():
+    """The Muse public jobs API (paginated)."""
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            for page in range(1, 4):
+                try:
+                    r = await client.get(
+                        "https://www.themuse.com/api/public/jobs",
+                        params={"page": page},
+                        timeout=30,
+                    )
+                    r.raise_for_status()
+                    data = r.json()
+                except Exception as exc:
+                    print(f"[themuse] page {page} -> {exc}")
+                    break
+                results = data.get("results", []) or []
+                for j in results:
+                    company = j.get("company") or {}
+                    company_name = (
+                        company.get("name") if isinstance(company, dict) else company
+                    )
+                    location = _join_locations(j.get("locations"))
+                    refs = j.get("refs") or {}
+                    rec = {
+                        "job_id": j.get("id"),
+                        "title": j.get("name"),
+                        "company": company_name,
+                        "country": None,
+                        "location": location,
+                        "remote": "remote" in location.lower(),
+                        "description_text": j.get("contents") or "",
+                        "salary_min": None,
+                        "salary_max": None,
+                        "posted_at": j.get("publication_date"),
+                        "closing_date": None,
+                        "apply_url": refs.get("landing_page") if isinstance(refs, dict) else None,
+                    }
+                    out.append(normalize_record(rec, "themuse"))
+                if not results:
+                    break
+    except Exception as exc:
+        print(f"[themuse] error: {exc}")
+    return out
+
+
+async def fetch_jooble():
+    """Jooble aggregator (requires JOOBLE_API_KEY)."""
+    out = []
+    key = os.environ.get("JOOBLE_API_KEY")
+    if not key:
+        return out
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.post(
+                f"https://jooble.org/api/{key}",
+                json={"keywords": "", "location": "", "page": "1"},
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+        for j in data.get("jobs", []) or []:
+            rec = {
+                "job_id": j.get("id"),
+                "title": j.get("title"),
+                "company": j.get("company"),
+                "country": None,
+                "location": j.get("location"),
+                "remote": "remote" in str(j.get("location") or "").lower(),
+                "description_text": j.get("snippet") or "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": j.get("updated"),
+                "closing_date": None,
+                "apply_url": j.get("link") or "",
+            }
+            out.append(normalize_record(rec, "jooble"))
+    except Exception as exc:
+        print(f"[jooble] error: {exc}")
+    return out
+
+
+async def fetch_adzuna():
+    """Adzuna aggregator (requires ADZUNA_APP_ID and ADZUNA_APP_KEY)."""
+    out = []
+    app_id = os.environ.get("ADZUNA_APP_ID")
+    app_key = os.environ.get("ADZUNA_APP_KEY")
+    if not app_id or not app_key:
+        return out
+    countries = ["gb", "us", "de", "in", "au", "ca", "fr", "nl", "sg", "za"]
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            for cc in countries:
+                try:
+                    r = await client.get(
+                        f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1",
+                        params={
+                            "app_id": app_id,
+                            "app_key": app_key,
+                            "results_per_page": 50,
+                            "content-type": "application/json",
+                        },
+                        timeout=30,
+                    )
+                    r.raise_for_status()
+                    data = r.json()
+                except Exception as exc:
+                    print(f"[adzuna] {cc} -> {exc}")
+                    continue
+                for j in data.get("results", []) or []:
+                    company = j.get("company") or {}
+                    location = j.get("location") or {}
+                    company_name = (
+                        company.get("display_name")
+                        if isinstance(company, dict)
+                        else company
+                    )
+                    location_name = (
+                        location.get("display_name")
+                        if isinstance(location, dict)
+                        else location
+                    )
+                    rec = {
+                        "job_id": j.get("id"),
+                        "title": j.get("title"),
+                        "company": company_name,
+                        "country": cc.upper(),
+                        "location": location_name,
+                        "remote": "remote" in str(j.get("title") or "").lower()
+                        or "remote" in str(location_name or "").lower(),
+                        "description_text": j.get("description") or "",
+                        "salary_min": j.get("salary_min"),
+                        "salary_max": j.get("salary_max"),
+                        "posted_at": j.get("created"),
+                        "closing_date": None,
+                        "apply_url": j.get("redirect_url") or "",
+                    }
+                    out.append(normalize_record(rec, "adzuna"))
+    except Exception as exc:
+        print(f"[adzuna] error: {exc}")
+    return out
+
+
+async def fetch_reed():
+    """Reed.co.uk API (requires REED_API_KEY)."""
+    out = []
+    key = os.environ.get("REED_API_KEY")
+    if not key:
+        return out
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await client.get(
+                "https://www.reed.co.uk/api/1.0/search",
+                params={"keywords": "", "resultsToTake": 100},
+                auth=(key, ""),
+                timeout=30,
+            )
+            r.raise_for_status()
+            data = r.json()
+        for j in data.get("results", []) or []:
+            rec = {
+                "job_id": j.get("jobId"),
+                "title": j.get("jobTitle"),
+                "company": j.get("employerName"),
+                "country": "GB",
+                "location": j.get("locationName"),
+                "remote": "remote" in str(j.get("locationName") or "").lower(),
+                "description_text": j.get("jobDescription") or "",
+                "salary_min": j.get("minimumSalary"),
+                "salary_max": j.get("maximumSalary"),
+                "posted_at": j.get("date"),
+                "closing_date": None,
+                "apply_url": j.get("jobUrl") or "",
+            }
+            out.append(normalize_record(rec, "reed"))
+    except Exception as exc:
+        print(f"[reed] error: {exc}")
+    return out
+
+
+NATIONAL_SOURCES = {
+    "arbeitsagentur": fetch_arbeitsagentur,
+    "jobtech": fetch_jobtech,
+    "mycareersfuture": fetch_mycareersfuture,
+    "himalayas": fetch_himalayas,
+    "jobicy": fetch_jobicy,
+    "workingnomads": fetch_workingnomads,
+    "themuse": fetch_themuse,
+    "jooble": fetch_jooble,
+    "adzuna": fetch_adzuna,
+    "reed": fetch_reed,
+}
+
+# Run national feeds once for the global snapshot, and a relevant subset when a
+# region is fetched on its own (e.g. manual/scheduled regional runs).
+REGION_NATIONAL_SOURCES = {
+    "global_snapshot": list(NATIONAL_SOURCES),
+    "europe": ["arbeitsagentur", "jobtech", "adzuna", "reed", "jooble"],
+    "americas": ["adzuna", "jooble"],
+    "mena": ["jooble"],
+    "apac": ["mycareersfuture", "jooble"],
+    "africa_remote": ["jooble", "adzuna"],
+}
+
+
+async def fetch_national_sources(region_name, chunk=0, chunks=1):
+    """Fetch public national/global feeds for a region, isolating failures."""
+    names = REGION_NATIONAL_SOURCES.get(region_name, [])
+    if not names:
+        return []
+    # Global snapshot runs as N chunks; the feeds are not chunkable, so run
+    # them once in the first chunk to avoid N-fold duplicate API consumption.
+    if region_name == "global_snapshot" and chunks > 1 and chunk != 0:
+        return []
+
+    selected = []
+    for name in names:
+        fn = NATIONAL_SOURCES.get(name)
+        if fn:
+            selected.append((name, fn()))
+    if not selected:
+        return []
+
+    results = await asyncio.gather(
+        *(coro for _name, coro in selected), return_exceptions=True
+    )
+    out = []
+    for (name, _coro), result in zip(selected, results):
+        if isinstance(result, list):
+            out.extend(result)
+        elif isinstance(result, Exception):
+            print(f"[{name}] {result}")
+    return out
+
+
 async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3):
     regions = load_regions()
     region_cfg = regions["regions"].get(region_name, {})
     out = []
 
     if region_name == "global_snapshot":
-        # Layer a: stapply global snapshot (incremental)
+        # Layer a: stapply global snapshot (chunkable, incremental)
         out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
-        # Layer b: ATS (global only)
+        # Layer b: ATS boards are chunkable by slug, so every matrix chunk polls
+        # its own slice of the discovered catalog.
         try:
             slugs = load_slugs()
-            out.extend(await fetch_ats_all(slugs))
+            out.extend(await fetch_ats_all(slugs, chunk=chunk, chunks=chunks))
         except Exception as e:
             print(f"[ats] {e}")
-        # Global remote portals once
-        try:
-            out.extend(await fetch_portals({"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}))
-        except Exception as e:
-            print(f"[portals] {e}")
+        # Layer c: portals and national APIs are single calls, not chunkable, so
+        # run them once in the first chunk instead of hitting them six times.
+        if chunk == 0:
+            # Layer c: global remote portals once
+            try:
+                out.extend(await fetch_portals({"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}))
+            except Exception as e:
+                print(f"[portals] {e}")
+            try:
+                out.extend(await fetch_national_sources(region_name, chunk=chunk, chunks=chunks))
+            except Exception as e:
+                print(f"[national] {e}")
     else:
-        # Regional runs: only jobspy + configured portals
+        # Regional runs: only jobspy + configured portals + regional feeds
         try:
             out.extend(fetch_jobspy(region_name, region_cfg))
         except Exception as e:
@@ -656,6 +1414,11 @@ async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3):
             out.extend(await fetch_portals(region_cfg))
         except Exception as e:
             print(f"[portals] {e}")
+        if chunk == 0:
+            try:
+                out.extend(await fetch_national_sources(region_name, chunk=chunk, chunks=chunks))
+            except Exception as e:
+                print(f"[national] {e}")
 
     for r in out:
         if not r.get("country"):
@@ -682,10 +1445,17 @@ def write_jsonl(records, path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default="global_snapshot")
+    parser.add_argument("--chunk", type=int, default=0)
+    parser.add_argument("--chunks", type=int, default=1)
     parser.add_argument("--lookback-days", type=int, default=3)
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
-    records = fetch_region(args.region, lookback_days=args.lookback_days)
+    records = fetch_region(
+        args.region,
+        chunk=args.chunk,
+        chunks=args.chunks,
+        lookback_days=args.lookback_days,
+    )
     if args.output:
         out_path = Path(args.output)
     else:

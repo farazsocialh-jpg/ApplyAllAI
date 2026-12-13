@@ -14,20 +14,67 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 8
       matrix:
-        region: [global_snapshot, americas, europe, mena, apac, africa_remote]
+        include:
+          - region: global_snapshot
+            chunk: 0
+            chunks: 6
+          - region: global_snapshot
+            chunk: 1
+            chunks: 6
+          - region: global_snapshot
+            chunk: 2
+            chunks: 6
+          - region: global_snapshot
+            chunk: 3
+            chunks: 6
+          - region: global_snapshot
+            chunk: 4
+            chunks: 6
+          - region: global_snapshot
+            chunk: 5
+            chunks: 6
+          - region: americas
+            chunk: 0
+            chunks: 1
+          - region: europe
+            chunk: 0
+            chunks: 1
+          - region: mena
+            chunk: 0
+            chunks: 1
+          - region: apac
+            chunk: 0
+            chunks: 1
+          - region: africa_remote
+            chunk: 0
+            chunks: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: python scripts/fetch_sources.py --region ${{ matrix.region }} --lookback-days 3 --output fetched_${{ matrix.region }}.jsonl
+      - run: >-
+          python scripts/fetch_sources.py
+          --region ${{ matrix.region }}
+          --chunk ${{ matrix.chunk }}
+          --chunks ${{ matrix.chunks }}
+          --lookback-days 3
+          --output fetched_${{ matrix.region }}_${{ matrix.chunk }}.jsonl
+        env:
+          JOOBLE_API_KEY: ${{ secrets.JOOBLE_API_KEY }}
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+          REED_API_KEY: ${{ secrets.REED_API_KEY }}
+          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+          USAJOBS_USER_AGENT: ${{ secrets.USAJOBS_USER_AGENT }}
+          RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
       - uses: actions/upload-artifact@v4
         with:
-          name: fetched-${{ matrix.region }}
-          path: fetched_${{ matrix.region }}.jsonl
+          name: fetched-${{ matrix.region }}-${{ matrix.chunk }}
+          path: fetched_${{ matrix.region }}_${{ matrix.chunk }}.jsonl
           retention-days: 1
 
   sync-hf:
