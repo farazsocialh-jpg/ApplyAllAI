@@ -1,0 +1,7 @@
+{
+  "greenhouse": ["stripe", "airbnb", "dropbox", "coinbase", "robinhood", "databricks", "figma", "notion", "discord", "reddit"],
+  "lever": ["netflix", "spotify", "shopify", "atlassian", "twitch", "plaid", "brex", "ramp", "scale", "anthropic"],
+  "ashby": ["linear", "vercel", "supabase", "retool", "modal", "huggingface", "replicate", "anyscale", "weights-biases", "langchain"],
+  "workable": ["personio", "hotjar", "taxjar", "remote", "buffer", "gitlab", "doist", "automattic", "zapier", "trello"],
+  "smartrecruiters": ["bosch", "visa", "samsung", "ikea", "adidas", "lvmh", "nestle", "siemens", "philips", "volkswagen"]
+}

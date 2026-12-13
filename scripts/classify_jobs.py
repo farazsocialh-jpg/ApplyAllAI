@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Classify job records into ESCO-aligned category slugs."""
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CATEGORIES = [
+    "it_software",
+    "data_ai",
+    "healthcare",
+    "finance",
+    "design",
+    "sales_marketing",
+    "trades_manual",
+    "operations_ngo",
+    "general",
+]
+
+ANCHORS = {
+    "it_software": "software engineer developer programmer backend frontend devops cloud infrastructure systems administrator network engineer cybersecurity",
+    "data_ai": "data scientist machine learning ai artificial intelligence data analyst data engineer analytics bi business intelligence",
+    "healthcare": "nurse doctor physician medical clinical healthcare hospital pharmacist therapist care worker",
+    "finance": "accountant financial analyst banker auditor tax payroll budget controller investment",
+    "design": "designer ux ui graphic product designer creative art director illustrator",
+    "sales_marketing": "sales marketing growth account executive business development seo content social media brand",
+    "trades_manual": "electrician plumber carpenter mechanic welder construction laborer technician maintenance",
+    "operations_ngo": "operations manager project coordinator logistics supply chain humanitarian ngo program officer monitoring evaluation",
+    "general": "assistant coordinator administrator specialist generalist intern entry level",
+}
+
+RULES = [
+    (r"\b(software|developer|programmer|devops|backend|frontend|fullstack|full.stack|sre|site reliability|cloud|infrastructure|systems? admin|network|cyber|security engineer)\b", "it_software"),
+    (r"\b(data scientist|machine learning|ml engineer|ai engineer|artificial intelligence|data analyst|data engineer|analytics|business intelligence|bi analyst)\b", "data_ai"),
+    (r"\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist|therapist|care worker|paramedic)\b", "healthcare"),
+    (r"\b(accountant|financial|finance|banker|auditor|tax|payroll|budget|controller|investment|treasury)\b", "finance"),
+    (r"\b(designer|ux|ui|graphic|creative|art director|illustrator|product design)\b", "design"),
+    (r"\b(sales|marketing|growth|account executive|business development|seo|content|social media|brand|copywriter)\b", "sales_marketing"),
+    (r"\b(electrician|plumber|carpenter|mechanic|welder|construction|laborer|technician|maintenance|trades)\b", "trades_manual"),
+    (r"\b(operations|project coordinator|logistics|supply chain|humanitarian|ngo|nonprofit|program officer|monitoring and evaluation|m&e)\b", "operations_ngo"),
+]
+
+
+def stage1(title):
+    t = (title or "").lower()
+    for pat, cat in RULES:
+        if re.search(pat, t):
+            return cat
+    return None
+
+
+# Precompute anchors
+_vectorizer = TfidfVectorizer(stop_words="english")
+_anchor_matrix = _vectorizer.fit_transform([ANCHORS[c] for c in CATEGORIES])
+
+
+def stage2(title, description=""):
+    text = f"{title} {description}".strip()
+    if not text:
+        return "general"
+    try:
+        vec = _vectorizer.transform([text])
+        sims = cosine_similarity(vec, _anchor_matrix)[0]
+        idx = int(sims.argmax())
+        if sims[idx] < 0.05:
+            return "general"
+        return CATEGORIES[idx]
+    except Exception:
+        return "general"
+
+
+def classify_record(rec):
+    title = rec.get("title", "")
+    desc = rec.get("description_text", "")
+    cat = stage1(title)
+    if cat is None:
+        cat = stage2(title, desc)
+    rec["category"] = cat
+    return rec
+
+
+def classify_records(records):
+    return [classify_record(dict(r)) for r in records]
+
+
+def read_records(path):
+    path = Path(path)
+    records = []
+    if path.suffix.lower() == ".jsonl":
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    records.append(json.loads(line))
+    elif path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = data.get("jobs", data.get("records", []))
+        records = data
+    elif path.suffix.lower() == ".csv":
+        import csv
+        with path.open(newline="", encoding="utf-8") as f:
+            records = [r for r in csv.DictReader(f)]
+    elif path.suffix.lower() == ".parquet":
+        import duckdb
+        con = duckdb.connect()
+        rows = con.execute("SELECT * FROM read_parquet(?)", [str(path)]).fetchall()
+        cols = [d[0] for d in con.description]
+        records = [dict(zip(cols, r)) for r in rows]
+    return records
+
+
+def write_records(records, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix.lower() == ".jsonl":
+        with path.open("w", encoding="utf-8") as f:
+            for r in records:
+                f.write(json.dumps(r, default=str, ensure_ascii=False) + "\n")
+    else:
+        path.write_text(json.dumps(records, default=str, ensure_ascii=False), encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--output", default=None)
+    args = parser.parse_args()
+    records = read_records(args.input)
+    out_records = classify_records(records)
+    if args.output:
+        out_path = Path(args.output)
+    else:
+        inp = Path(args.input)
+        out_path = inp.with_name(inp.stem + "_classified" + inp.suffix)
+    write_records(out_records, out_path)
+    print(f"Classified {len(out_records)} records -> {out_path}")
+
+
+if __name__ == "__main__":
+    main()
