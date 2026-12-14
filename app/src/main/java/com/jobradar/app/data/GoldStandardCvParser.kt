@@ -357,6 +357,7 @@ object GoldStandardCvParser {
                         experiences[currentIndex] = appendBullet(openRole, text)
                     }
                 }
+                Section.OTHER -> { }
                 Section.HEADER, Section.NONE -> header.add(styled)
             }
         }
