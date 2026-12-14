@@ -277,13 +277,6 @@ def main():
     for r in records:
         r["description_text"] = strip_html(r.get("description_text"))
 
-    # Remap corrupted GL (Greenland) rows that were actually global/remote.
-    for r in records:
-        if str(r.get("country") or "").upper() == "GL":
-            loc = str(r.get("location") or "").lower()
-            if r.get("remote") or any(w in loc for w in ("global", "remote", "worldwide")):
-                r["country"] = "GLOBAL_REMOTE"
-
     # ensure job_id
     import hashlib
     for r in records:
@@ -749,6 +742,38 @@ def main():
         pass
 
     # _manifest.parquet lets the next run skip jobs that are already published.
+    # Keep rows from untouched partitions (published but not re-fetched this run)
+    # so the delta sync does not reprocess them next time.
+    processed_keys = {(c, cat) for (c, cat, _i, _d) in partition_sources}
+    for name in (repo_files or []):
+        parts = name.split("/")
+        if len(parts) != 3 or parts[2] != "index.parquet":
+            continue
+        cc, category = parts[0], parts[1]
+        if (cc, category) in processed_keys:
+            continue
+        index_path = try_download(name)
+        if not index_path:
+            continue
+        try:
+            rows = con.execute(
+                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR) "
+                "FROM read_parquet(?)",
+                [index_path],
+            ).fetchall()
+            manifest_rows.extend(rows)
+        except Exception:
+            pass
+    # Dedupe manifest rows by job_id.
+    _seen = set()
+    _deduped = []
+    for _row in manifest_rows:
+        _jid = str(_row[0])
+        if _jid in _seen:
+            continue
+        _seen.add(_jid)
+        _deduped.append(_row)
+    manifest_rows = _deduped
     try:
         con.execute(
             "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, posted_at VARCHAR)"
