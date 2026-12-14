@@ -53,6 +53,7 @@ object GoldStandardCvParser {
         RegexOption.IGNORE_CASE,
     )
     private val YEAR = Regex("""\b(?:19|20)\d{2}\b""")
+    private val SINGLE_YEAR_PAREN = Regex("""\(\s*((?:19|20)\d{2})\s*\)\s*$""")
     private val DATE_SPLIT = Regex("""\s*(?:–|—|-)\s*|\s+(?:to|bis)\s+""", RegexOption.IGNORE_CASE)
     private val SKILL_PROSE_STARTERS = setOf(
         "i", "we", "my", "our", "and", "or", "to", "with", "the", "a", "an", "for",
@@ -261,6 +262,7 @@ object GoldStandardCvParser {
                         } else {
                             experiences.add(
                                 ExperienceEntry(
+                                    title = companyLine.remainder,
                                     employer = companyLine.employer,
                                     startYm = companyLine.start,
                                     endYm = companyLine.end,
@@ -633,26 +635,28 @@ object GoldStandardCvParser {
     private data class CompanyLine(val employer: String, val start: String, val end: String, val remainder: String)
 
     private fun parseCompanyLine(text: String): CompanyLine? {
-        val range = DATE_RANGE.find(text) ?: return null
-        val parts = text.split('|').map { it.trim() }.filter { it.isNotEmpty() }
-        var employer = ""
-        var remainder = ""
-        if (parts.size >= 2) {
-            val dateIndex = parts.indexOfFirst { DATE_RANGE.containsMatchIn(it) }
-            if (dateIndex >= 0) {
-                employer = parts.take(dateIndex).joinToString(", ")
-                remainder = parts.drop(dateIndex + 1).joinToString(" | ").trim()
-            }
+        val range = DATE_RANGE.find(text)
+        val singleYear = if (range == null) SINGLE_YEAR_PAREN.find(text) else null
+        val dateMatch = range ?: singleYear ?: return null
+
+        // Ignore trailing notes after the closing paren like "- One year Extraordinary Leave"
+        val beforeDate = text.substring(0, dateMatch.range.first)
+            .trim(' ', ',', '|', '-', '–', '—', '(')
+
+        val (start, end) = if (range != null) splitDateRange(range.value) else (singleYear!!.groupValues[1] to singleYear.groupValues[1])
+
+        val commaParts = beforeDate.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        val (title, employer) = if (commaParts.size >= 2) {
+            commaParts.first() to stripEmployerLocation(commaParts.drop(1).joinToString(", "))
+        } else {
+            "" to stripEmployerLocation(beforeDate)
         }
-        if (employer.isBlank()) {
-            employer = DATE_RANGE.replace(text, " ").trim(' ', ',', '|', '-', '–', '—')
-        }
-        val (start, end) = splitDateRange(range.value)
+
         return CompanyLine(
-            employer = stripEmployerLocation(employer.trim().trim('|', ',').trim()),
+            employer = employer,
             start = start,
             end = end,
-            remainder = remainder,
+            remainder = title,
         )
     }
 
@@ -896,7 +900,13 @@ object GoldStandardCvParser {
                 else -> out.add(entry)
             }
         }
-        return out
+        return out.sortedByDescending { entry ->
+            val end = entry.endYm.lowercase()
+            when {
+                end in setOf("present", "current", "now", "ongoing") -> 999999
+                else -> Regex("""(19|20)\d{2}""").find(end)?.value?.toIntOrNull() ?: 0
+            }
+        }
     }
 
     private fun unionExperience(base: ExperienceEntry, extra: ExperienceEntry): ExperienceEntry {
@@ -1069,7 +1079,7 @@ object GoldStandardCvParser {
         Regex("""^(?:certificaciones|certificados)$""") to Section.CERTIFICATIONS,
         Regex("""^(?:logros|reconocimientos)$""") to Section.ACHIEVEMENTS,
         Regex("""^(?:q[1-4]\\s+)?publications.*$""") to Section.PROJECTS,
-        Regex("""^(?:courses taught|subjects taught|teaching portfolio|research interests|research grants(?: & projects)?|research impact|patents?|references|referees)$""") to Section.OTHER,
+        Regex("""^(?:courses taught|subjects taught|teaching portfolio|research interests|research grants(?: projects)?|research impact|patents?|references|referees)$""") to Section.OTHER,
     )
 
     private fun sectionAlias(normalized: String): Section? =

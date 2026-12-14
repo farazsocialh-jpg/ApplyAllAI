@@ -31,6 +31,7 @@ import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.CvParseMode
 import com.jobradar.app.data.CvPipeline
+import com.jobradar.app.data.ResumeNerParser
 import com.jobradar.app.data.GoldStandardCvParser
 import com.jobradar.app.data.LayoutCvExtractor
 import com.jobradar.app.data.AuthClient
@@ -494,6 +495,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     override var pendingApplyDraft: CvDraftEntity? = null
     private val postedFirstMover = mutableSetOf<String>()
 
+    private var lastCvBytes: ByteArray? = null
+    private var lastCvFileName: String = ""
+    private var lastCvMimeType: String = ""
+
     private val savedOnboarding = OnboardingStore.load(preferences)
     private val notificationOptIn = preferences.getBoolean("notifications", false)
 
@@ -798,15 +803,36 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun setCvParseMode(mode: CvParseMode) {
         updateOnboarding { it.copy(parseMode = mode) }
+        val app = getApplication<android.app.Application>()
+
+        // 1. If Accurate/Deep tapped and model isn't downloaded yet, download now with progress
+        if (mode != CvParseMode.FAST && ResumeNerParser.canRunOnDevice(app) && !ResumeNerParser.isModelReady(app)) {
+            viewModelScope.launch {
+                updateOnboarding { it.copy(isParsing = true, parseStatus = "parsing", parseStageLabel = "Downloading Resume-NER (63 MB)…") }
+                ResumeNerParser.ensureModelDownloaded(app) { pct ->
+                    updateOnboarding { it.copy(modelDownloadProgress = pct, parseStageLabel = "Downloading Resume-NER (${(pct * 100).toInt()}%)") }
+                }
+                updateOnboarding { it.copy(modelDownloadProgress = null, isParsing = false, parseStatus = if (lastCvBytes != null) "parsing" else "idle") }
+                lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
+            }
+            return
+        }
+
+        // 2. If a CV is already uploaded, re-parse immediately with the newly selected mode
+        lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
     }
 
     /** Parses the uploaded file entirely on-device and feeds the text to CvTextParser. */
     fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
+        lastCvBytes = bytes
+        lastCvFileName = fileName
+        lastCvMimeType = mimeType
         if (state.onboarding.parseStatus == "parsing") return
         updateOnboarding {
             it.copy(
                 step = 3,
                 importSource = "uploaded",
+                targetTitles = "",
                 uploadedFileName = fileName,
                 selectedFileName = fileName,
                 isParsing = true,
