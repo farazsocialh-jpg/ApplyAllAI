@@ -161,11 +161,21 @@ def load_regions():
     return json.loads(REGIONS_PATH.read_text(encoding="utf-8"))
 
 
+def _extract_slug_entries(values):
+    entries = []
+    for v in values:
+        if isinstance(v, dict) and v.get("slug"):
+            entries.append((str(v["slug"]).strip(), v.get("country_hint")))
+        elif isinstance(v, str) and v.strip():
+            entries.append((v.strip(), None))
+    return entries
+
+
 def load_slugs():
     """Merge the curated seed list with boards discovered by discover_boards.py.
 
-    The return shape stays ``{ats: [slug, ...]}`` so existing callers and the
-    mobile-facing pipeline are unaffected.
+    Returns ``{ats: [(slug, country_hint), ...]}`` or similar structures so
+    ATS fetchers can pass country_hint into normalize_record.
     """
     try:
         merged = json.loads(SLUGS_PATH.read_text(encoding="utf-8"))
@@ -178,7 +188,7 @@ def load_slugs():
     normalised = {}
     for ats, values in merged.items():
         if isinstance(values, list):
-            normalised[ats] = [str(v) for v in values if v]
+            normalised[ats] = _extract_slug_entries(values)
         else:
             normalised[ats] = []
 
@@ -195,11 +205,11 @@ def load_slugs():
             if not isinstance(values, list):
                 continue
             bucket = normalised.setdefault(ats, [])
-            seen = {item.lower() for item in bucket}
+            seen = {item[0].lower() for item in bucket}
             for value in values:
                 slug = str(value).strip()
                 if slug and slug.lower() not in seen:
-                    bucket.append(slug)
+                    bucket.append((slug, None))
                     seen.add(slug.lower())
 
     return normalised
@@ -260,10 +270,10 @@ async def _get(client, url, **kwargs):
         return None
 
 
-async def fetch_greenhouse(slugs):
+async def fetch_greenhouse(entries):
     out = []
     async with httpx.AsyncClient() as client:
-        for slug in slugs:
+        for slug, hint in entries:
             data = await _get(client, f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")
             if not data:
                 continue
@@ -273,6 +283,7 @@ async def fetch_greenhouse(slugs):
                     "title": j.get("title"),
                     "company": slug,
                     "country": None,
+                    "country_hint": hint,
                     "location": (j.get("location") or {}).get("name"),
                     "remote": "remote" in str(j.get("location", {}).get("name", "")).lower(),
                     "description_text": j.get("content"),
@@ -286,10 +297,10 @@ async def fetch_greenhouse(slugs):
     return out
 
 
-async def fetch_lever(slugs):
+async def fetch_lever(entries):
     out = []
     async with httpx.AsyncClient() as client:
-        for slug in slugs:
+        for slug, hint in entries:
             data = await _get(client, f"https://api.lever.co/v0/postings/{slug}?mode=json")
             if not data:
                 continue
@@ -302,6 +313,7 @@ async def fetch_lever(slugs):
                     "title": j.get("text"),
                     "company": slug,
                     "country": None,
+                    "country_hint": hint,
                     "location": cats.get("location"),
                     "remote": "remote" in str(cats.get("location", "")).lower(),
                     "description_text": j.get("descriptionPlain") or j.get("description"),
@@ -315,10 +327,10 @@ async def fetch_lever(slugs):
     return out
 
 
-async def fetch_ashby(slugs):
+async def fetch_ashby(entries):
     out = []
     async with httpx.AsyncClient() as client:
-        for slug in slugs:
+        for slug, hint in entries:
             data = await _get(client, f"https://api.ashbyhq.com/posting-api/job-board/{slug}")
             if not data:
                 continue
@@ -328,6 +340,7 @@ async def fetch_ashby(slugs):
                     "title": j.get("title"),
                     "company": slug,
                     "country": None,
+                    "country_hint": hint,
                     "location": j.get("location"),
                     "remote": j.get("isRemote", False),
                     "description_text": j.get("descriptionHtml") or j.get("description"),
@@ -341,10 +354,10 @@ async def fetch_ashby(slugs):
     return out
 
 
-async def fetch_workable(slugs):
+async def fetch_workable(entries):
     out = []
     async with httpx.AsyncClient() as client:
-        for slug in slugs:
+        for slug, hint in entries:
             data = await _get(client, f"https://apply.workable.com/api/v3/accounts/{slug}/jobs")
             if not data:
                 continue
@@ -355,6 +368,7 @@ async def fetch_workable(slugs):
                     "title": j.get("title"),
                     "company": slug,
                     "country": loc.get("country"),
+                    "country_hint": hint,
                     "location": loc.get("location_str") or loc.get("city"),
                     "remote": to_bool(j.get("remote") or loc.get("remote")),
                     "description_text": j.get("description"),
@@ -368,10 +382,10 @@ async def fetch_workable(slugs):
     return out
 
 
-async def fetch_smartrecruiters(slugs):
+async def fetch_smartrecruiters(entries):
     out = []
     async with httpx.AsyncClient() as client:
-        for slug in slugs:
+        for slug, hint in entries:
             data = await _get(client, f"https://api.smartrecruiters.com/v1/companies/{slug}/postings")
             if not data:
                 continue
@@ -384,6 +398,7 @@ async def fetch_smartrecruiters(slugs):
                     "title": j.get("name"),
                     "company": slug,
                     "country": loc.get("country"),
+                    "country_hint": hint,
                     "location": loc.get("city"),
                     "remote": to_bool(j.get("remote")),
                     "description_text": desc,

@@ -1,7 +1,70 @@
 {
-  "greenhouse": ["stripe", "airbnb", "dropbox", "coinbase", "robinhood", "databricks", "figma", "notion", "discord", "reddit"],
-  "lever": ["netflix", "spotify", "shopify", "atlassian", "twitch", "plaid", "brex", "ramp", "scale", "anthropic"],
-  "ashby": ["linear", "vercel", "supabase", "retool", "modal", "huggingface", "replicate", "anyscale", "weights-biases", "langchain"],
-  "workable": ["personio", "hotjar", "taxjar", "remote", "buffer", "gitlab", "doist", "automattic", "zapier", "trello"],
-  "smartrecruiters": ["bosch", "visa", "samsung", "ikea", "adidas", "lvmh", "nestle", "siemens", "philips", "volkswagen"]
+  "greenhouse": [
+    {"slug": "careem", "country_hint": "AE"},
+    {"slug": "monks", "country_hint": "BR"},
+    {"slug": "zuora", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "castaigroupinc", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "stripe", "country_hint": "US"},
+    {"slug": "databricks", "country_hint": "US"},
+    {"slug": "airbnb", "country_hint": "US"},
+    {"slug": "dropbox", "country_hint": "US"},
+    {"slug": "coinbase", "country_hint": "US"},
+    {"slug": "robinhood", "country_hint": "US"},
+    {"slug": "figma", "country_hint": "US"},
+    {"slug": "discord", "country_hint": "US"},
+    {"slug": "reddit", "country_hint": "US"}
+  ],
+  "ashby": [
+    {"slug": "airwallex", "country_hint": "SG"},
+    {"slug": "xero", "country_hint": "AU"},
+    {"slug": "mistral.ai", "country_hint": "FR"},
+    {"slug": "deel", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "openai", "country_hint": "US"},
+    {"slug": "notion", "country_hint": "US"},
+    {"slug": "linear", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "vercel", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "supabase", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "retool", "country_hint": "US"},
+    {"slug": "modal", "country_hint": "US"},
+    {"slug": "huggingface", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "replicate", "country_hint": "US"},
+    {"slug": "anyscale", "country_hint": "US"},
+    {"slug": "weights-biases", "country_hint": "US"},
+    {"slug": "langchain", "country_hint": "US"}
+  ],
+  "workable": [
+    {"slug": "pakistan-single-window", "country_hint": "PK"},
+    {"slug": "deepsource", "country_hint": "AE"},
+    {"slug": "digital-zone", "country_hint": "AE"},
+    {"slug": "mullers-solutions-1", "country_hint": "SA"},
+    {"slug": "youtrip", "country_hint": "SG"},
+    {"slug": "postman", "country_hint": "IN"},
+    {"slug": "marathon-talent", "country_hint": "BR"},
+    {"slug": "hotjar", "country_hint": "GLOBAL_REMOTE"},
+    {"slug": "doist", "country_hint": "GLOBAL_REMOTE"}
+  ],
+  "smartrecruiters": [
+    {"slug": "BoschGroup", "country_hint": "DE"},
+    {"slug": "AveryDennison", "country_hint": "TR"},
+    {"slug": "visa", "country_hint": "US"},
+    {"slug": "samsung", "country_hint": "KR"},
+    {"slug": "adidas", "country_hint": "DE"},
+    {"slug": "lvmh", "country_hint": "FR"},
+    {"slug": "nestle", "country_hint": "CH"},
+    {"slug": "siemens", "country_hint": "DE"},
+    {"slug": "philips", "country_hint": "NL"},
+    {"slug": "volkswagen", "country_hint": "DE"}
+  ],
+  "lever": [
+    {"slug": "netflix", "country_hint": "US"},
+    {"slug": "spotify", "country_hint": "SE"},
+    {"slug": "shopify", "country_hint": "CA"},
+    {"slug": "atlassian", "country_hint": "AU"},
+    {"slug": "twitch", "country_hint": "US"},
+    {"slug": "plaid", "country_hint": "US"},
+    {"slug": "brex", "country_hint": "US"},
+    {"slug": "ramp", "country_hint": "US"},
+    {"slug": "scale", "country_hint": "US"},
+    {"slug": "anthropic", "country_hint": "US"}
+  ]
 }
