@@ -54,6 +54,9 @@ object GoldStandardCvParser {
     )
     private val YEAR = Regex("""\b(?:19|20)\d{2}\b""")
     private val SINGLE_YEAR_PAREN = Regex("""\(\s*((?:19|20)\d{2})\s*\)\s*$""")
+    private val ROLE_WORD = Regex(
+        """(?i)\b(lecturer|instructor|professor|teacher|fellow|researcher|engineer|developer|analyst|manager|director|coordinator|specialist|consultant|assistant|associate|intern|officer|lead|head|scientist|technician|administrator|advisor)\b""",
+    )
     private val DATE_SPLIT = Regex("""\s*(?:–|—|-)\s*|\s+(?:to|bis)\s+""", RegexOption.IGNORE_CASE)
     private val SKILL_PROSE_STARTERS = setOf(
         "i", "we", "my", "our", "and", "or", "to", "with", "the", "a", "an", "for",
@@ -646,8 +649,12 @@ object GoldStandardCvParser {
         val (start, end) = if (range != null) splitDateRange(range.value) else (singleYear!!.groupValues[1] to singleYear.groupValues[1])
 
         val commaParts = beforeDate.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-        val (title, employer) = if (commaParts.size >= 2) {
-            commaParts.first() to stripEmployerLocation(commaParts.drop(1).joinToString(", "))
+        val firstPart = commaParts.firstOrNull().orEmpty()
+        val looksLikeTitle = commaParts.size >= 2 &&
+            (ROLE_WORD.containsMatchIn(firstPart) ||
+                firstPart.contains('(') || firstPart.contains('–') || firstPart.contains('-'))
+        val (title, employer) = if (looksLikeTitle) {
+            firstPart to stripEmployerLocation(commaParts.drop(1).joinToString(", "))
         } else {
             "" to stripEmployerLocation(beforeDate)
         }
@@ -903,7 +910,7 @@ object GoldStandardCvParser {
         return out.sortedByDescending { entry ->
             val end = entry.endYm.lowercase()
             when {
-                end in setOf("present", "current", "now", "ongoing") -> 999999
+                end in setOf("present", "current", "now", "ongoing", "heute", "actualidad", "actuel", "maintenant") -> 999999
                 else -> Regex("""(19|20)\d{2}""").find(end)?.value?.toIntOrNull() ?: 0
             }
         }
