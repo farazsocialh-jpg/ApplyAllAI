@@ -64,7 +64,7 @@ INDEX_QUERY_LIMIT = 200
 #: Maximum HF partition scans per request.  Each partition is one httpfs
 #: query that buffers its own parquet pages, so two is the safe ceiling for a
 #: 512 MB box; the loop stops early once enough rows are collected.
-HF_MAX_PARTITION_SCANS = 2
+HF_MAX_PARTITION_SCANS = 4
 HF_CATEGORIES = (
     "it_software",
     "data_ai",
@@ -576,15 +576,17 @@ def search_jobs(
                 [*(request.roles or []), request.query or "", *(request.skills or [])]
             ).lower()
             cat_rules = [
-                (r"\b(data|analytics|bi|ml|machine learning|artificial intelligence|business intelligence|sql|warehouse|etl)\b", "data_ai"),
-                (r"\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist|therapist)\b", "healthcare"),
+                (r"\b(environment|environmental|chemist|chemistry|sustainability|wastewater|climate|energy|hse|ehs|ohsms|safety|lecturer|professor|faculty|academic|researcher|research fellow|postdoc|laboratory|lab\b)\b", "operations_ngo"),
+                (r"\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist|therapist|biosafety)\b", "healthcare"),
                 (r"\b(accountant|finance|financial|banker|auditor|tax|payroll|treasury|controller)\b", "finance"),
                 (r"\b(designer|ux|ui|graphic|product design|illustrator|art director)\b", "design"),
                 (r"\b(sales|marketing|growth|account executive|business development|seo|content|brand)\b", "sales_marketing"),
                 (r"\b(electrician|plumber|carpenter|mechanic|welder|technician|maintenance)\b", "trades_manual"),
                 (r"\b(operations|project coordinator|logistics|supply chain|humanitarian|ngo|program officer)\b", "operations_ngo"),
+                (r"\b(software|developer|programmer|devops|backend|frontend|fullstack|sre|cloud|cyber|sysadmin)\b", "it_software"),
+                (r"\b(data scientist|data analyst|data engineer|machine learning|ml engineer|bi analyst|sql|etl|warehouse)\b", "data_ai"),
             ]
-            primary_cat = "it_software"
+            primary_cat = "general"
             for pat, cat in cat_rules:
                 if re.search(pat, wanted_text):
                     primary_cat = cat
@@ -594,9 +596,8 @@ def search_jobs(
             if request.country:
                 cc = _normalize_hf_country(request.country)
                 rings = [
-                    [(cc, base_cats[0])],
-                    [(cc, base_cats[0]), (cc, "general")],
-                    [("GLOBAL_REMOTE", base_cats[0])],
+                    [(cc, base_cats[0]), (cc, "operations_ngo" if base_cats[0] != "operations_ngo" else "general")],
+                    [(cc, "general"), ("GLOBAL_REMOTE", base_cats[0])],
                 ]
             else:
                 rings = [
@@ -604,7 +605,21 @@ def search_jobs(
                     [("GLOBAL_REMOTE", "general")],
                 ]
 
-            role_query = index_query or next((r.strip() for r in (request.roles or []) if r and r.strip()), None)
+            role_tokens = _role_tokens(request.roles or [], request.skills or [], index_query)
+            # Expand academic/environmental/safety terms so industry titles match
+            expansions = {
+                "environmental": ["sustainability", "environment", "hse", "ehs", "water"],
+                "chemist": ["chemistry", "laboratory", "lab", "chemical", "analytical"],
+                "lecturer": ["professor", "faculty", "academic", "instructor", "research"],
+                "research": ["scientist", "fellow", "associate", "analyst"],
+                "energy": ["renewable", "clean", "sustainability", "climate"],
+            }
+            for base, extras in expansions.items():
+                if any(base in t for t in role_tokens):
+                    for ex in extras:
+                        if ex not in role_tokens:
+                            role_tokens.append(ex)
+            role_query = role_tokens[:6] or None
             collected: list[NormalizedJob] = []
             wanted = max(15, min(int(request.limit or 20), 60))
             answered = False
@@ -645,6 +660,9 @@ def search_jobs(
                 # Nothing matched the tokens: fall back to the newest rows so
                 # ranking can still order them.
                 for country, category in rings[0]:
+                    if scans >= HF_MAX_PARTITION_SCANS:
+                        break
+                    scans += 1
                     try:
                         rows = search_hf_partitions(
                             [(country, category)],

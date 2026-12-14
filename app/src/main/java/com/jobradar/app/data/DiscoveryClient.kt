@@ -406,7 +406,7 @@ object DiscoveryClient {
                 connection?.disconnect()
             }
         }
-        val deduped = collected.distinctBy { it.id }
+        val deduped = collected.distinctBy { it.id }.take(120)
         if (deduped.isNotEmpty()) {
             EdgeShardResult.Updated(deduped)
         } else {

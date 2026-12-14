@@ -38,17 +38,21 @@ object RadarRanker {
         val duplicateOf: Map<String, String>
         val duplicateCounts: Map<String, Int>
         run {
-            val clusters = DuplicateDetector.clusters(
-                listings.map { listing ->
-                    JobDocument(
-                        id = listing.id,
-                        title = listing.title,
-                        employer = listing.employer,
-                        location = listing.location,
-                        description = listing.description,
-                    )
-                },
-            )
+            val clusters = if (listings.size <= 120) {
+                DuplicateDetector.clusters(
+                    listings.map { listing ->
+                        JobDocument(
+                            id = listing.id,
+                            title = listing.title,
+                            employer = listing.employer,
+                            location = listing.location,
+                            description = listing.description.take(800),
+                        )
+                    },
+                )
+            } else {
+                emptyList()
+            }
             duplicateOf = clusters
                 .flatMap { cluster ->
                     cluster.memberIds
@@ -131,7 +135,7 @@ object RadarRanker {
             val fit = FitScorer.score(
                 requirements = RequirementExtractor.fromText(
                     title = listing.title,
-                    description = listing.description,
+                    description = listing.description.take(800),
                     listingSkills = listing.skills,
                 ),
                 candidate = CandidateFitProfile(
@@ -139,7 +143,7 @@ object RadarRanker {
                     yearsOfExperience = profileYears,
                     seniorityRank = candidateSeniorityRank,
                 ),
-                requiredYears = RequirementExtractor.requiredYears(listing.description),
+                requiredYears = RequirementExtractor.requiredYears(listing.description.take(800)),
                 jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
             )
 
@@ -151,7 +155,7 @@ object RadarRanker {
                 return@mapNotNull null
             }
 
-            val jobTokens = MinHash.tokens("${listing.title} ${listing.description}").toSet()
+            val jobTokens = MinHash.tokens("${listing.title} ${listing.description.take(800)}").toSet()
             val rerank = MatchScorer.localRerankProxy(
                 targetTitles = persona.targetTitles,
                 jobTitle = listing.title,
@@ -201,10 +205,15 @@ object RadarRanker {
             }
             if (matchesFilter) ranked else null
         }.sortedWith(
-            // City proximity first, then the displayed fit score, then a stable id.
-            compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
-                .then(FitRanking.byScore<RankedListing> { it.fit })
-                .thenBy { it.listing.id },
+            if (exploreMode) {
+                compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
+                    .then(FitRanking.byScore<RankedListing> { it.fit })
+                    .thenBy { it.listing.id }
+            } else {
+                FitRanking.byScore<RankedListing> { it.fit }
+                    .thenBy { cityDistanceKm(preferredCity, it.listing.location) }
+                    .thenBy { it.listing.id }
+            },
         )
     }
 

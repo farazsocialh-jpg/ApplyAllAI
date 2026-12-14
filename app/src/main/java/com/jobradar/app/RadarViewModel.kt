@@ -1366,6 +1366,29 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         return current.copy(feed = feed, focusIndex = 0)
     }
 
+    private fun refreshFeedAsync() {
+        rankFeedJob?.cancel()
+        val snapshot = state
+        rankFeedJob = viewModelScope.launch {
+            val ranked = withContext(Dispatchers.Default) {
+                refreshFeed(snapshot)
+            }
+            update { cur ->
+                if (cur.liveListings === snapshot.liveListings &&
+                    cur.search == snapshot.search &&
+                    cur.filter == snapshot.filter &&
+                    cur.allJobsMode == snapshot.allJobsMode &&
+                    cur.jobBrowseMode == snapshot.jobBrowseMode
+                ) {
+                    cur.copy(feed = ranked.feed, focusIndex = 0)
+                } else {
+                    cur
+                }
+            }
+        }
+    }
+
+
 
 
     // Screen-scoped intents are owned by the split ViewModels; these remain as
@@ -2252,6 +2275,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun loadMore() = refreshLiveFeed(append = true)
     fun loadMoreJobs() = refreshLiveFeed(append = true)
     private var liveFeedJob: kotlinx.coroutines.Job? = null
+    private var rankFeedJob: kotlinx.coroutines.Job? = null
 
     fun refreshLiveFeed(append: Boolean = false) {
         if (append && (state.discoveryInFlight || !state.hasMoreJobs)) return
@@ -2285,8 +2309,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         } else {
                             shard.listings
                         }
-                        refreshFeed(cur.copy(liveListings = merged))
+                        cur.copy(liveListings = merged)
                     }
+                    refreshFeedAsync()
                 }
                 else -> Unit
             }
@@ -2297,7 +2322,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             if (!append && state.liveListings.isEmpty() && searchBlank) {
                 val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
                 if (cached.isNotEmpty()) {
-                    update { refreshFeed(it.copy(liveListings = cached)) }
+                    update { it.copy(liveListings = cached) }
+                    refreshFeedAsync()
                 } else {
                     val roleHint = state.activePersona.targetTitles.joinToString(" ")
                     val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
@@ -2309,7 +2335,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         cacheDir = getApplication<Application>().cacheDir,
                     )
                     if (shard is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated && shard.listings.isNotEmpty()) {
-                        update { refreshFeed(it.copy(liveListings = shard.listings)) }
+                        update { it.copy(liveListings = shard.listings) }
+                        refreshFeedAsync()
                     }
                 }
             }
@@ -2431,22 +2458,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     else -> fetched.distinctBy { it.id }
                 }
                 val newOffset = if (fetched.isEmpty()) current.jobOffset else if (append) current.jobOffset + fetched.size else fetched.size
-                refreshFeed(
-                    current.copy(
-                        liveListings = merged,
-                        discoveryInFlight = false,
-                        crawlInProgress = crawlInProgress,
-                        jobOffset = newOffset,
-                        hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
-                        message = message ?: when {
-                            merged.isNotEmpty() -> current.message
-                            else -> failureError ?: if (append) current.message
-                            else if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
-                            else "No jobs match your search."
-                        },
-                    ),
+                current.copy(
+                    liveListings = merged,
+                    discoveryInFlight = false,
+                    crawlInProgress = crawlInProgress,
+                    jobOffset = newOffset,
+                    hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
+                    message = message ?: when {
+                        merged.isNotEmpty() -> current.message
+                        else -> failureError ?: if (append) current.message
+                        else if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
+                        else "No jobs match your search."
+                    },
                 )
             }
+            refreshFeedAsync()
             if (fetched.isNotEmpty()) checkFirstMoverAlerts()
             if (crawlInProgress) {
                 // The backend is crawling companies for this market; refresh once.
@@ -2538,7 +2564,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             }
             update { current ->
                 val withCache = if (cached.isNotEmpty()) {
-                    refreshFeed(current.copy(liveListings = cached))
+                    current.copy(liveListings = cached)
                 } else current
                 withCache.copy(
                     startup = withCache.startup.copy(
@@ -2548,6 +2574,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     ),
                 )
             }
+            if (cached.isNotEmpty()) refreshFeedAsync()
         }
     }
 

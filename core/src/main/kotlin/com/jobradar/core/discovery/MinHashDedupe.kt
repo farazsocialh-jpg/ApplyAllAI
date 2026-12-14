@@ -157,6 +157,7 @@ object DuplicateDetector {
         // Bucket candidate pairs by identical band keys.
         val buckets = HashMap<Long, MutableList<Int>>()
         signatures.forEachIndexed { index, signature ->
+            if (shingleSets[index].isEmpty()) return@forEachIndexed // never bucket empty descriptions
             MinHash.bandKeys(signature).forEach { key ->
                 buckets.getOrPut(key) { mutableListOf() }.add(index)
             }

@@ -44,6 +44,8 @@
     {"slug": "doist", "country_hint": "GLOBAL_REMOTE"}
   ],
   "smartrecruiters": [
+    {"slug": "QatarAirways", "country_hint": "QA"},
+    {"slug": "MajidAlFuttaim", "country_hint": "AE"},
     {"slug": "BoschGroup", "country_hint": "DE"},
     {"slug": "AveryDennison", "country_hint": "TR"},
     {"slug": "visa", "country_hint": "US"},
