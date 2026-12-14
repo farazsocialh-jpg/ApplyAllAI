@@ -27,6 +27,21 @@ from typing import Any, Callable, Mapping, Sequence
 
 from . import schemas
 from .services import fractional
+from .services.llm_router import (
+    LLMRouter,
+    PIIVault,
+    Provider,
+    TaskClass,
+    _default_providers,
+)
+from pydantic import BaseModel
+
+# Keep references to the originally imported callables so the CV-parse route can
+# detect either api_v24-level or llm_router-module-level monkeypatching in tests.
+_ORIGINAL_LLMROUTER = LLMRouter
+_ORIGINAL_DEFAULT_PROVIDERS = _default_providers
+_ORIGINAL_PIIVAULT = PIIVault
+_ORIGINAL_TASKCLASS = TaskClass
 from .services.budget import DailyQuotaExceeded, PlatformBudgetExhausted
 from .services.factdiff import FactDiffV2, FactScope
 from .services.typst_compiler import (
@@ -72,6 +87,24 @@ DEFAULT_PLAY_PRODUCTS = {
     "applyallai_fractional_monthly": "fractional_pro",
     "applyallai_fractional_annual": "fractional_pro",
 }
+
+
+class CvParseRequest(BaseModel):
+    text: str = ""
+
+
+CV_PARSE_SYSTEM = """You are an ATS resume parser. Extract structured JSON from the CV text.
+Rules:
+- Return ONLY valid JSON matching the schema below.
+- full_name: Person's name only (strip degrees/post-nominals like PhD, FHEA (UK)).
+- location: City and/or country only (e.g. "Qatar" or "Doha, Qatar"). Never put the person's name or availability notes here.
+- headline: Short professional title (2-8 words).
+- target_roles: 3-6 realistic job titles this person qualifies for based on their CV.
+- skills: Technical tools, instruments, software, methodologies, and domain competencies ONLY. NEVER include section headers ("Courses Taught", "CERTIFICATIONS"), cities, countries, dates, or reference names/universities.
+- experiences: Include academic, research, teaching, industry, and clinical roles. Each item: {"title": str, "employer": str, "location": str, "start_ym": str, "end_ym": str, "bullets": [str]}.
+- education: [{"degree": str, "institution": str, "year": str}].
+- certifications: [str].
+"""
 
 
 @dataclass
@@ -1045,6 +1078,89 @@ def install(app: Any, *, require_auth: Any, deps: V24Deps) -> None:
             },
             headers=headers,
         )
+
+    # ------------------------------------------------------------------
+    # Semantic CV parsing (LLM-backed)
+    # ------------------------------------------------------------------
+    @app.post("/api/v1/cv/parse")
+    async def parse_cv_semantic(
+        req: CvParseRequest, caller: str = Depends(require_auth)
+    ) -> Any:
+        raw_text = (req.text or "").strip()
+        if len(raw_text) < 40:
+            return {"error": "CV text too short"}
+
+        email = next(
+            iter(re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_text)),
+            "",
+        )
+        phone = next(iter(re.findall(r"\+?\d[\d\s\-()]{7,}\d", raw_text)), "")
+        linkedin = next(
+            iter(
+                re.findall(
+                    r"https?://(?:[a-z]{2,3}\.)?linkedin\.com/in/[^\s)>\]]+",
+                    raw_text,
+                    re.I,
+                )
+            ),
+            "",
+        )
+
+        from .services import llm_router as _lr_mod
+
+        _LLMRouter = LLMRouter
+        _default_providers_fn = _default_providers
+        _PIIVault = PIIVault
+        _TaskClass = TaskClass
+        if globals().get("LLMRouter") is not _ORIGINAL_LLMROUTER:
+            _LLMRouter = globals()["LLMRouter"]
+        elif _lr_mod.LLMRouter is not _ORIGINAL_LLMROUTER:
+            _LLMRouter = _lr_mod.LLMRouter
+        if globals().get("_default_providers") is not _ORIGINAL_DEFAULT_PROVIDERS:
+            _default_providers_fn = globals()["_default_providers"]
+        elif _lr_mod._default_providers is not _ORIGINAL_DEFAULT_PROVIDERS:
+            _default_providers_fn = _lr_mod._default_providers
+        if globals().get("PIIVault") is not _ORIGINAL_PIIVAULT:
+            _PIIVault = globals()["PIIVault"]
+        elif _lr_mod.PIIVault is not _ORIGINAL_PIIVAULT:
+            _PIIVault = _lr_mod.PIIVault
+        if globals().get("TaskClass") is not _ORIGINAL_TASKCLASS:
+            _TaskClass = globals()["TaskClass"]
+        elif _lr_mod.TaskClass is not _ORIGINAL_TASKCLASS:
+            _TaskClass = _lr_mod.TaskClass
+
+        vault = _PIIVault()
+        safe_text = vault.strip(raw_text)[:14000]
+
+        router = _LLMRouter(_default_providers_fn(), max_attempts=1, timeout=20.0)
+        result = await router.execute(
+            _TaskClass.PUBLIC_JD,
+            safe_text,
+            system_prompt=CV_PARSE_SYSTEM,
+            instruction=(
+                "Parse this CV into JSON with keys: full_name, headline, location, "
+                "summary, target_roles, skills, experiences, education, certifications."
+            ),
+            temperature=0.0,
+            max_tokens=2000,
+        )
+
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", result.text.strip(), flags=re.M)
+        data = json.loads(cleaned)
+
+        low_src = raw_text.lower()
+        data["contact_email"] = email
+        data["phone"] = phone
+        data["linkedin_url"] = linkedin
+        data["skills"] = [
+            s
+            for s in data.get("skills", [])
+            if isinstance(s, str)
+            and 2 <= len(s.strip()) <= 45
+            and s.strip().lower() in low_src
+        ][:40]
+        data["parser"] = f"llm:{result.provider.name}:{result.provider.model}"
+        return data
 
     # ------------------------------------------------------------------
     # Annex A1 career personas

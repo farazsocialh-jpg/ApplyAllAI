@@ -811,6 +811,31 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             )
         }
         viewModelScope.launch {
+            // Try the backend semantic (LLM) parser first; fall back to the
+            // on-device 3-pass parser only when it is unavailable (offline /
+            // timeout / bad response).
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            val backendText = runCatching {
+                withContext(Dispatchers.IO) {
+                    CvFileParser.extractText(getApplication(), bytes, fileName, mimeType)
+                }
+            }.getOrNull().orEmpty()
+            if (backendText.isNotBlank()) {
+                val backendCv = CvImportClient.parseCvText(preferences, backendText, allowHttp)
+                if (backendCv != null) {
+                    applyParsed(
+                        cv = backendCv,
+                        source = "uploaded",
+                        status = "done",
+                        stage = "Backend semantic parser",
+                        backendStatus = "backend",
+                        backendStage = "llm json extraction",
+                        diagnostics = backendCv.diagnostics,
+                        fileName = fileName,
+                    )
+                    return@launch
+                }
+            }
             // Pass 1-3 run entirely on-device: layout extraction, dual parse +
             // audit, then a targeted reparse of the flagged gaps.
             val local = withContext(Dispatchers.IO) {

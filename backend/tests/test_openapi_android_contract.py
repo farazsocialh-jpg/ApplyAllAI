@@ -40,6 +40,7 @@ ANDROID_ENDPOINTS = {
     ("get", "/api/v1/geo/countries"),
     ("get", "/api/v1/geo/cities"),
     ("post", "/api/v1/profiles/import"),
+    ("post", "/api/v1/cv/parse"),
     ("post", "/api/v1/billing/verify-play"),
 }
 

@@ -122,6 +122,10 @@
     ],
     [
       "POST",
+      "/api/v1/cv/parse"
+    ],
+    [
+      "POST",
       "/api/v1/profiles/import"
     ],
     [
