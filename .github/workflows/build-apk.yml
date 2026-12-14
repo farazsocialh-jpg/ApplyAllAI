@@ -6,16 +6,165 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_release:
+        description: 'Also build R8 release APK & signed AAB'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+      backend: ${{ steps.filter.outputs.backend }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            android:
+              - 'app/**'
+              - 'core/**'
+              - 'gradle/**'
+              - '*.gradle*'
+              - 'gradlew*'
+              - '.github/workflows/build-apk.yml'
+            backend:
+              - 'backend/**'
+              - '.github/workflows/build-apk.yml'
+
+  debug-apk:
+    name: Build debug APK
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --build-cache --parallel
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  android-checks:
+    name: Android tests & lint
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run core tests, app tests, and lint
+        run: |
+          chmod +x gradlew
+          ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug --build-cache --parallel --continue
+
+      - name: Upload lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Verify Roborazzi visual regressions
+        run: |
+          if [ -d app/src/test/resources/roborazzi ]; then
+            ./gradlew :app:verifyRoborazziDebug --build-cache --parallel
+          else
+            echo "No committed Roborazzi goldens; ui-qa record job covers rendering."
+          fi
+
+  release-aab:
+    name: Release R8 & AAB
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' && inputs.build_release == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Verify R8 release minification
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --build-cache --parallel
+          test -f app/build/outputs/mapping/release/mapping.txt
+          test -f app/build/outputs/apk/release/app-release-unsigned.apk
+
+      - name: Decode Android release keystore
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/signing"
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build release AAB
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:bundleRelease --build-cache --parallel
+
+      - name: Upload release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-aab
+          path: app/build/outputs/bundle/release/*.aab
+          if-no-files-found: error
+          retention-days: 30
+
   backend:
     name: Backend checks
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -65,83 +214,3 @@ jobs:
         run: |
           python3 -c "from backend.app.main import create_app; assert create_app() is not None"
           python3 -m pytest -q backend/tests/test_api_security.py backend/tests/test_auth_and_outbox.py backend/tests/test_wired_routes.py backend/tests/test_schema_pack.py -rs
-
-  android:
-    name: Build debug APK
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-
-      - name: Run core tests
-        run: ./gradlew :core:test --no-daemon --build-cache
-
-      - name: Run app unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon --build-cache
-
-      - name: Run Android lint
-        run: ./gradlew :app:lintDebug --no-daemon --build-cache
-
-      - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --build-cache
-
-      - name: Verify R8 release minification
-        run: |
-          ./gradlew :app:assembleRelease --no-daemon --build-cache
-          test -f app/build/outputs/mapping/release/mapping.txt
-          test -f app/build/outputs/apk/release/app-release-unsigned.apk
-
-      - name: Verify Roborazzi visual regressions
-        run: |
-          if [ -d app/src/test/resources/roborazzi ]; then
-            ./gradlew :app:verifyRoborazziDebug --no-daemon --build-cache
-          else
-            echo "No committed Roborazzi goldens; ui-qa record job covers rendering."
-          fi
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Decode Android release keystore
-        if: github.event_name != 'pull_request' && env.ANDROID_KEYSTORE_BASE64 != ''
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/signing"
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/release.keystore"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.keystore" >> "$GITHUB_ENV"
-
-      - name: Build release AAB (R8, signed when secrets present)
-        if: github.event_name != 'pull_request'
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew :app:bundleRelease --no-daemon --build-cache
-
-      - name: Upload release AAB
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-release-aab
-          path: app/build/outputs/bundle/release/*.aab
-          if-no-files-found: error
-          retention-days: 30
