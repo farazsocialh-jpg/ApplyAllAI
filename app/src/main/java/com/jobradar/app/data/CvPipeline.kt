@@ -27,11 +27,17 @@ object CvPipeline {
         var stageLabel = "Fast layout parser · ${s1.confidence}%"
 
         if (mode != CvParseMode.FAST && ResumeNerParser.canRunOnDevice(context)) {
-            if (ResumeNerParser.ensureModelDownloaded(context, onDownloadProgress).isSuccess) {
-                val ner = ResumeNerParser.parseAndClose(context, lines, profile)
-                profile = ner.profile
-                nerConf = ner.avgConfidence
-                stageLabel = "Layout + Resume-NER (63 MB)"
+            val dl = ResumeNerParser.ensureModelDownloaded(context, onDownloadProgress)
+            if (dl.isSuccess) {
+                runCatching {
+                    ResumeNerParser.parseAndClose(context, lines, profile)
+                }.onSuccess { ner ->
+                    profile = ner.profile
+                    nerConf = ner.avgConfidence
+                    stageLabel = "Layout + Resume-NER (63 MB)"
+                }.onFailure { err ->
+                    stageLabel = "Fast layout parser (NER fallback: ${err.javaClass.simpleName})"
+                }
             }
         }
 

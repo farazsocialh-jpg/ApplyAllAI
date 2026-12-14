@@ -209,19 +209,34 @@ object ResumeNerParser {
         id2label: Map<Int, String>,
     ): List<NerEntity> {
         val (ids, pieces) = wordPieceTokenize(text, vocab)
-        val seqLen = ids.size.toLong()
-        val mask = LongArray(ids.size) { 1L }
+        val seqLen = ids.size
+        val mask = LongArray(seqLen) { 1L }
+        val numLabels = id2label.size
 
-        val inputIds = OnnxTensor.createTensor(env, LongBuffer.wrap(ids.toLongArray()), longArrayOf(1, seqLen))
-        val attnMask = OnnxTensor.createTensor(env, LongBuffer.wrap(mask), longArrayOf(1, seqLen))
-        return inputIds.use { t1 ->
-            attnMask.use { t2 ->
-                session.run(mapOf("input_ids" to t1, "attention_mask" to t2)).use { out ->
-                    @Suppress("UNCHECKED_CAST")
-                    val logits = (out[0].value as Array<Array<FloatArray>>)[0]
-                    decodeBioSpans(pieces, logits, id2label)
-                }
+        val inputIds = OnnxTensor.createTensor(env, LongBuffer.wrap(ids.toLongArray()), longArrayOf(1, seqLen.toLong()))
+        val attnMask = OnnxTensor.createTensor(env, LongBuffer.wrap(mask), longArrayOf(1, seqLen.toLong()))
+        val typeIds = if ("token_type_ids" in session.inputNames) {
+            OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(seqLen) { 0L }), longArrayOf(1, seqLen.toLong()))
+        } else null
+
+        try {
+            val inputs = buildMap<String, OnnxTensor> {
+                put("input_ids", inputIds)
+                put("attention_mask", attnMask)
+                if (typeIds != null) put("token_type_ids", typeIds)
             }
+            return session.run(inputs).use { out ->
+                val tensor = out[0] as OnnxTensor
+                val fb = tensor.floatBuffer
+                val logits = Array(seqLen) {
+                    FloatArray(numLabels).also { row -> fb.get(row) }
+                }
+                decodeBioSpans(pieces, logits, id2label)
+            }
+        } finally {
+            inputIds.close()
+            attnMask.close()
+            typeIds?.close()
         }
     }
 

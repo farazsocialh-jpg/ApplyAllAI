@@ -252,7 +252,11 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
         else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }
     if (draft.parseStatus == "error") {
-        Text("Couldn't read file automatically — paste your CV text or enter details manually.", style = MaterialTheme.typography.bodyMedium, color = extras.danger)
+        Text(
+            draft.parseError.ifBlank { "Couldn't read file automatically — paste your CV text or enter details manually." },
+            style = MaterialTheme.typography.bodyMedium,
+            color = extras.danger,
+        )
     }
     if (!parsing && draft.parseStatus == "done" && fileName != null) {
         Text("✓ $fileName", style = MaterialTheme.typography.bodyMedium, color = extras.muted)
