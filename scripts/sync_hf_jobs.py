@@ -19,6 +19,27 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 REPO_ID = "Ferax12/applyallai-jobs"
 
+BASE_INDEX_COLS = [
+    "job_id", "title", "company", "country", "category", "location",
+    "remote", "salary_min", "salary_max", "posted_at", "closing_date",
+    "apply_url",
+]
+
+
+def load_country_to_region():
+    try:
+        cfg = json.loads((ROOT / "data" / "regions.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    mapping = {}
+    for rname, rcfg in (cfg.get("regions") or {}).items():
+        for cc in (rcfg or {}).get("countries") or []:
+            mapping[str(cc).upper()] = rname
+    return mapping
+
+
+COUNTRY_TO_REGION = load_country_to_region()
+
 
 def load_records(path):
     path = Path(path)
@@ -108,7 +129,7 @@ def _build_listings(rows) -> list:
     cols = [
         "id", "title", "company", "country", "category", "location_text",
         "remote", "salary_min", "salary_max", "posted_at", "closing_at",
-        "job_url", "description",
+        "job_url", "description", "region", "skills_tags",
     ]
     listings = []
     for row in rows:
@@ -116,7 +137,8 @@ def _build_listings(rows) -> list:
         item["source"] = "huggingface"
         item["work_mode"] = "remote" if item.pop("remote", False) else "unknown"
         item.setdefault("employment_type", "full-time")
-        item.setdefault("skills", [])
+        skills = [s for s in str(item.pop("skills_tags", "") or "").split(",") if s]
+        item["skills"] = skills
         item.setdefault("salary_currency", None)
         item.setdefault("remote_scope", "UNCLEAR")
         listings.append(item)
@@ -159,7 +181,9 @@ def write_edge_shard(
             SELECT job_id, title, company, country, category, location, remote,
                    salary_min, salary_max, CAST(posted_at AS VARCHAR) AS posted_at,
                    CAST(closing_date AS VARCHAR) AS closing_date, apply_url,
-                   LEFT(COALESCE(description_text, ''), 2500) AS description
+                   LEFT(COALESCE(description_text, ''), 2500) AS description,
+                   COALESCE(region, '') AS region,
+                   COALESCE(skills_tags, '') AS skills_tags
             FROM active_with_desc
             WHERE {where_sql}
             ORDER BY posted_at DESC NULLS LAST, job_id ASC
@@ -208,23 +232,46 @@ def main():
         records = []
         for f in files:
             records.extend(load_records(f))
-        import classify_jobs
-        records = classify_jobs.classify_records(records)
-        # skip the elif branch by setting a flag
-        _loaded = True
     elif args.region:
         import fetch_sources
-        import classify_jobs
         records = fetch_sources.fetch_region(args.region, chunk=args.chunk, chunks=args.chunks)
-        records = classify_jobs.classify_records(records)
     else:
         records = generate_stub_records()
-        import classify_jobs
-        records = classify_jobs.classify_records(records)
 
     if not records:
         print("No records to sync.")
         return
+
+    # Delta sync: skip jobs that the published _manifest.parquet already holds,
+    # so unchanged rows never reach HTML stripping or classification.
+    if not args.dry_run and os.environ.get("HF_TOKEN"):
+        try:
+            from huggingface_hub import hf_hub_download
+            manifest_path = hf_hub_download(
+                repo_id=REPO_ID, filename="_manifest.parquet",
+                repo_type="dataset", token=os.environ.get("HF_TOKEN"),
+            )
+            seen = {
+                str(row[0])
+                for row in duckdb.connect()
+                .execute("SELECT job_id FROM read_parquet(?)", [manifest_path])
+                .fetchall()
+            }
+            before = len(records)
+            records = [r for r in records if str(r.get("job_id")) not in seen]
+            print(f"Manifest: skipped {before - len(records)} jobs already published")
+            if not records:
+                print("No new jobs to sync.")
+                return
+        except Exception:
+            pass
+
+    import classify_jobs
+    records = classify_jobs.classify_records(records)
+
+    for r in records:
+        if r.get("skills_tags") is None:
+            r["skills_tags"] = ""
 
     # strip html
     for r in records:
@@ -300,7 +347,8 @@ def main():
             CAST(posted_at AS DATE) AS posted_at,
             CAST(closing_date AS DATE) AS closing_date,
             CAST(apply_url AS VARCHAR) AS apply_url,
-            CAST(description_text AS VARCHAR) AS description_text
+            CAST(description_text AS VARCHAR) AS description_text,
+            CAST(skills_tags AS VARCHAR) AS skills_tags
         FROM read_json_auto(?)
         """,
         [str(tmp_json)],
@@ -336,13 +384,19 @@ def main():
         """
     )
 
+    con.execute("CREATE TABLE region_map (country VARCHAR, region VARCHAR)")
+    if COUNTRY_TO_REGION:
+        con.executemany("INSERT INTO region_map VALUES (?, ?)", list(COUNTRY_TO_REGION.items()))
+
     con.execute(
         """
         CREATE TABLE active AS
-        SELECT * FROM deduped
+        SELECT d.*, COALESCE(m.region, 'global_remote') AS region
+        FROM deduped d
+        LEFT JOIN region_map m ON d.country = m.country
         WHERE NOT (
-            (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
-            OR (closing_date IS NULL AND posted_at IS NOT NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+            (d.closing_date IS NOT NULL AND d.closing_date < CURRENT_DATE)
+            OR (d.closing_date IS NULL AND d.posted_at IS NOT NULL AND d.posted_at < CURRENT_DATE - INTERVAL '30 days')
         )
         """
     )
@@ -351,7 +405,18 @@ def main():
         "SELECT DISTINCT country, category FROM active ORDER BY country, category"
     ).fetchall()
 
-    INDEX_COLS = "job_id, title, company, country, category, location, remote, salary_min, salary_max, posted_at, closing_date, apply_url"
+    INDEX_COLS = (
+        "job_id, title, company, country, category, location, remote, salary_min, "
+        "salary_max, posted_at, closing_date, apply_url, skills_tags, region"
+    )
+
+    def index_select(path):
+        """Select INDEX_COLS from an older partition that may lack the extras."""
+        names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [path]).description]
+        parts = list(BASE_INDEX_COLS)
+        parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
+        parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
+        return ", ".join(parts)
 
     token = os.environ.get("HF_TOKEN") if not args.dry_run else None
 
@@ -368,6 +433,7 @@ def main():
 
     any_changed = False
     partition_sources = []
+    manifest_rows = []
     for country, category in partitions:
         folder = out_root / str(country) / str(category)
         folder.mkdir(parents=True, exist_ok=True)
@@ -389,7 +455,7 @@ def main():
         # merged_index with _prio
         if existing_index:
             try:
-                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM read_parquet(?)", [existing_index])
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {index_select(existing_index)}, 0 AS _prio FROM read_parquet(?)", [existing_index])
             except Exception:
                 con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM active WHERE 1=0")
         else:
@@ -420,7 +486,7 @@ def main():
                 SELECT *,
                     ROW_NUMBER() OVER (
                         PARTITION BY job_id
-                        ORDER BY posted_at DESC NULLS LAST, _prio DESC
+                        ORDER BY posted_at DESC NULLS LAST
                     ) AS _rn
                 FROM merged_index_dedup
             ) WHERE _rn = 1
@@ -433,6 +499,13 @@ def main():
             WHERE (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
                OR (closing_date IS NULL AND posted_at IS NOT NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
             """
+        )
+
+        manifest_rows.extend(
+            con.execute(
+                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR) "
+                "FROM merged_index_dedup"
+            ).fetchall()
         )
 
         # new signature
@@ -674,6 +747,20 @@ def main():
         tmp_json.unlink(missing_ok=True)
     except Exception:
         pass
+
+    # _manifest.parquet lets the next run skip jobs that are already published.
+    try:
+        con.execute(
+            "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, posted_at VARCHAR)"
+        )
+        if manifest_rows:
+            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?)", manifest_rows)
+        con.execute(
+            "COPY (SELECT * FROM manifest) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
+            [str(out_root / "_manifest.parquet")],
+        )
+    except Exception as exc:
+        print(f"Warning: failed to write _manifest.parquet: {exc}")
 
     total = con.execute("SELECT COUNT(*) FROM active").fetchone()[0]
     print(f"Prepared {total} active jobs into {out_root} ({len(partitions)} partitions)")

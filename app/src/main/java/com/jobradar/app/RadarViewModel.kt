@@ -2340,7 +2340,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     location = if (allJobs) null else snapshot.activePersona.location.takeIf { it.isNotBlank() },
                     country = snapshot.selectedCountry.takeIf { it.isNotBlank() }
                         ?: snapshot.activePersona.preferredCountries.firstOrNull(),
-                    city = snapshot.selectedCity.takeIf { it.isNotBlank() },
+                    city = if (allJobs) snapshot.selectedCity.takeIf { it.isNotBlank() } else null,
                     workModes = workModes,
                     employmentTypes = employmentTypes,
                     remoteScopes = snapshot.remoteScopeFilter.toList(),

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import httpx
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 ROOT = Path(__file__).resolve().parents[1]
 REGIONS_PATH = ROOT / "data" / "regions.json"
@@ -38,6 +39,24 @@ COUNTRY_NAME_TO_ISO = {
     "remote": "GLOBAL_REMOTE", "anywhere": "GLOBAL_REMOTE", "worldwide": "GLOBAL_REMOTE",
     "global": "GLOBAL_REMOTE", "global remote": "GLOBAL_REMOTE", "global_remote": "GLOBAL_REMOTE",
 }
+
+
+_STRIP_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "gh_src", "ref", "source",
+}
+
+
+def clean_apply_url(url: str) -> str:
+    s = (url or "").strip()
+    if not s:
+        return ""
+    try:
+        p = urlparse(s)
+        qs = [(k, v) for k, v in parse_qsl(p.query) if k.lower() not in _STRIP_PARAMS]
+        return urlunparse((p.scheme, p.netloc, p.path.rstrip("/"), p.params, urlencode(qs), ""))
+    except Exception:
+        return s
 
 
 def infer_country_from_location(location):
@@ -133,26 +152,59 @@ def clean_text(value: Any) -> str:
     return s
 
 
+def clean_company(name: str, apply_url: str = "") -> str:
+    s = clean_text(name)
+    if not s or s.lower() in {"unknown", "unspecified", "confidential", "n/a"}:
+        try:
+            host = urlparse(apply_url).netloc.lower().removeprefix("www.")
+            if host:
+                return host.split(".")[0].capitalize()
+        except Exception:
+            pass
+        return ""
+    return s
+
+
+def resolve_country(raw_country: Any, location: str, remote: bool, apply_url: str = "", country_hint: str | None = None) -> str:
+    cc = normalize_country(raw_country)
+    loc_low = (location or "").lower()
+    if cc == "GL" and not ("greenland" in loc_low or "nuuk" in loc_low or ".gl/" in (apply_url or "").lower()):
+        cc = None
+    if not cc:
+        cc = infer_country_from_location(location)
+    if not cc and country_hint:
+        cc = normalize_country(country_hint) or str(country_hint).strip().upper()
+    if not cc:
+        return "GLOBAL_REMOTE" if remote else "UNKNOWN"
+    return cc
+
+
 def normalize_record(rec: Dict[str, Any], source: str) -> Dict[str, Any]:
+    apply_url = clean_apply_url(
+        rec.get("apply_url") or rec.get("url") or rec.get("absolute_url") or rec.get("hostedUrl") or rec.get("jobUrl") or ""
+    )
+    title = clean_text(rec.get("title") or rec.get("job_title") or "")
     job_id = rec.get("job_id") or rec.get("id") or rec.get("global_id") or rec.get("uuid")
     if not job_id:
         import hashlib
-        base = (rec.get("apply_url") or rec.get("url") or "") + "|" + (rec.get("title") or "")
-        job_id = hashlib.md5(base.encode()).hexdigest()
+        job_id = hashlib.md5(f"{apply_url}|{title}".encode()).hexdigest()
+    location = clean_text(rec.get("location") or rec.get("location_name") or "")
+    remote = to_bool(rec.get("remote") if rec.get("remote") is not None else rec.get("is_remote"))
+    raw_country = rec.get("country") or rec.get("country_iso") or rec.get("country_code") or rec.get("location_country")
     return {
         "job_id": str(job_id),
-        "title": clean_text(rec.get("title") or rec.get("job_title") or ""),
-        "company": clean_text(rec.get("company") or rec.get("company_name") or rec.get("employer") or ""),
-        "country": normalize_country(rec.get("country") or rec.get("country_iso") or rec.get("country_code") or rec.get("location_country")),
+        "title": title,
+        "company": clean_company(rec.get("company") or rec.get("company_name") or rec.get("employer") or "", apply_url),
+        "country": resolve_country(raw_country, location, remote, apply_url, rec.get("country_hint")),
         "category": rec.get("category") or rec.get("job_category") or "",
-        "location": rec.get("location") or rec.get("location_name") or "",
-        "remote": to_bool(rec.get("remote") if rec.get("remote") is not None else rec.get("is_remote")),
+        "location": location,
+        "remote": remote,
         "description_text": rec.get("description") or rec.get("description_text") or rec.get("descriptionPlain") or "",
         "salary_min": to_float(rec.get("salary_min")),
         "salary_max": to_float(rec.get("salary_max")),
         "posted_at": normalize_date(rec.get("posted_at") or rec.get("date") or rec.get("published_at") or rec.get("created_at") or rec.get("releasedDate")),
         "closing_date": normalize_date(rec.get("closing_date") or rec.get("application_deadline") or rec.get("deadline")),
-        "apply_url": rec.get("apply_url") or rec.get("url") or rec.get("absolute_url") or rec.get("hostedUrl") or rec.get("jobUrl") or "",
+        "apply_url": apply_url,
         "source": source,
     }
 
@@ -432,8 +484,9 @@ async def fetch_workday(entries):
     sem = asyncio.Semaphore(ATS_CONCURRENCY)
     async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
         async def one(entry):
+            raw_entry, hint = entry if isinstance(entry, tuple) else (entry, None)
             try:
-                tenant, wd, site = str(entry).split("|")
+                tenant, wd, site = str(raw_entry).split("|")
             except ValueError:
                 return []
             if not tenant or not wd or not site:
@@ -461,6 +514,7 @@ async def fetch_workday(entries):
                     "title": j.get("title"),
                     "company": tenant,
                     "country": None,
+                    "country_hint": hint,
                     "location": location,
                     "remote": "remote" in str(location).lower(),
                     "description_text": "",
@@ -484,7 +538,8 @@ async def fetch_personio(slugs):
         return out
     sem = asyncio.Semaphore(ATS_CONCURRENCY)
     async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-        async def one(slug):
+        async def one(entry):
+            slug, hint = entry if isinstance(entry, tuple) else (entry, None)
             url = f"https://{slug}.jobs.personio.de/xml"
             async with sem:
                 try:
@@ -506,6 +561,7 @@ async def fetch_personio(slugs):
                     "title": title,
                     "company": slug,
                     "country": None,
+                    "country_hint": hint,
                     "location": office,
                     "remote": "remote" in office.lower(),
                     "description_text": "",
@@ -533,7 +589,8 @@ async def fetch_recruitee(slugs):
         return out
     sem = asyncio.Semaphore(ATS_CONCURRENCY)
     async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-        async def one(slug):
+        async def one(entry):
+            slug, hint = entry if isinstance(entry, tuple) else (entry, None)
             async with sem:
                 data = await _get(client, f"https://{slug}.recruitee.com/api/offers/")
             if not isinstance(data, dict):
@@ -546,6 +603,7 @@ async def fetch_recruitee(slugs):
                     "title": j.get("title"),
                     "company": slug,
                     "country": j.get("country_code") or j.get("country"),
+                    "country_hint": hint,
                     "location": location,
                     "remote": to_bool(j.get("remote")) or "remote" in str(location).lower(),
                     "description_text": j.get("description") or j.get("requirements") or "",
@@ -569,7 +627,8 @@ async def fetch_bamboohr(slugs):
         return out
     sem = asyncio.Semaphore(ATS_CONCURRENCY)
     async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-        async def one(slug):
+        async def one(entry):
+            slug, hint = entry if isinstance(entry, tuple) else (entry, None)
             async with sem:
                 data = await _get(client, f"https://{slug}.bamboohr.com/careers/list")
             if not isinstance(data, dict):
@@ -589,6 +648,7 @@ async def fetch_bamboohr(slugs):
                     "title": j.get("jobOpeningName"),
                     "company": slug,
                     "country": country,
+                    "country_hint": hint,
                     "location": location,
                     "remote": "remote" in location.lower(),
                     "description_text": j.get("jobDescription") or "",
@@ -641,9 +701,14 @@ def fetch_jobspy(region_name, region_cfg):
     country_boards = regions.get("country_boards", {})
     default_boards = regions.get("default_country_boards", ["indeed", "linkedin"])
     delay = regions.get("jobspy_delay_seconds", 2)
+    skip = set(regions.get("skip_jobspy_countries", []))
+    terms = ["software", "data", "finance", "sales", "engineer", "healthcare"]
+    search_term = terms[int(_t.time() // 21600) % len(terms)]
     countries = region_cfg.get("countries", [])
     country_names = regions.get("jobspy_country_indeed", {})
     for country in countries:
+        if country in skip:
+            continue
         boards = country_boards.get(country, default_boards)
         boards = [b for b in boards if b in (region_cfg.get("jobspy_boards") or boards)]
         if not boards:
@@ -654,9 +719,10 @@ def fetch_jobspy(region_name, region_cfg):
             try:
                 kwargs = dict(
                     site_name=[board],
-                    search_term="jobs",
+                    search_term=search_term,
                     location=location_query,
-                    results_wanted=15,
+                    results_wanted=40,
+                    hours_old=24,
                     country_indeed=indeed_country,
                 )
                 df = scrape_jobs(**{k: v for k, v in kwargs.items() if v is not None})
@@ -808,33 +874,39 @@ async def fetch_reliefweb():
     out = []
     appname = os.environ.get("RELIEFWEB_APPNAME", "applyallai")
     try:
-        url = f"https://api.reliefweb.int/v2/jobs?appname={appname}&limit=100"
         async with httpx.AsyncClient() as client:
-            r = await client.get(url, timeout=30)
-            r.raise_for_status()
-            data = r.json()
-        for j in data.get("data", []):
-            f = j.get("fields", {}) or {}
-            countries = f.get("country") or []
-            country = None
-            if isinstance(countries, list) and countries:
-                c0 = countries[0] or {}
-                country = c0.get("iso2") or c0.get("name") or c0.get("iso3")
-            rec = {
-                "job_id": j.get("id"),
-                "title": f.get("title"),
-                "company": (f.get("source") or [{}])[0].get("name") if isinstance(f.get("source"), list) else f.get("source"),
-                "country": country,
-                "location": None,
-                "remote": False,
-                "description_text": f.get("body") or f.get("summary"),
-                "salary_min": None,
-                "salary_max": None,
-                "posted_at": (f.get("date") or {}).get("created"),
-                "closing_date": (f.get("date") or {}).get("closing"),
-                "apply_url": f.get("url"),
-            }
-            out.append(normalize_record(rec, "reliefweb"))
+            for offset in range(0, 1000, 100):
+                url = f"https://api.reliefweb.int/v2/jobs?appname={appname}&limit=100&offset={offset}"
+                r = await client.get(url, timeout=30)
+                r.raise_for_status()
+                data = r.json()
+                page = data.get("data", []) or []
+                if not page:
+                    break
+                for j in page:
+                    f = j.get("fields", {}) or {}
+                    countries = f.get("country") or []
+                    country = None
+                    if isinstance(countries, list) and countries:
+                        c0 = countries[0] or {}
+                        country = c0.get("iso2") or c0.get("name") or c0.get("iso3")
+                    rec = {
+                        "job_id": j.get("id"),
+                        "title": f.get("title"),
+                        "company": (f.get("source") or [{}])[0].get("name") if isinstance(f.get("source"), list) else f.get("source"),
+                        "country": country,
+                        "location": None,
+                        "remote": False,
+                        "description_text": f.get("body") or f.get("summary"),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "posted_at": (f.get("date") or {}).get("created"),
+                        "closing_date": (f.get("date") or {}).get("closing"),
+                        "apply_url": f.get("url"),
+                    }
+                    out.append(normalize_record(rec, "reliefweb"))
+                if len(page) < 100:
+                    break
     except Exception as e:
         print(f"[reliefweb] error: {e}")
     return out
@@ -879,6 +951,36 @@ async def fetch_usajobs():
     return out
 
 
+async def fetch_getonbrd():
+    out = []
+    try:
+        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+            for cat in ("programming", "data-science-analytics", "design-ux", "sysadmin-devops-qa"):
+                r = await client.get(f"https://www.getonbrd.com/api/v0/categories/{cat}/jobs?per_page=100", timeout=30)
+                if r.status_code != 200:
+                    continue
+                for item in r.json().get("data", []):
+                    attr = item.get("attributes", {})
+                    countries = attr.get("countries") or []
+                    rec = {
+                        "job_id": f"getonbrd:{item.get('id')}",
+                        "title": attr.get("title"),
+                        "company": (attr.get("company") or {}).get("data", {}).get("attributes", {}).get("name", ""),
+                        "country": countries[0] if countries else ("GLOBAL_REMOTE" if attr.get("remote") else "CL"),
+                        "location": ", ".join(countries) or "LATAM",
+                        "remote": bool(attr.get("remote")),
+                        "description_text": attr.get("description", ""),
+                        "salary_min": attr.get("min_salary"),
+                        "salary_max": attr.get("max_salary"),
+                        "posted_at": attr.get("published_at"),
+                        "apply_url": (item.get("links") or {}).get("public_url", ""),
+                    }
+                    out.append(normalize_record(rec, "getonbrd"))
+    except Exception as e:
+        print(f"[getonbrd] error: {e}")
+    return out
+
+
 async def fetch_portals(region_cfg):
     feeds = region_cfg.get("feeds", [])
     out = []
@@ -893,6 +995,8 @@ async def fetch_portals(region_cfg):
         tasks.append(fetch_weworkremotely_rss())
     if "reliefweb" in feeds:
         tasks.append(fetch_reliefweb())
+    if "getonbrd" in feeds:
+        tasks.append(fetch_getonbrd())
     # usajobs only for americas
     if "usajobs" in feeds or region_cfg.get("countries", []) and "US" in region_cfg.get("countries", []):
         tasks.append(fetch_usajobs())
@@ -1223,33 +1327,37 @@ async def fetch_jooble():
     key = os.environ.get("JOOBLE_API_KEY")
     if not key:
         return out
-    try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.post(
-                f"https://jooble.org/api/{key}",
-                json={"keywords": "", "location": "", "page": "1"},
-                timeout=30,
-            )
-            r.raise_for_status()
-            data = r.json()
-        for j in data.get("jobs", []) or []:
-            rec = {
-                "job_id": j.get("id"),
-                "title": j.get("title"),
-                "company": j.get("company"),
-                "country": None,
-                "location": j.get("location"),
-                "remote": "remote" in str(j.get("location") or "").lower(),
-                "description_text": j.get("snippet") or "",
-                "salary_min": None,
-                "salary_max": None,
-                "posted_at": j.get("updated"),
-                "closing_date": None,
-                "apply_url": j.get("link") or "",
-            }
-            out.append(normalize_record(rec, "jooble"))
-    except Exception as exc:
-        print(f"[jooble] error: {exc}")
+    locations = load_regions().get("jooble_countries") or [""]
+    async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        for loc_name in locations:
+            try:
+                r = await client.post(
+                    f"https://jooble.org/api/{key}",
+                    json={"keywords": "", "location": loc_name, "page": "1"},
+                    timeout=30,
+                )
+                r.raise_for_status()
+                data = r.json()
+            except Exception as exc:
+                print(f"[jooble] {loc_name} -> {exc}")
+                continue
+            for j in data.get("jobs", []) or []:
+                rec = {
+                    "job_id": j.get("id"),
+                    "title": j.get("title"),
+                    "company": j.get("company"),
+                    "country": None,
+                    "country_hint": normalize_country(loc_name),
+                    "location": j.get("location") or loc_name,
+                    "remote": "remote" in str(j.get("location") or "").lower(),
+                    "description_text": j.get("snippet") or "",
+                    "salary_min": None,
+                    "salary_max": None,
+                    "posted_at": j.get("updated"),
+                    "closing_date": None,
+                    "apply_url": j.get("link") or "",
+                }
+                out.append(normalize_record(rec, "jooble"))
     return out
 
 
@@ -1260,13 +1368,17 @@ async def fetch_adzuna():
     app_key = os.environ.get("ADZUNA_APP_KEY")
     if not app_id or not app_key:
         return out
-    countries = ["gb", "us", "de", "in", "au", "ca", "fr", "nl", "sg", "za"]
+    countries = [
+        "gb", "us", "de", "in", "au", "ca", "fr", "nl", "sg", "za",
+        "br", "mx", "pl", "it", "es", "at", "ch", "be", "nz",
+    ]
     try:
         async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            for cc in countries:
+          for cc in countries:
+            for page in (1, 2, 3):
                 try:
                     r = await client.get(
-                        f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1",
+                        f"https://api.adzuna.com/v1/api/jobs/{cc}/search/{page}",
                         params={
                             "app_id": app_id,
                             "app_key": app_key,

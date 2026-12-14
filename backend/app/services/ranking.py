@@ -451,6 +451,7 @@ def rank_search_results(
     closing_soon: bool = False,
     now: Any | None = None,
     limit: int | None = None,
+    mode: str = "matched",
 ) -> list[dict[str, Any]]:
     """Rank catalog jobs with the hybrid search score used by ``/jobs/search``.
 
@@ -563,9 +564,10 @@ def rank_search_results(
                     continue
         job_city = str(job.get("city_name") or "").strip().lower()
         job_location_text = str(job.get("location_text") or "").lower()
-        if wanted_city:
+        if wanted_city and mode != "matched":
             # Strict city filter when the user picked one; remote rows stay
             # visible only when the location text names the same city.
+            # Matched mode keeps nearby and remote rows visible for ranking.
             if job_city:
                 if job_city != wanted_city:
                     continue
@@ -629,6 +631,10 @@ def rank_search_results(
         if location_terms and all(term in job_location for term in location_terms):
             meta += 0.25
         if wanted_country and str(job.get("country") or "").upper() == wanted_country:
+            meta += 0.25
+        if wanted_city and (
+            job_city == wanted_city or wanted_city in job_location_text
+        ):
             meta += 0.25
         meta = min(meta, 1.0)
 

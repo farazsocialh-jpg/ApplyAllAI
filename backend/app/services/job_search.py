@@ -92,6 +92,14 @@ def _normalize_hf_country(value: str) -> str:
     if len(v) == 2 and v.isalpha():
         return v.upper()
     return _COUNTRY_NAME_ISO.get(v.lower(), v.upper())
+def _role_tokens(roles: list[str], skills: list[str], query: str | None) -> list[str]:
+    """Split roles, skills and the query into up to five search tokens."""
+    text = " ".join([query or "", *roles, *skills[:5]]).lower()
+    stop = {"senior", "junior", "lead", "manager", "the", "and", "for", "with"}
+    toks = [t for t in re.findall(r"[a-z0-9+#.]{2,}", text) if t not in stop]
+    return list(dict.fromkeys(toks))[:5]
+
+
 #: Only these indexed columns are read; never ``SELECT *`` from the parquet.
 HF_INDEX_COLUMNS = (
     "job_id",
@@ -585,35 +593,74 @@ def search_jobs(
 
             if request.country:
                 cc = _normalize_hf_country(request.country)
-                partitions = [(cc, base_cats[0]), ("GLOBAL_REMOTE", base_cats[0])]
+                rings = [
+                    [(cc, base_cats[0])],
+                    [(cc, base_cats[0]), (cc, "general")],
+                    [("GLOBAL_REMOTE", base_cats[0])],
+                ]
             else:
-                partitions = [("GLOBAL_REMOTE", cat) for cat in base_cats[:2]]
+                rings = [
+                    [("GLOBAL_REMOTE", cat) for cat in base_cats[:2]],
+                    [("GLOBAL_REMOTE", "general")],
+                ]
 
             role_query = index_query or next((r.strip() for r in (request.roles or []) if r and r.strip()), None)
-            per_partition_limit = max(15, request.limit // max(1, len(partitions)))
             collected: list[NormalizedJob] = []
-            for country, category in partitions[:HF_MAX_PARTITION_SCANS]:
-                try:
-                    rows = search_hf_partitions(
-                        [(country, category)],
-                        query=role_query,
-                        remote_only=remote_only,
-                        limit=per_partition_limit,
-                    )
-                    for row in rows or []:
-                        job = _convert_hf_row(row)
-                        if job is not None:
-                            collected.append(job)
-                except Exception as exc:  # noqa: BLE001 - skip this partition
-                    logger.warning(
-                        "hf_search_failed partition=%s/%s error=%s",
-                        country,
-                        category,
-                        type(exc).__name__,
-                    )
-                finally:
-                    _reset_hf_connection()
-                    gc.collect()
+            wanted = max(15, min(int(request.limit or 20), 60))
+            answered = False
+            scans = 0
+            for ring in rings:
+                if answered or scans >= HF_MAX_PARTITION_SCANS:
+                    break
+                for country, category in ring[:HF_MAX_PARTITION_SCANS]:
+                    if scans >= HF_MAX_PARTITION_SCANS:
+                        break
+                    scans += 1
+                    try:
+                        rows = search_hf_partitions(
+                            [(country, category)],
+                            query=role_query,
+                            remote_only=remote_only,
+                            limit=wanted,
+                        )
+                        for row in rows or []:
+                            job = _convert_hf_row(row)
+                            if job is not None:
+                                collected.append(job)
+                        if rows:
+                            answered = True
+                    except Exception as exc:  # noqa: BLE001 - skip this partition
+                        logger.warning(
+                            "hf_search_failed partition=%s/%s error=%s",
+                            country,
+                            category,
+                            type(exc).__name__,
+                        )
+                    finally:
+                        _reset_hf_connection()
+                        gc.collect()
+                    if answered:
+                        break
+            if not collected and role_query and scans < HF_MAX_PARTITION_SCANS:
+                # Nothing matched the tokens: fall back to the newest rows so
+                # ranking can still order them.
+                for country, category in rings[0]:
+                    try:
+                        rows = search_hf_partitions(
+                            [(country, category)],
+                            query=None,
+                            remote_only=remote_only,
+                            limit=wanted,
+                        )
+                        for row in rows or []:
+                            job = _convert_hf_row(row)
+                            if job is not None:
+                                collected.append(job)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    finally:
+                        _reset_hf_connection()
+                        gc.collect()
             return collected
 
         hf_jobs = _run_single_flight(
@@ -645,6 +692,7 @@ def search_jobs(
         location=request.location,
         closing_soon=request.closing_soon,
         limit=None,
+        mode="all" if all_jobs else "matched",
     )
 
     total = len(ranked)
@@ -898,12 +946,16 @@ def search_hf_partitions(partitions, query=None, last_posted_at=None, limit=50, 
     if last_posted_at is not None:
         conditions.append("posted_at < $last_posted_at")
         params["last_posted_at"] = last_posted_at
-    if query:
-        conditions.append(
-            "(title ILIKE '%' || $query || '%' OR company ILIKE '%' || $query || '%' "
-            "OR COALESCE(location, '') ILIKE '%' || $query || '%')"
-        )
-        params["query"] = str(query)
+    tokens = _role_tokens([], [], query) if isinstance(query, str) else list(query or [])
+    if tokens:
+        or_clauses = []
+        for idx, tok in enumerate(tokens[:5]):
+            pname = f"tok_{idx}"
+            params[pname] = tok
+            or_clauses.append(
+                f"(title ILIKE '%' || ${pname} || '%' OR company ILIKE '%' || ${pname} || '%')"
+            )
+        conditions.append("(" + " OR ".join(or_clauses) + ")")
 
     where_sql = " AND ".join(conditions)
     projection = ", ".join(HF_INDEX_COLUMNS)

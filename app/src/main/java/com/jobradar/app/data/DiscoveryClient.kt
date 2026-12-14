@@ -268,6 +268,16 @@ object DiscoveryClient {
         data class Failure(val error: String) : EdgeShardResult
     }
 
+    /** Region bucket for the geo-ring shard fallback. */
+    private fun regionForCountry(cc: String): String? = when (cc.uppercase()) {
+        "PK", "IN", "BD", "SG", "MY", "PH", "ID", "VN", "AU", "NZ", "JP", "KR" -> "apac"
+        "AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "MA", "TR" -> "mena"
+        "NG", "KE", "ZA", "GH" -> "africa_remote"
+        "BR", "MX", "CO", "AR", "CL" -> "americas"
+        "GB", "DE", "FR", "NL", "ES", "IT", "PL", "SE" -> "europe"
+        else -> null
+    }
+
     suspend fun fetchEdgeShard(
         preferences: SharedPreferences,
         country: String?,
@@ -313,13 +323,24 @@ object DiscoveryClient {
         }
 
         fun pageFile(cat: String) = if (page <= 0) "$cat.json.gz" else "${cat}_p${page}.json.gz"
-        // Strict shard isolation: a country feed never mixes in GLOBAL_REMOTE,
-        // and the remote feed never reaches into a country shard.
+        val base = "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards"
+        val regionSlug = regionForCountry(cc)
+        // Geo-ring fallback: country -> region -> GLOBAL_REMOTE. Small country
+        // shards often hold only a few rows, so the loop keeps going until it
+        // has enough listings.
         val candidates = buildList {
-            add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/${pageFile(category)}")
-            if (category != "all") {
-                add("https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$cc/${pageFile("all")}")
+            if (cc != "GLOBAL_REMOTE") {
+                add("$base/countries/$cc/${pageFile(category)}")
+                if (category != "all") {
+                    add("$base/countries/$cc/${pageFile("all")}")
+                }
             }
+            if (regionSlug != null) {
+                add("$base/regions/$regionSlug/${pageFile(category)}")
+                add("$base/regions/$regionSlug/${pageFile("all")}")
+            }
+            add("$base/GLOBAL_REMOTE/${pageFile(category)}")
+            add("$base/GLOBAL_REMOTE/${pageFile("all")}")
         }
 
         // Keep the last downloaded shard on disk so a 304 Not Modified (or a
@@ -329,8 +350,8 @@ object DiscoveryClient {
         val collected = mutableListOf<Listing>()
         var gotCountryHit = false
         for (urlStr in candidates) {
-            val isCountryShard = cc != "GLOBAL_REMOTE" && "/shards/$cc/" in urlStr
-            if (isCountryShard && gotCountryHit) continue
+            if (collected.size >= 20) break
+            val isCountryShard = cc != "GLOBAL_REMOTE" && "/countries/$cc/" in urlStr
             val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
             val key = urlStr.hashCode().toString()
             val etagKey = "edge_etag_$key"
@@ -407,10 +428,17 @@ object DiscoveryClient {
         val q = query.trim()
         if (q.isEmpty()) return@withContext DiscoveryResult.Success(emptyList(), hasMore = false, total = 0)
         val encodedQ = URLEncoder.encode(q, "UTF-8")
+        val ccFilter = country?.trim()?.uppercase()?.takeIf { it.length == 2 }
         val endpoint = buildString {
-            append("https://datasets-server.huggingface.co/search")
-            append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
-            append("&query=").append(encodedQ)
+            if (ccFilter != null) {
+                append("https://datasets-server.huggingface.co/filter")
+                append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
+                append("&where=").append(URLEncoder.encode("country='$ccFilter'", "UTF-8"))
+            } else {
+                append("https://datasets-server.huggingface.co/search")
+                append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
+                append("&query=").append(encodedQ)
+            }
             append("&offset=").append(offset.coerceAtLeast(0))
             append("&length=").append(limit.coerceIn(1, 100))
         }
@@ -429,7 +457,6 @@ object DiscoveryClient {
             val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
             val root = Json.parseToJsonElement(body).jsonObject
             val rows = (root["rows"] as? JsonArray).orEmpty()
-            val ccFilter = country?.trim()?.uppercase()?.takeIf { it.length == 2 }
             val items = rows.mapNotNull { element ->
                 val row = ((element as? JsonObject)?.get("row") as? JsonObject) ?: return@mapNotNull null
                 val rowCountry = row.str("country").orEmpty().uppercase()
@@ -484,6 +511,11 @@ object DiscoveryClient {
                     closingAt = row.str("closing_date") ?: row.str("closing_at"),
                     remoteScope = scope,
                 )
+            }
+            if (items.isEmpty() && ccFilter != null) {
+                // The /filter index can be cold or miss a country; fall back to
+                // the full-text /search endpoint.
+                return@withContext searchHuggingFaceCatalog(query, null, limit, offset)
             }
             val total = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: rows.size
             DiscoveryResult.Success(

@@ -42,15 +42,29 @@ ANCHORS = {
 }
 
 RULES = [
-    (r"\b(software|developer|programmer|devops|backend|frontend|fullstack|full.stack|sre|site reliability|cloud|infrastructure|systems? admin|network|cyber|security engineer|entwickler|fachinformatiker|informatik|systemadministrator|développeur|ingénieur logiciel|ontwikkelaar|desarrollador)\b", "it_software"),
-    (r"\b(data scientist|machine learning|ml engineer|ai engineer|artificial intelligence|data analyst|data engineer|analytics|business intelligence|bi analyst|datenanalyst|datenwissenschaftler|künstliche intelligenz|analyste de données|analista de datos)\b", "data_ai"),
-    (r"\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist|therapist|care worker|paramedic|pflege|krankenpfleger|pflegekraft|arzt|ärztin|apotheker|klinik|gesundheit|infirmier|infirmière|médecin|santé|verpleegkundige|enfermero|médico)\b", "healthcare"),
-    (r"\b(accountant|financial|finance|banker|auditor|tax|payroll|budget|controller|investment|treasury|buchhalter|buchhaltung|finanzen|steuerberater|wirtschaftsprüfer|comptable|contrôleur|contable|finanzas)\b", "finance"),
-    (r"\b(designer|ux|ui|graphic|creative|art director|illustrator|product design)\b", "design"),
-    (r"\b(sales|marketing|growth|account executive|business development|seo|content|social media|brand|copywriter|vertrieb|verkauf|außendienst|kundenberater|commercial|vente|verkoop|ventas)\b", "sales_marketing"),
-    (r"\b(electrician|plumber|carpenter|mechanic|welder|construction|laborer|technician|maintenance|trades|elektriker|mechaniker|mechatroniker|schlosser|handwerker|monteur|bau|lager|électricien|mécanicien|technicien|electricista|mecánico|técnico)\b", "trades_manual"),
-    (r"\b(operations|project coordinator|logistics|supply chain|humanitarian|ngo|nonprofit|program officer|monitoring and evaluation|m&e|logistik|spedition|projektmanager|betriebsleiter|logistique|chaîne d'approvisionnement|logística|operaciones)\b", "operations_ngo"),
+    (r"\b(software|developer|programmer|devops|backend|frontend|fullstack|full.stack|sre|cloud|infrastructure|systems? admin|network|cyber|security engineer|qa|mobile|ios|android|flutter|kotlin|entwickler|fachinformatiker|informatik|systemadministrator|développeur|ingénieur logiciel|ontwikkelaar|desarrollador|programador|programista|utvecklare)\b", "it_software"),
+    (r"\b(data scientist|machine learning|ml engineer|ai engineer|artificial intelligence|data analyst|data engineer|analytics|business intelligence|bi analyst|sql|etl|datenanalyst|datenwissenschaftler|künstliche intelligenz|analyste de données|analista de datos|ciencia de dados)\b", "data_ai"),
+    (r"\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist|therapist|care worker|paramedic|pflege|krankenpfleger|pflegekraft|arzt|ärztin|apotheker|klinik|gesundheit|infirmier|infirmière|médecin|santé|verpleegkundige|zorg|enfermero|médico|saúde|pielęgniarka|sjuksköterska)\b", "healthcare"),
+    (r"\b(accountant|financial|finance|banker|auditor|tax|payroll|budget|controller|investment|treasury|buchhalter|buchhaltung|finanzen|steuerberater|wirtschaftsprüfer|comptable|contrôleur|contable|finanzas|financeiro|księgowy|ekonom)\b", "finance"),
+    (r"\b(designer|ux|ui|graphic|creative|art director|illustrator|product design|grafik|gestalter|diseñador|graphiste|ontwerper)\b", "design"),
+    (r"\b(sales|marketing|growth|account executive|business development|seo|content|social media|brand|copywriter|customer success|retail|cashier|barista|vertrieb|verkauf|außendienst|kundenberater|einzelhandel|commercial|vente|verkoop|ventas|vendas|sprzedaż|sälj)\b", "sales_marketing"),
+    (r"\b(electrician|plumber|carpenter|mechanic|welder|construction|laborer|technician|maintenance|trades|warehouse|driver|forklift|elektriker|mechaniker|mechatroniker|schlosser|handwerker|monteur|bau|lager|fahrer|électricien|mécanicien|technicien|bâtiment|magasinier|magazijn|bouwvakker|electricista|mecánico|técnico|operario)\b", "trades_manual"),
+    (r"\b(operations|project coordinator|project manager|logistics|supply chain|humanitarian|ngo|nonprofit|program officer|hr\b|human resources|recruiter|talent|legal|lawyer|counsel|teacher|tutor|logistik|spedition|projektmanager|betriebsleiter|personal|einkauf|logistique|chaîne d'approvisionnement|ressources humaines|juriste|logística|operaciones|recursos humanos)\b", "operations_ngo"),
 ]
+
+SKILL_VOCAB = (
+    "python", "sql", "java", "kotlin", "javascript", "typescript", "react", "node",
+    "aws", "azure", "gcp", "docker", "kubernetes", "terraform", "linux", "git",
+    "power bi", "tableau", "excel", "spark", "airflow", "dbt", "snowflake",
+    "machine learning", "pytorch", "tensorflow", "fastapi", "django", "spring",
+    "figma", "salesforce", "sap", "autocad", "accounting", "nursing", "logistics",
+)
+
+
+def extract_skills_tags(title: str, description: str) -> str:
+    hay = f"{title} {(description or '')[:1500]}".lower()
+    hits = [s for s in SKILL_VOCAB if re.search(rf"\b{re.escape(s)}\b", hay)]
+    return ",".join(hits[:10])
 
 
 def stage1(title):
@@ -91,6 +105,7 @@ def classify_record(rec):
     if cat is None:
         cat = stage2(title, desc)
     rec["category"] = cat
+    rec["skills_tags"] = extract_skills_tags(title, desc)
     return rec
 
 
