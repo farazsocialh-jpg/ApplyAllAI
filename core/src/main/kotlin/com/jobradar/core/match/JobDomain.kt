@@ -1,0 +1,20 @@
+package com.jobradar.core.match
+
+/**
+ * Coarse career domain used by [CvDomainConsensus] to reconcile the
+ * structured-extractor opinion with the independent raw-text opinion.
+ *
+ * Values mirror the domain buckets referenced by the consensus rules.
+ */
+enum class JobDomain {
+    ACADEMIC_RESEARCH,
+    ENVIRONMENTAL_HSE,
+    DATA_BI,
+    SOFTWARE_ENG,
+    ENGINEERING_INDUSTRIAL,
+    HEALTHCARE_CLINICAL,
+    FINANCE_ACCOUNTING,
+    SALES_MARKETING,
+    OPERATIONS_HR,
+    GENERAL,
+}
