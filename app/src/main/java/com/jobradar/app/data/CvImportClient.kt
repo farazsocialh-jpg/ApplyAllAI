@@ -178,10 +178,3 @@ object CvImportClient {
         }
     }
 }
-```
-
-Wait, I used JSONArray import but not strictly needed. Keep.
-
-Now wire into importCvFile. The user spec says try backend first with extracted text, fall back to GoldStandardCvParser. The current flow extracts layout lines. To follow spec minimally and avoid breaking the existing import flow, I could add a backend attempt before the local parse: extract text, try parseCvText, if non-null applyParsed and return. But the importCvFile is synchronous-ish (launches coroutine). Let me modify to try backend first.
-
-Actually, modifying importCvFile substantially could break tests. Let me check if there are tests for importCvFile. Search.<|end|><|start|> fileList
