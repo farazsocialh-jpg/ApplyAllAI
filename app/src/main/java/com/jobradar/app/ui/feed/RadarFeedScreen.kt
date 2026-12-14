@@ -111,10 +111,18 @@ import kotlin.math.roundToInt
  * True when the listing shares a skill or a target-role word with the profile.
  * Used by the Matched tab so unrelated roles stay under Explore.
  */
-private fun hasRoleTie(ranked: RankedListing): Boolean =
-    ranked.skillHits.isNotEmpty() ||
-        ranked.fit.matches.any { it.link != SkillLink.NONE } ||
-        ranked.dna.domainBar >= 0.10f
+private fun hasRoleTie(ranked: RankedListing, targetTitles: List<String>): Boolean {
+    if (ranked.skillHits.isNotEmpty() || ranked.fit.matches.any { it.link != SkillLink.NONE }) {
+        return true
+    }
+    val titleLower = ranked.listing.title.lowercase()
+    val stopWords = setOf("senior", "junior", "lead", "global", "manager", "associate", "remote", "usa", "pakistan")
+    val roleWords = targetTitles
+        .flatMap { it.lowercase().split(Regex("""[^a-z0-9]+""")) }
+        .filter { it.length >= 4 && it !in stopWords }
+        .toSet()
+    return roleWords.any { titleLower.contains(it) }
+}
 
 /** `Posted Dec 7 (2d ago)` from an ISO-8601 instant. */
 private fun postedLine(iso: String?, hoursAgo: Double): String {
@@ -411,7 +419,7 @@ fun RadarFeedScreen(
             val mode = ranked.listing.workMode.trim().lowercase()
             // Matched keeps only roles with a skill or target-title tie.
             // Roles with no overlap stay under Explore.
-            (allJobs || hasRoleTie(ranked)) &&
+            (allJobs || hasRoleTie(ranked, state.activePersona.targetTitles)) &&
                 (state.workModeFilter.isEmpty() || mode in state.workModeFilter || mode == "unknown") &&
                 (
                     state.employmentTypeFilter.isEmpty() ||

@@ -2463,13 +2463,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             // the newest rows; a typed query falls through to the full Hugging
             // Face Parquet catalog when the Render backend is unreachable or
             // not configured (no auth token and no profile).
-            val backendDisabled = state.apiAuthToken.isBlank() && state.profile == null
-            if (state.search.isNotBlank() && fetched.isEmpty() &&
-                (failureError != null || backendDisabled)
-            ) {
+            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val hfQuery = state.search.trim().ifBlank {
+                if (allJobs) "engineer OR analyst OR lecturer OR manager"
+                else state.activePersona.targetTitles.firstOrNull()
+                    ?: state.profile?.skills?.firstOrNull()
+                    ?: ""
+            }
+            if (hfQuery.isNotBlank() && fetched.isEmpty()) {
                 when (
                     val hf = com.jobradar.app.data.DiscoveryClient.searchHuggingFaceCatalog(
-                        query = state.search,
+                        query = hfQuery,
                         country = state.selectedCountry.takeIf {
                             it.isNotBlank() && !it.equals("GLOBAL_REMOTE", ignoreCase = true)
                         },
@@ -2480,9 +2484,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         fetched = hf.listings
                         fetchedHasMore = hf.hasMore
                         fetchedTotal = hf.total
-                        if (fetched.isNotEmpty() && !append) {
-                            message = "Catalog search · ${fetched.size} listing(s)"
-                        }
                     }
                     is com.jobradar.app.data.DiscoveryResult.Failure -> {
                         if (failureError == null) failureError = hf.error
