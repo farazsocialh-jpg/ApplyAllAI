@@ -120,6 +120,19 @@ def to_float(value):
         return None
 
 
+QUOTE_PAIRS = {"\"": "\"", "'": "'", "“": "”", "‘": "’"}
+
+
+def clean_text(value: Any) -> str:
+    """Trim, drop wrapping quotes and collapse whitespace."""
+    if not isinstance(value, str):
+        return "" if value is None else str(value).strip()
+    s = " ".join(value.split())
+    while len(s) >= 2 and s[0] in QUOTE_PAIRS and s[-1] == QUOTE_PAIRS[s[0]]:
+        s = " ".join(s[1:-1].split())
+    return s
+
+
 def normalize_record(rec: Dict[str, Any], source: str) -> Dict[str, Any]:
     job_id = rec.get("job_id") or rec.get("id") or rec.get("global_id") or rec.get("uuid")
     if not job_id:
@@ -128,8 +141,8 @@ def normalize_record(rec: Dict[str, Any], source: str) -> Dict[str, Any]:
         job_id = hashlib.md5(base.encode()).hexdigest()
     return {
         "job_id": str(job_id),
-        "title": rec.get("title") or rec.get("job_title") or "",
-        "company": rec.get("company") or rec.get("company_name") or rec.get("employer") or "",
+        "title": clean_text(rec.get("title") or rec.get("job_title") or ""),
+        "company": clean_text(rec.get("company") or rec.get("company_name") or rec.get("employer") or ""),
         "country": normalize_country(rec.get("country") or rec.get("country_iso") or rec.get("country_code") or rec.get("location_country")),
         "category": rec.get("category") or rec.get("job_category") or "",
         "location": rec.get("location") or rec.get("location_name") or "",

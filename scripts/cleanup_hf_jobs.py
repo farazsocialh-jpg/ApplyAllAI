@@ -85,6 +85,20 @@ def main():
         """
     )
 
+    # Strip wrapping quotes and extra spaces so company/title counts merge.
+    for col in ("company", "title"):
+        con.execute(
+            f"""
+            UPDATE joined SET {col} = regexp_replace(
+                regexp_replace(trim(coalesce({col}, '')), '^[\"''“”‘’]+', ''),
+                '[\"''“”‘’]+$', ''
+            )
+            """
+        )
+        con.execute(
+            f"UPDATE joined SET {col} = regexp_replace(trim({col}), '\\s+', ' ', 'g')"
+        )
+
     rows = con.execute("SELECT * FROM joined WHERE lower(coalesce(category, '')) = 'general'").fetchall()
     cols = [d[0] for d in con.description]
     import classify_jobs
