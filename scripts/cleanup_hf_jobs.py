@@ -145,18 +145,15 @@ def main():
             [country, category, str(folder / "descriptions.parquet")],
         )
 
-    try:
-        api.delete_folder(path="GL", repo_id=REPO_ID, repo_type="dataset")
-        print("Deleted GL/ folder on HF.")
-    except Exception as exc:
-        print(f"Warning: could not delete GL/ folder: {exc}")
-
     api.create_repo(REPO_ID, repo_type="dataset", private=False, exist_ok=True)
     api.upload_folder(
         folder_path=str(out_root),
         repo_id=REPO_ID,
         repo_type="dataset",
         commit_message="One-time cleanup: remap GL, reclassify, dedup job_id",
+        # Remove partitions that the cleaned data no longer has (empty
+        # country/category pairs). Edge shards stay untouched.
+        delete_patterns="*/*/*.parquet",
     )
     print(f"Uploaded cleaned dataset from {out_root}")
 
