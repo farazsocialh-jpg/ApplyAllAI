@@ -20,8 +20,31 @@ data class NerParseOutcome(val profile: StructuredCvProfile, val avgConfidence: 
 
 object ResumeNerParser {
 
-    private const val BASE_URL =
+    private const val PRIMARY_BASE_URL =
         "https://huggingface.co/Ferax12/applyallai-models/resolve/main/resume-ner"
+    private const val FALLBACK_BASE_URL =
+        "https://huggingface.co/oksomu/resume-ner/resolve/main"
+
+    private fun openWithRedirects(startUrl: String): HttpURLConnection {
+        var current = startUrl
+        repeat(6) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 60_000
+                setRequestProperty("User-Agent", "ApplyAllAI/0.3")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val next = conn.getHeaderField("Location") ?: return conn
+                conn.disconnect()
+                current = URL(URL(current), next).toString()
+            } else {
+                return conn
+            }
+        }
+        throw IllegalStateException("Too many redirects for $startUrl")
+    }
     private val MODEL_FILES = listOf(
         "onnx/model_quantized.onnx",
         "config.json",
@@ -46,35 +69,49 @@ object ResumeNerParser {
     suspend fun ensureModelDownloaded(
         context: Context,
         onProgress: (Float) -> Unit,
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (isModelReady(context)) return@withContext true
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (isModelReady(context)) return@withContext Result.success(Unit)
         val root = modelDir(context)
-        MODEL_FILES.forEachIndexed { idx, rel ->
-            val target = File(root, rel)
-            target.parentFile?.mkdirs()
-            val tmp = File(target.parentFile, "${target.name}.part")
-            val conn = (URL("$BASE_URL/$rel").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15_000
-                readTimeout = 60_000
-            }
-            if (conn.responseCode !in 200..299) return@withContext false
-            val total = conn.contentLengthLong.coerceAtLeast(1L)
-            conn.inputStream.use { input ->
-                tmp.outputStream().use { output ->
-                    val buf = ByteArray(16 * 1024)
-                    var readTotal = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n <= 0) break
-                        output.write(buf, 0, n)
-                        readTotal += n
-                        onProgress((idx + (readTotal.toFloat() / total).coerceIn(0f, 1f)) / MODEL_FILES.size)
+        var lastError = "Download failed"
+
+        for (baseUrl in listOf(PRIMARY_BASE_URL, FALLBACK_BASE_URL)) {
+            val ok = runCatching {
+                MODEL_FILES.forEachIndexed { idx, rel ->
+                    val target = File(root, rel)
+                    target.parentFile?.mkdirs()
+                    if (target.exists() && target.length() > 16) return@forEachIndexed
+
+                    val tmp = File(target.parentFile, "${target.name}.part")
+                    val conn = openWithRedirects("$baseUrl/$rel")
+                    try {
+                        if (conn.responseCode !in 200..299) {
+                            throw IllegalStateException("HTTP ${conn.responseCode} for $rel")
+                        }
+                        val total = conn.contentLengthLong.coerceAtLeast(1L)
+                        conn.inputStream.use { input ->
+                            tmp.outputStream().use { output ->
+                                val buf = ByteArray(32 * 1024)
+                                var readTotal = 0L
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    output.write(buf, 0, n)
+                                    readTotal += n
+                                    val filePct = (readTotal.toFloat() / total).coerceIn(0f, 1f)
+                                    onProgress(((idx + filePct) / MODEL_FILES.size).coerceIn(0f, 1f))
+                                }
+                            }
+                        }
+                        tmp.renameTo(target)
+                    } finally {
+                        conn.disconnect()
                     }
                 }
             }
-            tmp.renameTo(target)
+            if (ok.isSuccess) return@withContext Result.success(Unit)
+            lastError = ok.exceptionOrNull()?.message ?: lastError
         }
-        true
+        Result.failure(IllegalStateException(lastError))
     }
 
     suspend fun parseAndClose(

@@ -802,23 +802,55 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun setCvParseMode(mode: CvParseMode) {
-        updateOnboarding { it.copy(parseMode = mode) }
+        updateOnboarding { it.copy(parseMode = mode, parseError = "") }
         val app = getApplication<android.app.Application>()
 
-        // 1. If Accurate/Deep tapped and model isn't downloaded yet, download now with progress
         if (mode != CvParseMode.FAST && ResumeNerParser.canRunOnDevice(app) && !ResumeNerParser.isModelReady(app)) {
             viewModelScope.launch {
-                updateOnboarding { it.copy(isParsing = true, parseStatus = "parsing", parseStageLabel = "Downloading Resume-NER (63 MB)…") }
-                ResumeNerParser.ensureModelDownloaded(app) { pct ->
-                    updateOnboarding { it.copy(modelDownloadProgress = pct, parseStageLabel = "Downloading Resume-NER (${(pct * 100).toInt()}%)") }
+                var downloaded = false
+                try {
+                    updateOnboarding {
+                        it.copy(
+                            isParsing = true,
+                            parseStatus = "parsing",
+                            parseStageLabel = "Downloading Resume-NER (0%)…",
+                            modelDownloadProgress = 0f,
+                        )
+                    }
+                    val result = ResumeNerParser.ensureModelDownloaded(app) { pct ->
+                        updateOnboarding {
+                            it.copy(
+                                modelDownloadProgress = pct,
+                                parseStageLabel = "Downloading Resume-NER (${(pct * 100).toInt()}%)…",
+                            )
+                        }
+                    }
+                    downloaded = result.isSuccess
+                    if (!downloaded) {
+                        val err = result.exceptionOrNull()?.message ?: "Download failed"
+                        updateOnboarding {
+                            it.copy(
+                                parseMode = CvParseMode.FAST,
+                                parseError = "NER download failed ($err). Switched to Fast mode.",
+                            )
+                        }
+                    }
+                } finally {
+                    updateOnboarding {
+                        it.copy(
+                            modelDownloadProgress = null,
+                            isParsing = false,
+                            parseStatus = if (downloaded && lastCvBytes != null) "parsing" else "idle",
+                        )
+                    }
                 }
-                updateOnboarding { it.copy(modelDownloadProgress = null, isParsing = false, parseStatus = if (lastCvBytes != null) "parsing" else "idle") }
-                lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
+                if (downloaded) {
+                    lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
+                }
             }
             return
         }
 
-        // 2. If a CV is already uploaded, re-parse immediately with the newly selected mode
         lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
     }
 

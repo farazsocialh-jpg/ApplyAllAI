@@ -27,7 +27,7 @@ object CvPipeline {
         var stageLabel = "Fast layout parser · ${s1.confidence}%"
 
         if (mode != CvParseMode.FAST && ResumeNerParser.canRunOnDevice(context)) {
-            if (ResumeNerParser.ensureModelDownloaded(context, onDownloadProgress)) {
+            if (ResumeNerParser.ensureModelDownloaded(context, onDownloadProgress).isSuccess) {
                 val ner = ResumeNerParser.parseAndClose(context, lines, profile)
                 profile = ner.profile
                 nerConf = ner.avgConfidence
