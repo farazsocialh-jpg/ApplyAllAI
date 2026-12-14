@@ -125,6 +125,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     // On-device CV parsing (Apache-2.0 PDF engine + Google ML Kit OCR).
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(libs.androidx.compose.ui.tooling.preview)
     testImplementation(libs.junit)

@@ -29,6 +29,8 @@ import com.jobradar.app.data.DbKeyStore
 import com.jobradar.app.data.ContactVerification
 import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
+import com.jobradar.app.data.CvParseMode
+import com.jobradar.app.data.CvPipeline
 import com.jobradar.app.data.GoldStandardCvParser
 import com.jobradar.app.data.LayoutCvExtractor
 import com.jobradar.app.data.AuthClient
@@ -203,6 +205,8 @@ data class OnboardingDraft(
     /** idle | parsing | done | error */
     val parseStatus: String = "idle",
     val parseStageLabel: String = "",
+    val parseMode: CvParseMode = CvParseMode.FAST,
+    val modelDownloadProgress: Float? = null,
     val parseError: String = "",
     /** Verbatim stage/status reported by the import service, never simulated. */
     val backendStatus: String = "",
@@ -792,6 +796,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         )
     }
 
+    fun setCvParseMode(mode: CvParseMode) {
+        updateOnboarding { it.copy(parseMode = mode) }
+    }
+
     /** Parses the uploaded file entirely on-device and feeds the text to CvTextParser. */
     fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
         if (state.onboarding.parseStatus == "parsing") return
@@ -838,35 +846,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             }
             // Pass 1-3 run entirely on-device: layout extraction, dual parse +
             // audit, then a targeted reparse of the flagged gaps.
-            val local = withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    val lines = LayoutCvExtractor.extract(getApplication(), bytes, fileName, mimeType)
-                    GoldStandardCvParser.parseDetailed(lines)
-                }.getOrNull()
-            }
-            val layoutProfile = local?.profile
-            val layoutUsable = layoutProfile != null &&
-                (layoutProfile.experiences.isNotEmpty() || layoutProfile.summary.isNotBlank() || layoutProfile.skills.isNotEmpty())
-            var stage = "On-device 3-pass parser"
-            var backendStage = "layout → audit → targeted reparse"
-            var cv: StructuredCvProfile? = null
-            if (local != null && layoutUsable) {
-                cv = local.profile.copy(diagnostics = local.diagnostics)
-                stage = "On-device 3-pass parser · ${local.confidence}% confidence"
-            } else {
-                // Images and unreadable layouts fall back to plain/OCR text
-                // extraction, which also runs entirely on-device.
-                cv = runCatching {
-                    val context = getApplication<android.app.Application>()
-                    val parsed = CvFileParser.parse(context, bytes, fileName, mimeType)
-                    if (parsed.diagnostics.any { it.startsWith("No CV text") }) {
-                        throw IllegalStateException("No text could be extracted from $fileName.")
+                    val app = getApplication<android.app.Application>()
+                    val lines = LayoutCvExtractor.extract(app, bytes, fileName, mimeType)
+                    CvPipeline.parse(app, lines, state.onboarding.parseMode) { pct ->
+                        updateOnboarding { it.copy(modelDownloadProgress = pct, parseStageLabel = "Downloading NER model (${(pct * 100).toInt()}%)") }
                     }
-                    parsed
                 }.getOrNull()
-                stage = "On-device parser"
-                backendStage = "on-device"
             }
+            updateOnboarding { it.copy(modelDownloadProgress = null) }
+            val cv = outcome?.profile
+            val stage = outcome?.stageLabel ?: "On-device parser"
+            val backendStage = if (outcome?.quality?.needsStage3 == true) "needs_review" else "verified"
             if (cv != null) {
                 applyParsed(
                     cv = cv,

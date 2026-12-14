@@ -31,7 +31,7 @@ object GoldStandardCvParser {
     private const val OCR_CONFIDENCE_THRESHOLD = 0.70f
 
     private enum class Section {
-        HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, AWARDS, PROJECTS, NONE,
+        HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, AWARDS, PROJECTS, OTHER, NONE,
     }
 
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
@@ -204,6 +204,9 @@ object GoldStandardCvParser {
         val awards = mutableListOf<String>()
         val projects = mutableListOf<String>()
 
+        val bodyFontSize = lines.map { it.fontSize }.filter { it > 0f }.sorted()
+            .let { sizes -> if (sizes.isEmpty()) 11f else sizes[sizes.size / 2] }
+
         var section = Section.NONE
         var currentIndex = -1
         var awaitingCompany = false
@@ -211,7 +214,7 @@ object GoldStandardCvParser {
         for ((index, styled) in lines.withIndex()) {
             val text = styled.text.trim()
             if (text.isEmpty()) continue
-            val detected = detectSection(text, styled)
+            val detected = detectSection(text, styled, bodyFontSize, section)
             if (detected != null) {
                 section = detected
                 currentIndex = -1
@@ -935,22 +938,21 @@ object GoldStandardCvParser {
         return value.replace(Regex("""\s+"""), " ").trim()
     }
 
-    /** The first non-empty header line on page 1 that looks like a person's name. */
+    private val NAME_PREFIXES = Regex("""^(?:Dr|Prof|Mr|Ms|Mrs|Engr)\.?\s+""", RegexOption.IGNORE_CASE)
+    private val CREDENTIAL_SUFFIX = Regex("""(?:,\s*(?:PhD|Ph\.D|MD|FHEA|MSc|MPhil|BSc|MBBS|PE|PMP|MBA|CPA|CFA)(?:\s*\([^)]*\))?)+$""", RegexOption.IGNORE_CASE)
+
+    private fun cleanPersonName(text: String): String =
+        NAME_PREFIXES.replace(CREDENTIAL_SUFFIX.replace(text.trim(), "").trim().trim(','), "").trim()
+
     private fun extractName(header: List<StyledLine>): String {
-        val pageOne = header.filter { it.page <= 1 }
-        val scope = pageOne.ifEmpty { header }
+        val scope = header.filter { it.page <= 1 }.ifEmpty { header }
         val chosen = scope.take(6).firstOrNull { line ->
             val text = line.text.trim()
-            text.isNotEmpty() &&
-                !EMAIL.containsMatchIn(text) &&
-                !PHONE.containsMatchIn(text) &&
-                !URL.containsMatchIn(text) &&
-                !text.contains('@') &&
-                text.none { it.isDigit() } &&
-                detectSection(text, line) == null &&
-                plausibleName(text)
+            text.isNotEmpty() && !EMAIL.containsMatchIn(text) && !PHONE.containsMatchIn(text) &&
+                !URL.containsMatchIn(text) && !text.contains('@') && text.none { it.isDigit() } &&
+                detectSection(text, line) == null && plausibleName(cleanPersonName(text))
         }
-        return chosen?.text?.trim().orEmpty()
+        return chosen?.text?.trim()?.let { CREDENTIAL_SUFFIX.replace(it, "").trim().trim(',') }.orEmpty()
     }
 
     private fun plausibleName(text: String): Boolean {
@@ -961,16 +963,15 @@ object GoldStandardCvParser {
     }
 
     private fun extractLocation(text: String): String? {
+        if (CREDENTIAL_SUFFIX.containsMatchIn(text) || NAME_PREFIXES.containsMatchIn(text)) return null
         val parts = text.split('|', '•', '·').map { it.trim() }.filter { it.isNotEmpty() }
         for (part in parts) {
             if (EMAIL.containsMatchIn(part) || URL.containsMatchIn(part) || PHONE.containsMatchIn(part)) continue
-            if (part.count { it.isLetter() } < 3) continue
-            if (part.length > 60) continue
-            if (part.any { it.isDigit() } && !part.contains(',')) continue
-            // A skills/tag list is never a location.
-            if (part.count { it == ',' } >= 3) continue
-            if (SKILL_WORDS.containsMatchIn(part)) continue
-            if (isLocationPhrase(part)) return part.trim(' ', ',', ';', '/')
+            val cleaned = part.replace(Regex("""\([^)]*available[^)]*\)""", RegexOption.IGNORE_CASE), "").trim()
+            if (cleaned.count { it.isLetter() } < 3 || cleaned.length > 60) continue
+            if (cleaned.any { it.isDigit() } && !cleaned.contains(',')) continue
+            if (cleaned.count { it == ',' } >= 3 || SKILL_WORDS.containsMatchIn(cleaned)) continue
+            if (isLocationPhrase(cleaned)) return cleaned.trim(' ', ',', ';', '/')
         }
         return null
     }
@@ -988,11 +989,24 @@ object GoldStandardCvParser {
      * Whole-line headings only. A prose sentence that merely contains "skill",
      * "technology" or "experience" must never switch sections.
      */
-    @Suppress("UNUSED_PARAMETER")
-    private fun detectSection(text: String, line: StyledLine): Section? {
+    private fun detectSection(
+        text: String,
+        line: StyledLine,
+        bodyFontSize: Float = 11f,
+        currentSection: Section = Section.NONE,
+    ): Section? {
         val normalized = normalize(text)
         if (normalized.isEmpty()) return null
-        return sectionAlias(normalized)
+        sectionAlias(normalized)?.let { return it }
+
+        val words = normalized.split(' ').filter { it.isNotBlank() }
+        val looksLikeHeading = (line.isBold || line.fontSize >= bodyFontSize * 1.15f) &&
+            words.size in 1..6 &&
+            !text.trim().endsWith('.') &&
+            !DATE_RANGE.containsMatchIn(text) &&
+            !EMAIL.containsMatchIn(text) &&
+            !PHONE.containsMatchIn(text)
+        return if (looksLikeHeading && currentSection == Section.SKILLS) Section.OTHER else null
     }
 
     private fun detectSectionWide(text: String): Section? {
@@ -1010,12 +1024,15 @@ object GoldStandardCvParser {
             """^(?:core |key |technical |professional |it |soft )?skills(?: (?:and )?(?:technologies|tools|competencies|proficiencies))?$""",
         ) to Section.SKILLS,
         Regex("""^(?:technologies|tech stack|technical proficiencies|competencies|areas of expertise|tools and technologies)$""") to Section.SKILLS,
-        Regex("""^(?:professional |work |employment |career |relevant )?(?:experience|history)$""") to Section.EXPERIENCE,
+        Regex("""^(?:professional |work |employment |career |relevant |academic |research |teaching |clinical )?(?:experience|history)$""") to Section.EXPERIENCE,
         Regex("""^(?:experience summary|professional background|roles|employment)$""") to Section.EXPERIENCE,
         Regex("""^education(?: (?:and training|background|qualifications))?$""") to Section.EDUCATION,
         Regex("""^(?:academic background|academic qualifications|qualifications|educational background)$""") to Section.EDUCATION,
         Regex(
-            """^certifications?(?: (?:and )?(?:training|licenses))?$""",
+            """^(?:certifications?|licenses?|safety trainings?|professional(?: & academic)? development).*$""",
+        ) to Section.CERTIFICATIONS,
+        Regex(
+            """^.*?\btrainings?\b$""",
         ) to Section.CERTIFICATIONS,
         Regex(
             """^(?:licenses?(?: and certifications?)?|training(?: and certifications?)?|professional development|courses)$""",
@@ -1050,6 +1067,8 @@ object GoldStandardCvParser {
         Regex("""^(?:resumen|perfil profesional|perfil|sobre mi)$""") to Section.SUMMARY,
         Regex("""^(?:certificaciones|certificados)$""") to Section.CERTIFICATIONS,
         Regex("""^(?:logros|reconocimientos)$""") to Section.ACHIEVEMENTS,
+        Regex("""^(?:q[1-4]\\s+)?publications.*$""") to Section.PROJECTS,
+        Regex("""^(?:courses taught|subjects taught|teaching portfolio|research interests|research grants(?: & projects)?|research impact|patents?|references|referees)$""") to Section.OTHER,
     )
 
     private fun sectionAlias(normalized: String): Section? =
