@@ -74,16 +74,31 @@ def main():
         """
     )
 
-    con.execute(
-        """
-        UPDATE joined SET country = 'GLOBAL_REMOTE'
-        WHERE upper(coalesce(country, '')) = 'GL'
-          AND (coalesce(remote, FALSE) = TRUE
-               OR lower(coalesce(location, '')) LIKE '%global%'
-               OR lower(coalesce(location, '')) LIKE '%remote%'
-               OR lower(coalesce(location, '')) LIKE '%worldwide%')
-        """
-    )
+    # "GL" is not Greenland here: sources use it as a global placeholder.
+    # Infer the real country from the location text instead.
+    import fetch_sources
+    gl_rows = con.execute(
+        "SELECT job_id, location, remote FROM joined WHERE upper(coalesce(country, '')) = 'GL'"
+    ).fetchall()
+    fixes = []
+    for job_id, location, remote in gl_rows:
+        iso = fetch_sources.infer_country_from_location(location)
+        if not iso:
+            loc = str(location or "").lower()
+            globalish = bool(remote) or any(
+                word in loc for word in ("global", "remote", "worldwide", "anywhere")
+            )
+            iso = "GLOBAL_REMOTE" if globalish else "UNKNOWN"
+        if iso.upper() == "GL" and "greenland" not in str(location or "").lower():
+            iso = "UNKNOWN"
+        fixes.append((job_id, iso))
+    if fixes:
+        con.execute("CREATE TABLE glfix (job_id VARCHAR, new_country VARCHAR)")
+        con.executemany("INSERT INTO glfix VALUES (?, ?)", fixes)
+        con.execute(
+            "UPDATE joined SET country = g.new_country FROM glfix g WHERE joined.job_id = g.job_id"
+        )
+        print(f"Remapped {len(fixes)} GL rows from location")
 
     # Strip wrapping quotes and extra spaces so company/title counts merge.
     for col in ("company", "title"):

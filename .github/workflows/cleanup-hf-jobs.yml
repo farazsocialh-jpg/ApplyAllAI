@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install duckdb huggingface_hub scikit-learn
+      - run: pip install duckdb huggingface_hub scikit-learn httpx
       - run: python scripts/cleanup_hf_jobs.py
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
