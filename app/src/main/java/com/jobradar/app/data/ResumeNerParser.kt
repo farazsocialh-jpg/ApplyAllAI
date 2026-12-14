@@ -66,52 +66,29 @@ object ResumeNerParser {
         return totalGb >= 1.8 && !info.lowMemory && freeBytes >= 120L * 1024L * 1024L
     }
 
+    fun ensureBundledModelReady(context: Context): Boolean {
+        if (isModelReady(context)) return true
+        val root = modelDir(context)
+        return runCatching {
+            MODEL_FILES.forEach { rel ->
+                val target = File(root, rel)
+                target.parentFile?.mkdirs()
+                if (target.exists() && target.length() > 16) return@forEach
+                context.assets.open("models/resume-ner/$rel").use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            isModelReady(context)
+        }.getOrDefault(false)
+    }
+
     suspend fun ensureModelDownloaded(
         context: Context,
         onProgress: (Float) -> Unit,
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        if (isModelReady(context)) return@withContext Result.success(Unit)
-        val root = modelDir(context)
-        var lastError = "Download failed"
-
-        for (baseUrl in listOf(PRIMARY_BASE_URL, FALLBACK_BASE_URL)) {
-            val ok = runCatching {
-                MODEL_FILES.forEachIndexed { idx, rel ->
-                    val target = File(root, rel)
-                    target.parentFile?.mkdirs()
-                    if (target.exists() && target.length() > 16) return@forEachIndexed
-
-                    val tmp = File(target.parentFile, "${target.name}.part")
-                    val conn = openWithRedirects("$baseUrl/$rel")
-                    try {
-                        if (conn.responseCode !in 200..299) {
-                            throw IllegalStateException("HTTP ${conn.responseCode} for $rel")
-                        }
-                        val total = conn.contentLengthLong.coerceAtLeast(1L)
-                        conn.inputStream.use { input ->
-                            tmp.outputStream().use { output ->
-                                val buf = ByteArray(32 * 1024)
-                                var readTotal = 0L
-                                while (true) {
-                                    val n = input.read(buf)
-                                    if (n <= 0) break
-                                    output.write(buf, 0, n)
-                                    readTotal += n
-                                    val filePct = (readTotal.toFloat() / total).coerceIn(0f, 1f)
-                                    onProgress(((idx + filePct) / MODEL_FILES.size).coerceIn(0f, 1f))
-                                }
-                            }
-                        }
-                        tmp.renameTo(target)
-                    } finally {
-                        conn.disconnect()
-                    }
-                }
-            }
-            if (ok.isSuccess) return@withContext Result.success(Unit)
-            lastError = ok.exceptionOrNull()?.message ?: lastError
-        }
-        Result.failure(IllegalStateException(lastError))
+        onProgress(1f)
+        if (ensureBundledModelReady(context)) Result.success(Unit)
+        else Result.failure(IllegalStateException("Bundled Resume-NER model missing"))
     }
 
     suspend fun parseAndClose(
