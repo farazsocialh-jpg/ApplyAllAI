@@ -146,7 +146,7 @@ def main():
         )
 
     try:
-        api.delete_folder(REPO_ID, "GL", repo_type="dataset")
+        api.delete_folder(path="GL", repo_id=REPO_ID, repo_type="dataset")
         print("Deleted GL/ folder on HF.")
     except Exception as exc:
         print(f"Warning: could not delete GL/ folder: {exc}")
