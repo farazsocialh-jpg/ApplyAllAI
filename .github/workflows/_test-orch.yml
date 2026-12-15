@@ -2,20 +2,67 @@ name: Test Orch
 
 on:
   workflow_dispatch:
+    inputs:
+      run_model_upload:
+        description: "Also run Upload Resume-NER Model to HF"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 4 * * 0"
 
 permissions:
   contents: write
 
 jobs:
-  a:
+  discover_boards:
     uses: ./.github/workflows/_reusable-disc.yml
     secrets: inherit
 
-  b:
+  verify_boards:
+    needs: discover_boards
     uses: ./.github/workflows/_reusable-disc.yml
     secrets: inherit
 
-  c:
-    needs: [a, b]
+  sync_jobs:
+    needs: verify_boards
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  harvest_career_pages:
+    needs: verify_boards
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  normalize_jobs:
+    needs: verify_boards
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  ui_qa:
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  upload_cv_model:
+    if: inputs.run_model_upload == true
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  cleanup_hf_jobs:
+    needs: [sync_jobs, harvest_career_pages]
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  deduplicate_jobs:
+    needs: normalize_jobs
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  analyze_hf_jobs:
+    needs: cleanup_hf_jobs
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  coverage_report:
+    needs: deduplicate_jobs
     uses: ./.github/workflows/_reusable-disc.yml
     secrets: inherit
