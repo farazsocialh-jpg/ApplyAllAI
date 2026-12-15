@@ -57,10 +57,13 @@ filenames are never logged.
 
 ## Tokens on Android (P1-6)
 
-Access/refresh tokens are now encrypted with a non-exportable AES-256 key in the
+Access/refresh tokens are encrypted with a non-exportable AES-256 key in the
 Android Keystore (`AuthTokenCrypto`) before being written to SharedPreferences.
-Legacy plaintext values are read as-is for one release (migration). The Keystore
-key and ciphertext are removed by "Delete everything".
+A legacy plaintext value is migrated in place on first read. Migration is
+fail-closed: if the Keystore key is missing, encryption fails, or stored
+ciphertext is corrupted, `readAndMigrate()` deletes the unsafe stored value
+and returns an empty token so the app requires reauthentication. Sign-out and
+"Delete everything" remove the access token, refresh token and Keystore key.
 
 ## Backups and recovery
 

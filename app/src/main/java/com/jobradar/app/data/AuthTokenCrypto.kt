@@ -119,21 +119,35 @@ object AuthTokenCrypto {
 
     /**
      * Reads a token and upgrades a legacy plaintext value to `enc:v1:` in place.
-     * Returns "" when the stored value is absent or cannot be decrypted. A value
-     * that cannot be encrypted yet is returned unchanged; it was already stored
-     * as plaintext and this method never writes plaintext itself.
+     * Fail-closed: a malformed/corrupted encrypted value, a missing Keystore key
+     * or a failed migration clears the unsafe stored value and returns "", which
+     * forces the caller to reauthenticate. A legacy plaintext credential is
+     * never returned after encryption failed.
      */
     fun readAndMigrate(preferences: SharedPreferences, prefKey: String): String {
         val raw = preferences.getString(prefKey, null)?.trim().orEmpty()
         if (raw.isBlank()) return ""
         if (raw.startsWith(PREFIX)) {
-            return runCatching { decrypt(raw) }.getOrElse { "" }
+            return runCatching { decrypt(raw) }.getOrElse {
+                preferences.edit().remove(prefKey).commit()
+                ""
+            }
         }
-        runCatching {
+        return try {
             val encrypted = encrypt(raw)
-            preferences.edit().putString(prefKey, encrypted).apply()
+            val saved = preferences.edit().putString(prefKey, encrypted).commit()
+            if (!saved) {
+                preferences.edit().remove(prefKey).commit()
+                ""
+            } else {
+                raw
+            }
+        } catch (_: Exception) {
+            // Never keep or return a plaintext credential after a failed
+            // migration; the user signs in again and gets a fresh token.
+            preferences.edit().remove(prefKey).commit()
+            ""
         }
-        return raw
     }
 
     /** Removes the stored access/refresh tokens and the Keystore key. */

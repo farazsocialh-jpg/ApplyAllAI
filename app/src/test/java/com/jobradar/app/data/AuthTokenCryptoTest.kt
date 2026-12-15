@@ -105,6 +105,70 @@ class AuthTokenCryptoTest {
     }
 
     @Test
+    fun `readAndMigrate clears legacy plaintext when encryption fails`() {
+        val prefs = app.getSharedPreferences("radar", Context.MODE_PRIVATE)
+        prefs.edit().putString(CvImportClient.TOKEN_PREFS_KEY, "legacy-plain-token").commit()
+        failKeyGeneration = true
+
+        val resolved = AuthTokenCrypto.readAndMigrate(prefs, CvImportClient.TOKEN_PREFS_KEY)
+
+        assertEquals("", resolved)
+        assertNull(prefs.getString(CvImportClient.TOKEN_PREFS_KEY, null))
+    }
+
+    @Test
+    fun `readAndMigrate clears corrupted ciphertext and requires reauth`() {
+        val prefs = app.getSharedPreferences("radar", Context.MODE_PRIVATE)
+        prefs.edit().putString(CvImportClient.TOKEN_PREFS_KEY, "enc:v1:not-base64:also-bad").commit()
+
+        val resolved = AuthTokenCrypto.readAndMigrate(prefs, CvImportClient.TOKEN_PREFS_KEY)
+
+        assertEquals("", resolved)
+        assertNull(prefs.getString(CvImportClient.TOKEN_PREFS_KEY, null))
+    }
+
+    @Test
+    fun `readAndMigrate clears encrypted token when keystore key is missing`() {
+        val prefs = app.getSharedPreferences("radar", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(CvImportClient.TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt("access-1"))
+            .putString(AuthClient.REFRESH_TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt("refresh-1"))
+            .commit()
+        key = null
+
+        val access = AuthTokenCrypto.readAndMigrate(prefs, CvImportClient.TOKEN_PREFS_KEY)
+        val refresh = AuthTokenCrypto.readAndMigrate(prefs, AuthClient.REFRESH_TOKEN_PREFS_KEY)
+
+        assertEquals("", access)
+        assertEquals("", refresh)
+        assertNull(prefs.getString(CvImportClient.TOKEN_PREFS_KEY, null))
+        assertNull(prefs.getString(AuthClient.REFRESH_TOKEN_PREFS_KEY, null))
+    }
+
+    @Test
+    fun `rotated access and refresh tokens stay encrypted and decrypt to the new values`() {
+        val prefs = app.getSharedPreferences("radar", Context.MODE_PRIVATE)
+        val firstAccess = AuthTokenCrypto.encrypt("access-1")
+        val firstRefresh = AuthTokenCrypto.encrypt("refresh-1")
+        prefs.edit()
+            .putString(CvImportClient.TOKEN_PREFS_KEY, firstAccess)
+            .putString(AuthClient.REFRESH_TOKEN_PREFS_KEY, firstRefresh)
+            .commit()
+
+        prefs.edit()
+            .putString(CvImportClient.TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt("access-2"))
+            .putString(AuthClient.REFRESH_TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt("refresh-2"))
+            .commit()
+
+        val storedAccess = prefs.getString(CvImportClient.TOKEN_PREFS_KEY, null)
+        val storedRefresh = prefs.getString(AuthClient.REFRESH_TOKEN_PREFS_KEY, null)
+        assertTrue(AuthTokenCrypto.isEncrypted(storedAccess))
+        assertTrue(AuthTokenCrypto.isEncrypted(storedRefresh))
+        assertEquals("access-2", AuthTokenCrypto.readAndMigrate(prefs, CvImportClient.TOKEN_PREFS_KEY))
+        assertEquals("refresh-2", AuthTokenCrypto.readAndMigrate(prefs, AuthClient.REFRESH_TOKEN_PREFS_KEY))
+    }
+
+    @Test
     fun `delete removes stored tokens and the keystore key`() {
         val prefs = app.getSharedPreferences("radar", Context.MODE_PRIVATE)
         prefs.edit()
