@@ -187,8 +187,8 @@ object CvReconciler {
             conflicts,
         )
         val skills = reconcileSkills(
-            fast.profile.skills,
-            nerAll("SKILL"),
+            fast.profile,
+            usableNer,
             lines,
             sourceText,
             evidence,
@@ -391,8 +391,9 @@ object CvReconciler {
             val parsers = mutableSetOf("fast")
             if (exp.employer.isBlank() && exp.title.isNotBlank()) {
                 val rel = titleRelations.firstOrNull {
-                    normalizeValue(it.targetText) == normalizeValue(exp.title) &&
-                        normalizeValue(it.sourceText) in supportedCompanies
+                    compatibleText(it.targetText, exp.title) &&
+                        normalizeValue(it.sourceText) in supportedCompanies &&
+                        it.sourceText.trim().length >= 3
                 }
                 if (rel != null) {
                     exp = exp.copy(employer = rel.sourceText.trim())
@@ -405,20 +406,26 @@ object CvReconciler {
 
         for (rel in titleRelations) {
             if (normalizeValue(rel.sourceText) !in supportedCompanies) continue
-            val exists = out.any {
-                normalizeValue(it.title) == normalizeValue(rel.targetText) &&
-                    normalizeValue(it.employer) == normalizeValue(rel.sourceText)
+            if (rel.sourceText.trim().length < 3) continue
+            val titleMatch = out.indexOfFirst { compatibleText(it.title, rel.targetText) }
+            val employerMatch = out.indexOfFirst {
+                it.employer.isNotBlank() && compatibleText(it.employer, rel.sourceText)
             }
-            if (!exists) {
-                out += ExperienceEntry(title = rel.targetText.trim(), employer = rel.sourceText.trim())
-                parsersByIndex[out.lastIndex] = mutableSetOf("ner")
-            } else {
-                val match = out.indexOfFirst {
-                    normalizeValue(it.title) == normalizeValue(rel.targetText) &&
-                        normalizeValue(it.employer) == normalizeValue(rel.sourceText)
+            if (titleMatch >= 0 || employerMatch >= 0) {
+                if (titleMatch >= 0 && titleMatch == employerMatch) {
+                    parsersByIndex.getOrPut(titleMatch) { mutableSetOf("fast") } += "ner"
+                } else {
+                    conflicts += ReconciliationConflict(
+                        field = "experiences",
+                        values = listOf("${rel.targetText.trim()} at ${rel.sourceText.trim()}"),
+                        resolved = false,
+                        resolution = "NER paired a title and employer that do not match a Fast entry. No new role was added.",
+                    )
                 }
-                parsersByIndex.getOrPut(match) { mutableSetOf("fast") } += "ner"
+                continue
             }
+            out += ExperienceEntry(title = rel.targetText.trim(), employer = rel.sourceText.trim())
+            parsersByIndex[out.lastIndex] = mutableSetOf("ner")
         }
 
         val nowYear = Year.now().value
@@ -493,7 +500,7 @@ object CvReconciler {
             val parsers = mutableSetOf("fast")
             if (edu.institution.isBlank() && edu.credential.isNotBlank()) {
                 val rel = degreeRelations.firstOrNull {
-                    normalizeValue(it.targetText) == normalizeValue(edu.credential) &&
+                    compatibleText(it.targetText, edu.credential) &&
                         normalizeValue(it.sourceText) in supportedInstitutions
                 }
                 if (rel != null) {
@@ -508,25 +515,32 @@ object CvReconciler {
         for (rel in degreeRelations) {
             if (normalizeValue(rel.sourceText) !in supportedInstitutions) continue
             val match = out.indexOfFirst {
-                normalizeValue(it.institution) == normalizeValue(rel.sourceText) &&
-                    normalizeValue(it.credential) == normalizeValue(rel.targetText)
+                compatibleText(it.institution, rel.sourceText) &&
+                    compatibleText(it.credential, rel.targetText)
             }
             if (match >= 0) {
                 parsersByIndex.getOrPut(match) { mutableSetOf("fast") } += "ner"
-            } else {
-                out += EducationEntry(
-                    institution = rel.sourceText.trim(),
-                    credential = rel.targetText.trim(),
-                )
-                parsersByIndex[out.lastIndex] = mutableSetOf("ner")
+                continue
             }
+            // A partial NER institution or degree that overlaps a Fast entry
+            // is not a new qualification.
+            val overlaps = out.any {
+                (it.institution.isNotBlank() && compatibleText(it.institution, rel.sourceText)) ||
+                    (it.credential.isNotBlank() && compatibleText(it.credential, rel.targetText))
+            }
+            if (overlaps) continue
+            out += EducationEntry(
+                institution = rel.sourceText.trim(),
+                credential = rel.targetText.trim(),
+            )
+            parsersByIndex[out.lastIndex] = mutableSetOf("ner")
         }
 
         // A supported degree with no institution relation is kept, but it is
         // intentionally incomplete and marked for review.
         for (degree in usableNer.filter { it.label.equals("DEGREE", true) }) {
-            val known = degreeRelations.any { normalizeValue(it.targetText) == normalizeValue(degree.text) }
-            val exists = out.any { normalizeValue(it.credential) == normalizeValue(degree.text) }
+            val known = degreeRelations.any { compatibleText(it.targetText, degree.text) }
+            val exists = out.any { compatibleText(it.credential, degree.text) }
             if (!known && !exists) {
                 out += EducationEntry(credential = degree.text.trim())
                 parsersByIndex[out.lastIndex] = mutableSetOf("ner")
@@ -613,12 +627,13 @@ object CvReconciler {
     }
 
     private fun reconcileSkills(
-        fastSkills: List<String>,
-        nerSkills: List<NerEntity>,
+        fastProfile: StructuredCvProfile,
+        usableNer: List<NerEntity>,
         lines: List<StyledLine>,
         sourceText: String,
         evidence: MutableList<FieldProvenance>,
     ): List<String> {
+        val fastSkills = fastProfile.skills
         data class Acc(
             val canonical: String,
             val parsers: MutableSet<String>,
@@ -627,6 +642,18 @@ object CvReconciler {
             var raw: String,
         )
         val acc = linkedMapOf<String, Acc>()
+        val nerSkills = usableNer.filter { it.label.equals("SKILL", true) }
+        val blockedLanguages = usableNer.filter { it.label.equals("LANGUAGE", true) }
+            .map { normalizeValue(it.text) }.toSet()
+        val blockedEducation = buildList {
+            usableNer
+                .filter { it.label.equals("DEGREE", true) || it.label.equals("FIELD", true) || it.label.equals("INSTITUTION", true) }
+                .mapTo(this) { normalizeValue(it.text) }
+            fastProfile.education.forEach { entry ->
+                if (entry.institution.isNotBlank()) add(normalizeValue(entry.institution))
+                if (entry.credential.isNotBlank()) add(normalizeValue(entry.credential))
+            }
+        }.filter { it.isNotBlank() }
 
         for (raw in fastSkills) {
             val canonical = CvSkillTaxonomy.normalize(raw)
@@ -643,11 +670,27 @@ object CvReconciler {
         }
         for (entity in nerSkills) {
             val raw = entity.text.trim()
-            if (raw.length < 2) continue
-            val canonical = CvSkillTaxonomy.normalize(raw)
-            if (canonical.isBlank()) continue
+            if (raw.length < 2 || entity.confidence < 0.60f) continue
+            val words = raw.split(Regex("""\s+""")).filter { it.isNotBlank() }
+            val exactTerm = CvSkillTaxonomy.find(raw)
+            val concepts = CvSkillTaxonomy.conceptsIn(raw)
+            val canonical = when {
+                exactTerm != null -> exactTerm.canonical
+                concepts.size == 1 && words.size <= concepts.first().canonical.split(Regex("""\s+""")).size + 2 ->
+                    concepts.first().canonical
+                else -> raw
+            }
+            val keyNorm = normalizeValue(canonical)
+            val rawNorm = normalizeValue(raw)
+            // A language or a degree name is not a skill, even when the NER
+            // label says SKILL. Single unknown words are also rejected.
+            if (keyNorm in blockedLanguages || rawNorm in blockedLanguages) continue
+            if (blockedEducation.any { it.contains(keyNorm) || it.contains(rawNorm) }) continue
+            if (exactTerm == null && concepts.isEmpty()) {
+                if (words.size < 2 || entity.confidence < 0.75f) continue
+            }
+            val source = findSkillEvidence(raw, canonical, lines, sourceText) ?: continue
             val key = canonical.lowercase(Locale.ROOT)
-            val source = findSkillEvidence(raw, canonical, lines, sourceText)
             val existing = acc[key]
             if (existing == null) {
                 acc[key] = Acc(canonical, mutableSetOf("ner"), entity.confidence, source, raw)
@@ -835,7 +878,7 @@ object CvReconciler {
         fullText: String = lines.joinToString("\n") { it.text },
     ): SourceEvidence? {
         val needle = normalizeForMatch(value)
-        if (needle.length < 2) return null
+        if (needle.isEmpty()) return null
         for (line in lines) {
             if (containsNeedle(normalizeForMatch(line.text), needle)) {
                 return SourceEvidence(line.text.trim().take(180), line.page)
@@ -859,6 +902,16 @@ object CvReconciler {
 
     private fun normalizeValue(value: String): String =
         value.trim().lowercase(Locale.ROOT).replace(Regex("""\s+"""), " ")
+
+    /** Equal strings, or one whole name is a shortened form of the other. */
+    private fun compatibleText(a: String, b: String): Boolean {
+        val x = normalizeValue(a)
+        val y = normalizeValue(b)
+        if (x.isBlank() || y.isBlank()) return false
+        if (x == y) return true
+        if (minOf(x.length, y.length) < 3) return false
+        return x.contains(y) || y.contains(x)
+    }
 
     private fun normalizeForMatch(value: String): String =
         value.lowercase(Locale.ROOT)

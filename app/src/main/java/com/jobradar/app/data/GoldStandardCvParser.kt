@@ -762,6 +762,18 @@ object GoldStandardCvParser {
         if (colon in 1..48 && trimmed.substring(0, colon).split(' ').size <= 6) {
             body = trimmed.substring(colon + 1)
         }
+        // Table rows like "Languages | Python, SQL, R" have a category cell,
+        // not a skill called "Languages". A plain "SQL | Python" row stays.
+        val pipe = body.indexOf('|')
+        if (pipe in 1..40) {
+            val head = body.substring(0, pipe).trim()
+            val tail = body.substring(pipe + 1).trim()
+            if (head.isNotEmpty() && !head.contains(',') && tail.contains(',') &&
+                head.split(Regex("""\s+""")).size <= 4
+            ) {
+                body = tail
+            }
+        }
         return body.split(',', ';', '|', '•')
             .map { it.replace(Regex("""\s+"""), " ").trim() }
             .map { it.trim(',', '.', '-', '–', '—', '*', ' ') }

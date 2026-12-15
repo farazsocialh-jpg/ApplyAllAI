@@ -149,5 +149,7 @@ dependencies {
     testImplementation(libs.androidx.test.ext.junit)
     // Framework SQLite driver for the Room migration test.
     testImplementation("androidx.sqlite:sqlite-framework:2.4.0")
+    // JVM ONNX runtime lets unit tests run the same bundled NER model off-device.
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.20.0")
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

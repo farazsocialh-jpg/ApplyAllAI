@@ -8,7 +8,9 @@ import android.content.Context
 import android.os.StatFs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -137,7 +139,18 @@ object ResumeNerParser {
                 failureReason = "The on-device NER model is not ready on this device.",
             )
         }
-        val dir = modelDir(context)
+        return@withContext analyzeModel(modelDir(context), lines, fastContext)
+    }
+
+    /**
+     * Model-only runner with no Android dependency. The JVM benchmark uses the
+     * same bundled files to measure the real NER stage.
+     */
+    internal fun analyzeModel(
+        dir: File,
+        lines: List<StyledLine>,
+        fastContext: StructuredCvProfile? = null,
+    ): NerAnalysis {
         val vocab = loadVocab(File(dir, "vocab.txt"))
         val id2label = loadId2Label(File(dir, "config.json"))
         val env = OrtEnvironment.getEnvironment()
@@ -163,7 +176,7 @@ object ResumeNerParser {
         val entities = attachEvidence(deduplicateEntities(rawEntities), lines, fullText)
         val relationships = buildRelationships(entities, fullText, lines, fastContext)
         val avgConf = entities.map { it.confidence }.average().toFloat().takeIf { entities.isNotEmpty() }
-        NerAnalysis(
+        return NerAnalysis(
             entities = entities,
             relationships = relationships,
             avgConfidence = avgConf,
@@ -285,8 +298,9 @@ object ResumeNerParser {
         file.readLines().withIndex().associate { (i, tok) -> tok to i.toLong() }
 
     private fun loadId2Label(file: File): Map<Int, String> {
-        val obj = JSONObject(file.readText()).getJSONObject("id2label")
-        return obj.keys().asSequence().associate { k -> k.toInt() to obj.getString(k) }
+        val obj = Json.parseToJsonElement(file.readText()).jsonObject
+            .getValue("id2label").jsonObject
+        return obj.entries.associate { (key, value) -> key.toInt() to value.jsonPrimitive.content }
     }
 
     private fun wordPieceTokenize(text: String, vocab: Map<String, Long>): Pair<List<Long>, List<String>> {
@@ -387,7 +401,7 @@ object ResumeNerParser {
 
         fun flush() {
             if (curLabel != null && curTokens.isNotEmpty()) {
-                val text = curTokens.joinToString(" ").replace(" ##", "").trim()
+                val text = detokenize(curTokens)
                 if (text.length >= 2) {
                     out += NerEntity(curLabel!!, text, curScores.average().toFloat())
                 }
@@ -435,6 +449,26 @@ object ResumeNerParser {
         }
         flush()
         return out
+    }
+
+    /** Joins WordPiece pieces without spaces before punctuation or inside SEM-EDX / GC-MS. */
+    internal fun detokenize(pieces: List<String>): String {
+        val sb = StringBuilder()
+        for (raw in pieces) {
+            val piece = raw.removePrefix("##")
+            if (piece.isBlank()) continue
+            val closing = piece.all { it in ",.;:)]}%!?" } || piece in setOf("-", "–", "—", "/")
+            val afterOpening = sb.isNotEmpty() && sb.last() in "([{"
+            if (sb.isNotEmpty() && !closing && !afterOpening) sb.append(' ')
+            sb.append(piece)
+        }
+        return sb.toString()
+            .replace(Regex("""\s+([,.;:)\]}%!?])"""), "\$1")
+            .replace(Regex("""([(\[{])\s+"""), "\$1")
+            .replace(Regex("""\s*([–—\-/])\s*"""), "\$1")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim(',', ';', ':')
     }
 
     /** Fills gaps in the stage-1 profile; never drops stage-1 skills. */

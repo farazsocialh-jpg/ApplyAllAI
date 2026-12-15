@@ -30,16 +30,17 @@ object CvDomainConsensus {
             Regex("""(?i)\b(phd|m\.?phil|publications|citations|h-index|university|journal|conference|peer review|dissertation|thesis|grant writing|research grant)\b""") to 1.8,
         ),
         JobDomain.ENVIRONMENTAL_HSE to listOf(
-            Regex("""(?i)\b(environmental chemist|analytical chemist|wastewater|microplastic|remediation|biofuel|ohsms|whmis|toxicology|water quality|environmental monitoring)\b""") to 3.8,
-            Regex("""(?i)\b(environmental|sustainability|climate|hse|biosafety|ftir|xrd|sem-edx|gc-ms|hplc|aas|spectroscopy|arcgis|chemistry|effluent|biomass)\b""") to 2.2,
+            Regex("""(?i)\b(environmental chemist|analytical chemist|wastewater|microplastic|remediation|biofuel|ohsms|whmis|toxicology|water quality|environmental monitoring)\b""") to 4.4,
+            Regex("""(?i)\b(environmental|sustainability|climate|hse|biosafety|ftir|xrd|sem-edx|gc-ms|hplc|aas|spectroscopy|arcgis|chemistry|effluent|biomass)\b""") to 2.6,
         ),
         JobDomain.LIFE_SCIENCES to listOf(
             Regex("""(?i)\b(molecular biology|cell culture|pcr|genomics|genetics|microbiology|biotechnology|biochemistry|drug discovery|pharmacology|bioinformatics)\b""") to 3.2,
             Regex("""(?i)\b(life sciences?|laboratory research|assay|protein|sequencing|biomarker)\b""") to 1.8,
         ),
         JobDomain.LAB_TECHNICAL to listOf(
-            Regex("""(?i)\b(laboratory technician|lab technician|laboratory analyst|lab analyst|sample preparation|calibration|lims|glp|iso 17025|titration|laboratory safety)\b""") to 3.4,
-            Regex("""(?i)\b(laboratory|lab|quality control|qc|instrumentation|analytical techniques)\b""") to 1.8,
+            Regex("""(?i)\b(laboratory technician|lab technician|laboratory analyst|lab analyst|laboratory assistant|lab assistant)\b""") to 4.0,
+            Regex("""(?i)\b(sample preparation|calibration|lims|glp|iso 17025|titration|laboratory safety)\b""") to 1.6,
+            Regex("""(?i)\b(laboratory|lab|quality control|qc|instrumentation|analytical techniques)\b""") to 1.4,
         ),
         JobDomain.DATA_BI to listOf(
             Regex("""(?i)\b(data analyst|business intelligence|bi engineer|power bi|tableau|snowflake|bigquery)\b""") to 3.0,
