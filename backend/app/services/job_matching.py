@@ -80,6 +80,50 @@ class MatchExplanation:
             "missing_skills": list(self.missing_skills),
         }
 
+# Domain-aware skill aliases.  Keys and values are normalized (lowercase) skill
+# phrases; membership in the same group means the skills are interchangeable
+# for matching purposes.  Callers may extend this via the ``aliases`` argument.
+DEFAULT_SKILL_ALIASES: dict[str, set[str]] = {
+    "ftir": {"ftir", "fourier transform infrared", "ftir spectroscopy"},
+    "xrd": {"xrd", "x-ray diffraction", "xray diffraction"},
+    "sem": {"sem", "scanning electron microscopy", "sem-edx", "sem edx"},
+    "gc-ms": {"gc-ms", "gcms", "gas chromatography mass spectrometry", "gc/ms"},
+    "hplc": {"hplc", "high performance liquid chromatography", "high-performance liquid chromatography"},
+    "aas": {"aas", "atomic absorption spectroscopy", "atomic absorption spectrometry"},
+    "spss": {"spss", "statistical package for the social sciences"},
+    "arcgis": {"arcgis", "gis", "geographic information systems"},
+    "osemosys": {"osemosys", "energy systems modelling", "energy systems modeling"},
+    "origin": {"origin", "originlab", "origin pro"},
+    "chemdraw": {"chemdraw", "chem draw"},
+    "nanomaterials": {"nanomaterials", "nanomaterial", "nano materials"},
+    "wastewater": {"wastewater", "waste water", "water treatment", "wastewater treatment"},
+    "fuel cells": {"fuel cells", "fuel cell", "clean energy"},
+    "environmental chemistry": {"environmental chemistry", "environmental chemist"},
+    "analytical chemistry": {"analytical chemistry", "analytical chemist"},
+    "lecturer": {"lecturer", "senior lecturer", "assistant professor", "associate professor", "professor", "faculty"},
+    "research fellow": {"research fellow", "research associate", "postdoctoral researcher", "postdoc", "research scientist"},
+    "laboratory": {"laboratory", "lab", "laboratory scientist", "laboratory manager"},
+}
+
+
+def _in_same_alias_group(a: str, b: str, aliases: dict[str, set[str]]) -> bool:
+    for key, group in (aliases or {}).items():
+        members = {key} | set(group)
+        if a in members and b in members:
+            return True
+    return False
+
+
+def _best_evidence(job_skill: str, prof: dict[str, "SkillEvidence"], aliases: dict[str, set[str]]) -> "SkillEvidence":
+    best = SkillEvidence.MISSING
+    for p, ev in prof.items():
+        if p == job_skill or _in_same_alias_group(p, job_skill, aliases):
+            if EVIDENCE_WEIGHTS[ev] > EVIDENCE_WEIGHTS[best]:
+                best = ev
+    return best
+
+
+
 
 def _norm(skill: str) -> str:
     return skill.strip().lower()
@@ -90,6 +134,7 @@ def match_skills(
     profile_skills: dict[str, SkillEvidence] | Iterable[str],
     job_required: Iterable[str],
     job_preferred: Iterable[str] = (),
+    aliases: dict[str, set[str]] | None = None,
     experience_compatible: bool = True,
     seniority_compatible: bool = True,
     location_compatible: bool = True,
@@ -108,13 +153,18 @@ def match_skills(
     required = [_norm(s) for s in job_required if str(s).strip()]
     preferred = [_norm(s) for s in job_preferred if str(s).strip()]
 
+    merged_aliases: dict[str, set[str]] = dict(DEFAULT_SKILL_ALIASES)
+    if aliases:
+        for k, v in aliases.items():
+            merged_aliases[_norm(k)] = {_norm(x) for x in v} | {_norm(k)}
+
     # Mandatory.
     matched_mandatory: list[str] = []
     missing_mandatory: list[str] = []
     detail: list[SkillMatchDetail] = []
     mandatory_weighted = 0.0
     for skill in required:
-        ev = prof.get(skill, SkillEvidence.MISSING)
+        ev = _best_evidence(skill, prof, merged_aliases)
         w = EVIDENCE_WEIGHTS[ev]
         if ev != SkillEvidence.MISSING:
             matched_mandatory.append(skill)
@@ -129,7 +179,7 @@ def match_skills(
     matched_preferred: list[str] = []
     preferred_weighted = 0.0
     for skill in preferred:
-        ev = prof.get(skill, SkillEvidence.MISSING)
+        ev = _best_evidence(skill, prof, merged_aliases)
         w = EVIDENCE_WEIGHTS[ev]
         if ev != SkillEvidence.MISSING:
             matched_preferred.append(skill)
@@ -154,7 +204,7 @@ def match_skills(
 
     # Missing skills list (mandatory missing + preferred missing).
     missing_skills = list(missing_mandatory) + [
-        s for s in preferred if _norm(s) not in prof
+        s for s in preferred if _best_evidence(s, prof, merged_aliases) == SkillEvidence.MISSING
     ]
 
     reasons: list[str] = []

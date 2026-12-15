@@ -22,7 +22,7 @@ REPO_ID = "Ferax12/applyallai-jobs"
 BASE_INDEX_COLS = [
     "job_id", "title", "company", "country", "category", "location",
     "remote", "salary_min", "salary_max", "posted_at", "closing_date",
-    "apply_url",
+    "apply_url", "remote_scope",
 ]
 
 
@@ -129,7 +129,7 @@ def _build_listings(rows) -> list:
     cols = [
         "id", "title", "company", "country", "category", "location_text",
         "remote", "salary_min", "salary_max", "posted_at", "closing_at",
-        "job_url", "description", "region", "skills_tags",
+        "job_url", "description", "region", "skills_tags", "remote_scope",
     ]
     listings = []
     for row in rows:
@@ -141,6 +141,8 @@ def _build_listings(rows) -> list:
         item["skills"] = skills
         item.setdefault("salary_currency", None)
         item.setdefault("remote_scope", "UNCLEAR")
+        if not item.get("remote_scope"):
+            item["remote_scope"] = "UNCLEAR"
         listings.append(item)
     return listings
 
@@ -183,7 +185,8 @@ def write_edge_shard(
                    CAST(closing_date AS VARCHAR) AS closing_date, apply_url,
                    LEFT(COALESCE(description_text, ''), 2500) AS description,
                    COALESCE(region, '') AS region,
-                   COALESCE(skills_tags, '') AS skills_tags
+                   COALESCE(skills_tags, '') AS skills_tags,
+                   COALESCE(remote_scope, 'UNCLEAR') AS remote_scope
             FROM active_with_desc
             WHERE {where_sql}
             ORDER BY posted_at DESC NULLS LAST, job_id ASC
@@ -292,7 +295,38 @@ def main():
             if inferred:
                 r["country"] = inferred
             else:
-                r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
+                # Worldwide eligibility is NOT the same as "remote".  Only jobs
+                # whose documented geographic eligibility is genuinely worldwide
+                # are published under the GLOBAL_REMOTE namespace; other remote
+                # jobs keep an explicit (or unknown) country.
+                worldwide = False
+                remote_scope = "UNCLEAR"
+                try:
+                    from backend.app.services.remote_eligibility import classify_remote
+                    elig = classify_remote(
+                        r.get("description_text") or r.get("description"),
+                        r.get("work_mode") or ("remote" if r.get("remote") else None),
+                    )
+                    worldwide = bool(getattr(elig, "worldwide", False))
+                    if elig.arrangement.value in ("fully_remote", "flexible") and worldwide:
+                        remote_scope = "WORLDWIDE"
+                    elif elig.arrangement.value in ("fully_remote", "flexible"):
+                        if getattr(elig, "allowed_countries", None):
+                            remote_scope = "COUNTRY"
+                        else:
+                            remote_scope = "UNCLEAR"
+                    else:
+                        remote_scope = "ONSITE"
+                except Exception:
+                    import re as _re
+                    _txt = (r.get("description_text") or r.get("description") or "").lower()
+                    worldwide = bool(_re.search(r"worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere|location independent", _txt))
+                    remote_scope = "WORLDWIDE" if worldwide else "UNCLEAR"
+                r["remote_scope"] = remote_scope
+                if r.get("remote") and worldwide:
+                    r["country"] = "GLOBAL_REMOTE"
+                else:
+                    r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
 
     if args.output_dir:
         out_root = Path(args.output_dir)
@@ -400,7 +434,8 @@ def main():
 
     INDEX_COLS = (
         "job_id, title, company, country, category, location, remote, salary_min, "
-        "salary_max, posted_at, closing_date, apply_url, skills_tags, region"
+        "salary_max, posted_at, closing_date, apply_url, skills_tags, region, "
+        "remote_scope"
     )
 
     def index_select(path):
@@ -409,6 +444,7 @@ def main():
         parts = list(BASE_INDEX_COLS)
         parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
         parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
+        parts.append("COALESCE(remote_scope, 'UNCLEAR') AS remote_scope" if "remote_scope" in names else "'UNCLEAR' AS remote_scope")
         return ", ".join(parts)
 
     token = os.environ.get("HF_TOKEN") if not args.dry_run else None
@@ -735,6 +771,63 @@ def main():
             )
         except Exception as exc:
             print(f"Warning: failed to build region {region_name} shards: {exc}")
+
+    # GLOBAL_REMOTE shards: shards/GLOBAL_REMOTE/<cat>[_pN].json.gz
+    # Contains only jobs whose documented geographic eligibility is genuinely
+    # worldwide (country == GLOBAL_REMOTE).  Country-restricted remote jobs are
+    # deliberately excluded so worldwide mode does not leak them.
+    try:
+        sources = country_sources("GLOBAL_REMOTE")
+        if sources:
+            idx_paths = [str(s[0]) for s in sources]
+            desc_paths = [str(s[1]) for s in sources if s[1]]
+            if desc_paths:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, d.description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths, desc_paths],
+                )
+            else:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, CAST(NULL AS VARCHAR) AS description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths],
+                )
+            categories = [
+                row[0]
+                for row in con.execute(
+                    "SELECT DISTINCT category FROM active_with_desc "
+                    "WHERE category IS NOT NULL AND category <> '' ORDER BY category"
+                ).fetchall()
+            ]
+            gr_namespaces = ["GLOBAL_REMOTE"]
+            for category in categories:
+                write_edge_shard(
+                    con, country="GLOBAL_REMOTE", category=category,
+                    out_root=out_root,
+                    where_sql="country = ? AND category = ?",
+                    params=["GLOBAL_REMOTE", category],
+                    namespaces=gr_namespaces,
+                )
+            write_edge_shard(
+                con, country="GLOBAL_REMOTE", category="all",
+                out_root=out_root,
+                where_sql="country = ?",
+                params=["GLOBAL_REMOTE"],
+                namespaces=gr_namespaces,
+            )
+            print("Built GLOBAL_REMOTE shards")
+    except Exception as exc:
+        print(f"Warning: failed to build GLOBAL_REMOTE shards: {exc}")
 
     try:
         tmp_json.unlink(missing_ok=True)

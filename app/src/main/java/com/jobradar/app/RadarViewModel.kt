@@ -2943,13 +2943,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 storeRef = null
                 outboxRef = null
                 runCatching { DbKeyStore.delete(app) }
-                runCatching { AuthTokenCrypto.delete(app) }
                 runCatching { app.deleteDatabase("radar.db") }
             }
             androidx.work.WorkManager.getInstance(app).cancelUniqueWork("outbox_sync")
             val preservedBaseUrl = preferences.getString(com.jobradar.app.data.CvImportClient.PREFS_KEY, null)
                 ?.trim()?.takeIf { it.isNotBlank() }
             preferences.edit().clear().apply()
+            runCatching { AuthTokenCrypto.delete(app) }
             val restoredBaseUrl = preservedBaseUrl?.let { current ->
                 if (current == "http://10.0.2.2:8000" ||
                     current == "https://applyallai-83421.containers.snapdeploy.app"

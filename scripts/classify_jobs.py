@@ -26,6 +26,15 @@ CATEGORIES = [
     "sales_marketing",
     "trades_manual",
     "operations_ngo",
+    "environmental_science",
+    "chemistry_materials",
+    "academic_teaching",
+    "research_postdoc",
+    "laboratory_analytical",
+    "water_wastewater",
+    "clean_energy",
+    "sustainability",
+    "environmental_engineering",
     "general",
 ]
 
@@ -39,6 +48,15 @@ ANCHORS = {
     "trades_manual": "electrician plumber carpenter mechanic welder construction laborer technician maintenance",
     "operations_ngo": "operations manager project coordinator logistics supply chain humanitarian ngo program officer monitoring evaluation",
     "general": "assistant coordinator administrator specialist generalist intern entry level",
+    "environmental_science": "environmental science environmental chemistry sustainability remediation pollution ecology earth science climate wastewater",
+    "chemistry_materials": "chemistry analytical chemistry materials science nanomaterials spectroscopy ftir xrd sem gcms hplc aas",
+    "academic_teaching": "lecturer senior lecturer assistant professor associate professor professor faculty teaching academic",
+    "research_postdoc": "research fellow research associate postdoctoral researcher research scientist PhD doctorate",
+    "laboratory_analytical": "laboratory scientist laboratory manager analytical chemist technician testing quality control",
+    "water_wastewater": "water wastewater treatment water research hydrology aquatic",
+    "clean_energy": "clean energy fuel cells renewable energy electrochemistry energy storage",
+    "sustainability": "sustainability circular economy green chemistry environmental policy",
+    "environmental_engineering": "environmental engineering remediation treatment plant waste management",
 }
 
 RULES = [
@@ -50,6 +68,15 @@ RULES = [
     (r"\b(sales|marketing|growth|account executive|business development|seo|content|social media|brand|copywriter|customer success|retail|cashier|barista|vertrieb|verkauf|außendienst|kundenberater|einzelhandel|commercial|vente|verkoop|ventas|vendas|sprzedaż|sälj)\b", "sales_marketing"),
     (r"\b(electrician|plumber|carpenter|mechanic|welder|construction|laborer|technician|maintenance|trades|warehouse|driver|forklift|elektriker|mechaniker|mechatroniker|schlosser|handwerker|monteur|bau|lager|fahrer|électricien|mécanicien|technicien|bâtiment|magasinier|magazijn|bouwvakker|electricista|mecánico|técnico|operario)\b", "trades_manual"),
     (r"\b(operations|project coordinator|project manager|logistics|supply chain|humanitarian|ngo|nonprofit|program officer|hr\b|human resources|recruiter|talent|legal|lawyer|counsel|teacher|tutor|logistik|spedition|projektmanager|betriebsleiter|personal|einkauf|logistique|chaîne d'approvisionnement|ressources humaines|juriste|logística|operaciones|recursos humanos)\b", "operations_ngo"),
+    (r"\b(lecturer|senior lecturer|assistant professor|associate professor|professor|faculty|academic)\b", "academic_teaching"),
+    (r"\b(research fellow|research associate|postdoctoral|postdoc|research scientist|researcher)\b", "research_postdoc"),
+    (r"\b(environmental chemist|environmental scientist|environmental engineer|environmental)\b", "environmental_science"),
+    (r"\b(analytical chemist|chemist|materials scientist|nanomaterial)\b", "chemistry_materials"),
+    (r"\b(laboratory scientist|lab scientist|laboratory manager|lab manager|analytical)\b", "laboratory_analytical"),
+    (r"\b(water research|wastewater|water scientist|hydrolog)\b", "water_wastewater"),
+    (r"\b(clean energy|fuel cell|renewable energy)\b", "clean_energy"),
+    (r"\b(sustainability researcher|sustainability)\b", "sustainability"),
+    (r"\b(remediation)\b", "environmental_engineering"),
 ]
 
 SKILL_VOCAB = (
@@ -58,6 +85,8 @@ SKILL_VOCAB = (
     "power bi", "tableau", "excel", "spark", "airflow", "dbt", "snowflake",
     "machine learning", "pytorch", "tensorflow", "fastapi", "django", "spring",
     "figma", "salesforce", "sap", "autocad", "accounting", "nursing", "logistics",
+    "ftir", "xrd", "sem", "gc-ms", "hplc", "aas", "spss", "arcgis", "osemosys",
+    "origin", "chemdraw", "nanomaterials", "fuel cells", "wastewater",
 )
 
 
