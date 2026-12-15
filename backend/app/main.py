@@ -1227,6 +1227,13 @@ def create_app() -> Any:
     # Prefix compatibility: the Android client, Docker healthcheck, tests and
     # the OpenAPI docs all use /api/v1, while Spec Appendix A1 documents /v1.
     # Expose every API route under both prefixes from its single definition.
+    # Phase 1-6 intelligence routes (registered before alias loop).
+    try:
+        from . import phase_routes as _phase_routes
+        _phase_routes.register(app)
+    except Exception:  # pragma: no cover
+        logger.exception("phase_routes registration failed")
+
     from fastapi.routing import APIRoute  # lazy, like the rest of FastAPI
 
     for route in list(app.router.routes):
