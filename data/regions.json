@@ -32,12 +32,6 @@
     }
   },
   "skip_jobspy_countries": ["US", "DE", "FR", "NL", "BE"],
-  "jooble_countries": [
-    "Pakistan", "Bangladesh", "India", "United Arab Emirates", "Saudi Arabia",
-    "Qatar", "Egypt", "Jordan", "Nigeria", "Kenya", "South Africa",
-    "Brazil", "Mexico", "Colombia", "Argentina", "Philippines", "Indonesia",
-    "Vietnam", "Malaysia", "Singapore"
-  ],
   "default_country_boards": ["indeed", "linkedin"],
   "country_boards": {
     "AU": ["indeed", "seek", "linkedin"],

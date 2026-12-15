@@ -1322,147 +1322,22 @@ async def fetch_themuse():
 
 
 async def fetch_jooble():
-    """Jooble aggregator (requires JOOBLE_API_KEY)."""
-    out = []
-    key = os.environ.get("JOOBLE_API_KEY")
-    if not key:
-        return out
-    locations = load_regions().get("jooble_countries") or [""]
-    async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-        for loc_name in locations:
-            try:
-                r = await client.post(
-                    f"https://jooble.org/api/{key}",
-                    json={"keywords": "", "location": loc_name, "page": "1"},
-                    timeout=30,
-                )
-                r.raise_for_status()
-                data = r.json()
-            except Exception as exc:
-                print(f"[jooble] {loc_name} -> {exc}")
-                continue
-            for j in data.get("jobs", []) or []:
-                rec = {
-                    "job_id": j.get("id"),
-                    "title": j.get("title"),
-                    "company": j.get("company"),
-                    "country": None,
-                    "country_hint": normalize_country(loc_name),
-                    "location": j.get("location") or loc_name,
-                    "remote": "remote" in str(j.get("location") or "").lower(),
-                    "description_text": j.get("snippet") or "",
-                    "salary_min": None,
-                    "salary_max": None,
-                    "posted_at": j.get("updated"),
-                    "closing_date": None,
-                    "apply_url": j.get("link") or "",
-                }
-                out.append(normalize_record(rec, "jooble"))
-    return out
+    """Jooble aggregator is disabled (zero-paid-API compliance)."""
+    return []
 
 
 async def fetch_adzuna():
-    """Adzuna aggregator (requires ADZUNA_APP_ID and ADZUNA_APP_KEY)."""
-    out = []
-    app_id = os.environ.get("ADZUNA_APP_ID")
-    app_key = os.environ.get("ADZUNA_APP_KEY")
-    if not app_id or not app_key:
-        return out
-    countries = [
-        "gb", "us", "de", "in", "au", "ca", "fr", "nl", "sg", "za",
-        "br", "mx", "pl", "it", "es", "at", "ch", "be", "nz",
-    ]
-    try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-          for cc in countries:
-            for page in (1, 2, 3):
-                try:
-                    r = await client.get(
-                        f"https://api.adzuna.com/v1/api/jobs/{cc}/search/{page}",
-                        params={
-                            "app_id": app_id,
-                            "app_key": app_key,
-                            "results_per_page": 50,
-                            "content-type": "application/json",
-                        },
-                        timeout=30,
-                    )
-                    r.raise_for_status()
-                    data = r.json()
-                except Exception as exc:
-                    print(f"[adzuna] {cc} -> {exc}")
-                    continue
-                for j in data.get("results", []) or []:
-                    company = j.get("company") or {}
-                    location = j.get("location") or {}
-                    company_name = (
-                        company.get("display_name")
-                        if isinstance(company, dict)
-                        else company
-                    )
-                    location_name = (
-                        location.get("display_name")
-                        if isinstance(location, dict)
-                        else location
-                    )
-                    rec = {
-                        "job_id": j.get("id"),
-                        "title": j.get("title"),
-                        "company": company_name,
-                        "country": cc.upper(),
-                        "location": location_name,
-                        "remote": "remote" in str(j.get("title") or "").lower()
-                        or "remote" in str(location_name or "").lower(),
-                        "description_text": j.get("description") or "",
-                        "salary_min": j.get("salary_min"),
-                        "salary_max": j.get("salary_max"),
-                        "posted_at": j.get("created"),
-                        "closing_date": None,
-                        "apply_url": j.get("redirect_url") or "",
-                    }
-                    out.append(normalize_record(rec, "adzuna"))
-    except Exception as exc:
-        print(f"[adzuna] error: {exc}")
-    return out
+    """Adzuna aggregator is disabled (zero-paid-API compliance)."""
+    return []
 
 
 async def fetch_reed():
-    """Reed.co.uk API (requires REED_API_KEY)."""
-    out = []
-    key = os.environ.get("REED_API_KEY")
-    if not key:
-        return out
-    try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get(
-                "https://www.reed.co.uk/api/1.0/search",
-                params={"keywords": "", "resultsToTake": 100},
-                auth=(key, ""),
-                timeout=30,
-            )
-            r.raise_for_status()
-            data = r.json()
-        for j in data.get("results", []) or []:
-            rec = {
-                "job_id": j.get("jobId"),
-                "title": j.get("jobTitle"),
-                "company": j.get("employerName"),
-                "country": "GB",
-                "location": j.get("locationName"),
-                "remote": "remote" in str(j.get("locationName") or "").lower(),
-                "description_text": j.get("jobDescription") or "",
-                "salary_min": j.get("minimumSalary"),
-                "salary_max": j.get("maximumSalary"),
-                "posted_at": j.get("date"),
-                "closing_date": None,
-                "apply_url": j.get("jobUrl") or "",
-            }
-            out.append(normalize_record(rec, "reed"))
-    except Exception as exc:
-        print(f"[reed] error: {exc}")
-    return out
+    """Reed.co.uk API is disabled (zero-paid-API compliance)."""
+    return []
 
 
+# Free zero-key national/global sources only. Jooble, Adzuna and Reed are
+# deliberately absent: they are disabled paid third-party job APIs.
 NATIONAL_SOURCES = {
     "arbeitsagentur": fetch_arbeitsagentur,
     "jobtech": fetch_jobtech,
@@ -1471,20 +1346,17 @@ NATIONAL_SOURCES = {
     "jobicy": fetch_jobicy,
     "workingnomads": fetch_workingnomads,
     "themuse": fetch_themuse,
-    "jooble": fetch_jooble,
-    "adzuna": fetch_adzuna,
-    "reed": fetch_reed,
 }
 
 # Run national feeds once for the global snapshot, and a relevant subset when a
 # region is fetched on its own (e.g. manual/scheduled regional runs).
 REGION_NATIONAL_SOURCES = {
     "global_snapshot": list(NATIONAL_SOURCES),
-    "europe": ["arbeitsagentur", "jobtech", "adzuna", "reed", "jooble"],
-    "americas": ["adzuna", "jooble"],
-    "mena": ["jooble"],
-    "apac": ["mycareersfuture", "jooble"],
-    "africa_remote": ["jooble", "adzuna"],
+    "europe": ["arbeitsagentur", "jobtech"],
+    "americas": [],
+    "mena": [],
+    "apac": ["mycareersfuture"],
+    "africa_remote": [],
 }
 
 

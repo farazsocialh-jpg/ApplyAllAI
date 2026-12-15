@@ -195,40 +195,28 @@ class _Budget:
 
 
 def test_pro_requires_tier_key_and_budget(monkeypatch):
+    # Paid third-party job APIs are disabled for zero-paid-API compliance.
     monkeypatch.delenv("JSEARCH_API_KEY", raising=False)
     monkeypatch.delenv("SERPAPI_KEY", raising=False)
+    assert pro_api_engine.PAID_JOB_APIS_ENABLED is False
     assert pro_api_engine.pro_allowed("pro") is False
 
     monkeypatch.setenv("JSEARCH_API_KEY", "test-key")
+    monkeypatch.setenv("SERPAPI_KEY", "test-key")
+    assert pro_api_engine.configured_provider() is None
     assert pro_api_engine.pro_allowed("free") is False
-    assert pro_api_engine.pro_allowed("pro") is True
+    assert pro_api_engine.pro_allowed("pro") is False
     assert pro_api_engine.pro_allowed("pro", _Budget(False)) is False
-    assert pro_api_engine.pro_allowed("pro", _Budget(True)) is True
+    assert pro_api_engine.pro_allowed("pro", _Budget(True)) is False
 
 
-def test_pro_search_uses_twelve_hour_cache(monkeypatch):
+def test_pro_search_never_calls_paid_provider_or_api(monkeypatch):
     monkeypatch.setenv("JSEARCH_API_KEY", "test-key")
     calls: list[str] = []
 
     def get_json(url: str, headers):
         calls.append(url)
-        assert headers["X-RapidAPI-Key"] == "test-key"
-        return {
-            "data": [
-                {
-                    "job_id": "j1",
-                    "job_title": "Backend Engineer",
-                    "employer_name": "Initech",
-                    "job_city": "Berlin",
-                    "job_country": "DE",
-                    "job_is_remote": True,
-                    "job_employment_type": "FULLTIME",
-                    "job_description": "Python services",
-                    "job_apply_link": "https://initech.example/jobs/1",
-                    "job_posted_at_datetime_utc": "2026-11-30T10:00:00Z",
-                }
-            ]
-        }
+        raise AssertionError("paid job API must not be called")
 
     cache = TTLCache()
     first, source = pro_api_engine.search_pro(
@@ -245,12 +233,9 @@ def test_pro_search_uses_twelve_hour_cache(monkeypatch):
         cache=cache,
         get_json=get_json,
     )
-    assert source == source_again == "api_jsearch"
-    assert len(calls) == 1
-    assert len(first) == len(second) == 1
-    assert first[0].company == "Initech"
-    assert first[0].work_mode == "remote"
-    assert first[0].employment_type == "full-time"
+    assert first == second == []
+    assert source == source_again == ""
+    assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -331,24 +316,15 @@ def test_search_endpoint_free_tier_uses_local_index(client):
     assert listing["employment_type"] == "full-time"
 
 
-def test_search_endpoint_pro_tier_merges_paid_results(client, monkeypatch):
+def test_search_endpoint_pro_tier_does_not_merge_paid_results(client, monkeypatch):
     monkeypatch.setenv("JSEARCH_API_KEY", "test-key")
     from backend.app.services import job_search
 
-    paid = _job(
-        source="api_jsearch",
-        title="Principal Backend Engineer",
-        company="PaidCo",
-        job_url="https://paidco.example/jobs/99",
-        description="Python and Postgres leadership.",
-        posted_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
-    )
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("paid job API must not be called")
 
-    def fake_search_pro(*args, **kwargs):
-        assert kwargs["tier"] == "pro"
-        return [paid], "api_jsearch"
-
-    monkeypatch.setattr(job_search, "search_pro", fake_search_pro)
+    if hasattr(job_search, "search_pro"):
+        monkeypatch.setattr(job_search, "search_pro", fail_if_called)
 
     response = client.post(
         "/api/v1/jobs/search",
@@ -363,10 +339,10 @@ def test_search_endpoint_pro_tier_merges_paid_results(client, monkeypatch):
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["tier"] == "pro"
-    assert "api_jsearch" in body["sources_used"]
-    paid_listing = next(item for item in body["listings"] if item["source"] == "api_jsearch")
-    assert paid_listing["company"] == "PaidCo"
-    assert "api_jsearch" in body["sources_used"]
+    assert "api_jsearch" not in body["sources_used"]
+    assert "api_serpapi" not in body["sources_used"]
+    assert all(item["source"] != "api_jsearch" for item in body["listings"])
+    assert body["total"] > 0
 
 
 def test_search_endpoint_get_form(client):

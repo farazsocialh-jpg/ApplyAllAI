@@ -6,8 +6,8 @@ Execution flow:
    (BM25 + dense similarity + skills/title/metadata/recency).
 2. If fewer than ten candidates survive, schedule a *background* refresh from
    the zero-key feeds and best-effort boards (never blocks the response).
-3. For ``tier="pro"``, merge JSearch/SerpAPI results through the paid gate,
-   upsert them into the catalog and re-rank.
+3. Paid third-party job APIs are disabled (zero-paid-API compliance); every
+   result comes from free feeds, direct ATS boards, boards or the HF catalog.
 """
 
 from __future__ import annotations
@@ -620,29 +620,8 @@ def search_jobs(
                 city=request.city,
             )
 
-    pro_jobs: list[NormalizedJob] = []
-    pro_source = ""
-    if allow_pro and request.tier == "pro":
-        try:
-            pro_jobs, pro_source = search_pro(
-                query_text or "jobs",
-                location=request.location or "",
-                country=request.country or "",
-                limit=min(request.limit, 25),
-                tier=request.tier,
-                budget=budget,
-            )
-        except Exception as exc:  # noqa: BLE001 - paid tier degrades to free results
-            logger.warning("pro_search_failed error=%s", type(exc).__name__)
-            pro_jobs, pro_source = [], ""
-        if pro_jobs:
-            try:
-                index.upsert(pro_jobs)
-            except Exception as exc:  # noqa: BLE001 - a cache write must not fail search
-                logger.warning("job_index_upsert_failed error=%s", type(exc).__name__)
-
-    if pro_jobs:
-        candidates = dedupe_jobs([*candidates, *pro_jobs])
+    # Paid third-party job APIs are disabled for zero-paid-API compliance.
+    # ``tier="pro"`` no longer changes which discovery sources are called.
 
     # Hugging Face Parquet catalog: when the local index is still thin, pull
     # rows from the HF partitions so the feed is never empty.  Network/DuckDB
@@ -923,8 +902,6 @@ def search_jobs(
     next_cursor = (request.offset + request.limit) if has_more else None
 
     sources = sorted({str(item.get("source")) for item in ranked if item.get("source")})
-    if pro_source and pro_source not in sources:
-        sources.append(pro_source)
 
     policy = request.eligibility_policy()
     result = {
