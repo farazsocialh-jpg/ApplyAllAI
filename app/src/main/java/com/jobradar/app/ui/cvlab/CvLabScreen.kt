@@ -166,6 +166,21 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                             }
                         }
                     }
+                    if (profile.careerDomain.isNotBlank()) {
+                        Text(
+                            "Career domain: ${profile.careerDomain}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                        )
+                    }
+                    val fieldStatusCounts = profile.fieldEvidence.groupingBy { it.validationStatus.name }.eachCount()
+                    if (fieldStatusCounts.isNotEmpty()) {
+                        Text(
+                            "Field status: " + fieldStatusCounts.entries.joinToString(", ") { "${it.key} ${it.value}" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                        )
+                    }
                 }
             }
         }
