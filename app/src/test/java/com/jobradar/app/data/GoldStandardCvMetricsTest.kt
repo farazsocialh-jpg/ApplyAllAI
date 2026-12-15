@@ -1,7 +1,10 @@
 package com.jobradar.app.data
 
 import com.jobradar.core.match.CvDomainConsensus
-import org.json.JSONArray
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,14 +38,14 @@ class GoldStandardCvMetricsTest {
     @Test
     fun `gold standard corpus keeps names, most skills and a consensus domain`() {
         val raw = javaClass.classLoader!!.getResource("cv_gold_standard.json")!!.readText()
-        val entries = JSONArray(raw)
+        val entries = Json.parseToJsonElement(raw).jsonArray
         var matchedSkills = 0
         var expectedSkillTotal = 0
 
-        for (index in 0 until entries.length()) {
-            val item = entries.getJSONObject(index)
-            val text = item.getString("text")
-            val expected = item.getJSONObject("expected")
+        for (entry in entries) {
+            val item = entry.jsonObject
+            val text = item.getValue("text").jsonPrimitive.content
+            val expected = item.getValue("expected").jsonObject
             val lines = text.lines().mapIndexed { lineIndex, value ->
                 StyledLine(
                     text = value,
@@ -54,11 +57,11 @@ class GoldStandardCvMetricsTest {
                 )
             }
             val profile = GoldStandardCvParser.parseDetailed(lines).profile
-            assertEquals(expected.getString("fullName"), profile.fullName)
+            assertEquals(expected.getValue("fullName").jsonPrimitive.content, profile.fullName)
 
             val gotSkills = profile.skills.map { it.lowercase() }.toSet()
-            val wantedSkills = (0 until expected.getJSONArray("skills").length())
-                .map { expected.getJSONArray("skills").getString(it).lowercase() }
+            val wantedSkills = expected.getValue("skills").jsonArray
+                .map { it.jsonPrimitive.content.lowercase() }
             matchedSkills += wantedSkills.count { it in gotSkills }
             expectedSkillTotal += wantedSkills.size
 
