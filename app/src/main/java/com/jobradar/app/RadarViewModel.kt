@@ -22,17 +22,12 @@ import com.jobradar.app.data.ApplicationEventEntity
 import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
-import com.jobradar.app.data.CvFileParser
 import com.jobradar.app.data.CvImportClient
 import com.jobradar.app.data.AuthTokenCrypto
 import com.jobradar.app.data.DbKeyStore
 import com.jobradar.app.data.ContactVerification
-import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
-import com.jobradar.app.data.CvParseMode
 import com.jobradar.app.data.CvPipeline
-import com.jobradar.app.data.ResumeNerParser
-import com.jobradar.app.data.GoldStandardCvParser
 import com.jobradar.app.data.LayoutCvExtractor
 import com.jobradar.app.data.AuthClient
 import com.jobradar.app.data.EducationEntry
@@ -73,6 +68,7 @@ import com.jobradar.app.data.ReviewCodec
 import com.jobradar.app.data.ReviewDecision
 import com.jobradar.app.data.ReviewDraft
 import com.jobradar.app.data.StructuredCvProfile
+import com.jobradar.app.data.StyledLine
 import com.jobradar.app.data.SniperBulletState
 import com.jobradar.app.data.SniperCodec
 import com.jobradar.app.data.SniperContent
@@ -206,8 +202,7 @@ data class OnboardingDraft(
     /** idle | parsing | done | error */
     val parseStatus: String = "idle",
     val parseStageLabel: String = "",
-    val parseMode: CvParseMode = CvParseMode.FAST,
-    val modelDownloadProgress: Float? = null,
+    val parseProgress: Float? = null,
     val parseError: String = "",
     /** Verbatim stage/status reported by the import service, never simulated. */
     val backendStatus: String = "",
@@ -235,6 +230,17 @@ data class OnboardingDraft(
 private object OnboardingStore {
 
     private const val KEY = "onboarding_draft"
+
+    /** Legacy parser choices were never required after the unified pipeline. */
+    private val LEGACY_MODE_KEYS = listOf(
+        "cv_parse_mode", "parse_mode", "cv_mode", "parsing_mode", "cv_parse_mode_v2",
+    )
+
+    fun migrateLegacy(preferences: SharedPreferences) {
+        val editor = preferences.edit()
+        LEGACY_MODE_KEYS.forEach { editor.remove(it) }
+        editor.apply()
+    }
 
     fun save(preferences: SharedPreferences, draft: OnboardingDraft) {
         val json = buildJsonObject {
@@ -498,8 +504,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     private var lastCvBytes: ByteArray? = null
     private var lastCvFileName: String = ""
     private var lastCvMimeType: String = ""
+    private var cvParseJob: kotlinx.coroutines.Job? = null
 
-    private val savedOnboarding = OnboardingStore.load(preferences)
+    private     private val savedOnboarding = run {
+        OnboardingStore.migrateLegacy(preferences)
+        OnboardingStore.load(preferences)
+    }
     private val notificationOptIn = preferences.getBoolean("notifications", false)
 
     private val shared = RadarSharedState(
@@ -694,16 +704,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         updateOnboarding { it.copy(step = (it.step - 1).coerceAtLeast(0)) }
     }
 
-    fun cancelParse() = updateOnboarding {
-        it.copy(
-            step = 3,
-            parseStatus = "idle",
-            isParsing = false,
-            parseStageLabel = "",
-            parseError = "",
-            backendStatus = "",
-            backendStage = "",
-        )
+    fun cancelParse() {
+        cvParseJob?.cancel()
+        cvParseJob = null
+        updateOnboarding {
+            it.copy(
+                step = 3,
+                parseStatus = "idle",
+                isParsing = false,
+                parseStageLabel = "",
+                parseProgress = null,
+                parseError = "",
+                backendStatus = "",
+                backendStage = "",
+            )
+        }
     }
 
     /** Sample text appears only after the user taps "Load sample". */
@@ -783,9 +798,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     /**
-     * Local, deterministic pasted-text parsing through the same 3-pass
-     * ensemble used for uploads: layout extraction, dual parse + audit, then a
-     * targeted reparse. There are no fake progress timers.
+     * Pasted text takes the same on-device sequential pipeline as an uploaded
+     * file: Fast parsing, NER analysis and profile reconciliation.
      */
     fun startParse() {
         val text = state.onboarding.cvText
@@ -793,151 +807,84 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             update { it.copy(message = "Paste CV text first, or build the profile manually.") }
             return
         }
-        applyParsed(
-            cv = CvTextParser.parse(text),
-            source = "pasted",
-            status = "done",
-            stage = "On-device 3-pass parser · layout → audit → reparse",
-        )
-    }
-
-    fun setCvParseMode(mode: CvParseMode) {
-        updateOnboarding { it.copy(parseMode = mode, parseError = "") }
-        val app = getApplication<android.app.Application>()
-
-        if (mode != CvParseMode.FAST && ResumeNerParser.canRunOnDevice(app) && !ResumeNerParser.isModelReady(app)) {
-            viewModelScope.launch {
-                var downloaded = false
-                try {
-                    updateOnboarding {
-                        it.copy(
-                            isParsing = true,
-                            parseStatus = "parsing",
-                            parseStageLabel = "Downloading Resume-NER (0%)…",
-                            modelDownloadProgress = 0f,
-                        )
-                    }
-                    val result = ResumeNerParser.ensureModelDownloaded(app) { pct ->
-                        updateOnboarding {
-                            it.copy(
-                                modelDownloadProgress = pct,
-                                parseStageLabel = "Downloading Resume-NER (${(pct * 100).toInt()}%)…",
-                            )
-                        }
-                    }
-                    downloaded = result.isSuccess
-                    if (!downloaded) {
-                        val err = result.exceptionOrNull()?.message ?: "Download failed"
-                        updateOnboarding {
-                            it.copy(
-                                parseMode = CvParseMode.FAST,
-                                parseError = "NER download failed ($err). Switched to Fast mode.",
-                            )
-                        }
-                    }
-                } finally {
-                    updateOnboarding {
-                        it.copy(
-                            modelDownloadProgress = null,
-                            isParsing = false,
-                            parseStatus = if (downloaded && lastCvBytes != null) "parsing" else "idle",
-                        )
-                    }
-                }
-                if (downloaded) {
-                    lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
-                }
-            }
-            return
+        runCvPipeline(source = "pasted", fileName = null) {
+            withContext(Dispatchers.Default) { LayoutCvExtractor.extractPlainLines(text) }
         }
-
-        lastCvBytes?.let { importCvFile(it, lastCvFileName, lastCvMimeType) }
     }
 
-    /** Parses the uploaded file entirely on-device and feeds the text to CvTextParser. */
+    /** Parses the uploaded file entirely on-device through the one CV pipeline. */
     fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
         lastCvBytes = bytes
         lastCvFileName = fileName
         lastCvMimeType = mimeType
-        if (state.onboarding.parseStatus == "parsing") return
+        runCvPipeline(source = "uploaded", fileName = fileName) {
+            withContext(Dispatchers.IO) {
+                LayoutCvExtractor.extract(getApplication(), bytes, fileName, mimeType)
+            }
+        }
+    }
+
+    private fun runCvPipeline(
+        source: String,
+        fileName: String?,
+        extract: suspend () -> List<StyledLine>,
+    ) {
+        cvParseJob?.cancel()
         updateOnboarding {
             it.copy(
                 step = 3,
-                importSource = "uploaded",
+                importSource = source,
                 targetTitles = "",
-                uploadedFileName = fileName,
+                uploadedFileName = fileName.orEmpty(),
                 selectedFileName = fileName,
                 isParsing = true,
                 parseStatus = "parsing",
-                parseStageLabel = "Extracting layout on-device",
+                parseStageLabel = "Reading your CV",
+                parseProgress = 0f,
                 parseError = "",
                 backendStatus = "local",
                 backendStage = "on-device",
                 diagnostics = emptyList(),
             )
         }
-        viewModelScope.launch {
-            // Try the backend semantic (LLM) parser first; fall back to the
-            // on-device 3-pass parser only when it is unavailable (offline /
-            // timeout / bad response).
-            val allowHttp = CvImportClient.isDebuggable(getApplication())
-            val backendText = runCatching {
-                withContext(Dispatchers.IO) {
-                    CvFileParser.extractText(getApplication(), bytes, fileName, mimeType)
-                }
-            }.getOrNull().orEmpty()
-            if (backendText.isNotBlank()) {
-                val backendCv = CvImportClient.parseCvText(preferences, backendText, allowHttp)
-                if (backendCv != null) {
-                    applyParsed(
-                        cv = backendCv,
-                        source = "uploaded",
-                        status = "done",
-                        stage = "Backend semantic parser",
-                        backendStatus = "backend",
-                        backendStage = "llm json extraction",
-                        diagnostics = backendCv.diagnostics,
-                        fileName = fileName,
-                    )
-                    return@launch
-                }
-            }
-            // Pass 1-3 run entirely on-device: layout extraction, dual parse +
-            // audit, then a targeted reparse of the flagged gaps.
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
-                    val app = getApplication<android.app.Application>()
-                    val lines = LayoutCvExtractor.extract(app, bytes, fileName, mimeType)
-                    CvPipeline.parse(app, lines, state.onboarding.parseMode) { pct ->
-                        updateOnboarding { it.copy(modelDownloadProgress = pct, parseStageLabel = "Downloading NER model (${(pct * 100).toInt()}%)") }
+        cvParseJob = viewModelScope.launch {
+            val outcome = runCatching {
+                val app = getApplication<android.app.Application>()
+                val lines = extract()
+                if (lines.isEmpty()) error("No readable text was found in this CV.")
+                CvPipeline.parse(app, lines) { pct ->
+                    updateOnboarding {
+                        it.copy(parseProgress = pct, parseStageLabel = "Preparing the on-device model")
                     }
-                }.getOrNull()
+                }
             }
-            updateOnboarding { it.copy(modelDownloadProgress = null) }
-            val cv = outcome?.profile
-            val stage = outcome?.stageLabel ?: "On-device parser"
-            val backendStage = if (outcome?.quality?.needsStage3 == true) "needs_review" else "verified"
-            if (cv != null) {
+            updateOnboarding { it.copy(parseProgress = null) }
+            val result = outcome.getOrNull()
+            if (result != null) {
                 applyParsed(
-                    cv = cv,
-                    source = "uploaded",
+                    cv = result.profile,
+                    source = source,
                     status = "done",
-                    stage = stage,
+                    stage = result.stageLabel,
                     backendStatus = "local",
-                    backendStage = backendStage,
-                    diagnostics = cv.diagnostics,
+                    backendStage = if (result.quality.needsStage3) "needs_review" else "verified",
+                    diagnostics = result.profile.diagnostics,
                     fileName = fileName,
                 )
             } else {
-                val message = "No readable text found in $fileName."
+                val failure = outcome.exceptionOrNull()
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                val message = failure?.message?.takeIf { it.isNotBlank() }
+                    ?: "Could not finish parsing this CV. Your previous profile was kept."
                 updateOnboarding {
                     it.copy(
                         step = 3,
                         parseStatus = "error",
                         isParsing = false,
-                        parseStageLabel = "On-device import failed",
+                        parseStageLabel = "CV import failed",
                         parseError = message,
                         backendStatus = "failed",
+                        backendStage = "failed",
                         diagnostics = listOf(message),
                     )
                 }

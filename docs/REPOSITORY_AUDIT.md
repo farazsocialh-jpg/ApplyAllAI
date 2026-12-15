@@ -439,8 +439,8 @@ Applied and covered by backend tests where possible:
   migrate in place, and sign-out deletes both tokens and the Keystore key.
 - Resume-NER entities are deduplicated across overlapping chunks and merged
   without dropping stage-1 skills; degree/institution/field are now read.
-- `CvDomainConsensus` runs in `CvPipeline`; Deep mode is disabled in onboarding
-  and recorded as deferred (Qwen3-0.6B is not bundled).
+- `CvDomainConsensus` runs in the unified `CvPipeline`; selectable parser modes
+  and Deep mode are removed, and every CV uses Fast -> NER -> reconciliation.
 - Expired postings are filtered in every search, and HF search falls back from
   country to region to `GLOBAL_REMOTE` within the scan cap.
 - Idempotency uses a Redis-backed store so multiple workers share keys.

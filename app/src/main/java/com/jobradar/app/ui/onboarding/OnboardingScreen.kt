@@ -51,8 +51,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.OnboardingDraft
-import com.jobradar.app.data.CvParseMode
-import com.jobradar.app.data.ResumeNerParser
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ui.theme.LocalRadarColors
@@ -146,57 +144,11 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
 
     StepTitle("Add your CV", "We'll auto-fill your profile in seconds.")
 
-    val nerCapable = remember { ResumeNerParser.canRunOnDevice(context) }
-    val nerReady = remember { ResumeNerParser.isModelReady(context) }
-
-
-    Text("Parsing mode", style = MaterialTheme.typography.labelLarge)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = draft.parseMode == CvParseMode.FAST,
-            onClick = { vm.setCvParseMode(CvParseMode.FAST) },
-            modifier = Modifier.weight(1f),
-            label = {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text("Fast (<0.3s)", style = MaterialTheme.typography.labelMedium)
-                    Text("0 MB · All phones", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-        )
-        FilterChip(
-            selected = draft.parseMode == CvParseMode.ACCURATE,
-            enabled = nerCapable,
-            onClick = { vm.setCvParseMode(CvParseMode.ACCURATE) },
-            modifier = Modifier.weight(1f),
-            label = {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text("Accurate", style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        when {
-                            !nerCapable -> "Needs 2 GB+ RAM"
-                            nerReady -> "Ready · ~1s"
-                            else -> "63 MB once"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            },
-        )
-        // The local Qwen3-0.6B refinement is not bundled yet, so Deep stays
-        // disabled instead of advertising a mode that does nothing.
-        FilterChip(
-            selected = false,
-            enabled = false,
-            onClick = {},
-            modifier = Modifier.weight(1f),
-            label = {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text("Deep", style = MaterialTheme.typography.labelMedium)
-                    Text("Deferred (future)", style = MaterialTheme.typography.bodySmall)
-                }
-            },
-        )
-    }
+    Text(
+        "We read your CV on this device, check the details with a second pass, then build one reviewed profile.",
+        style = MaterialTheme.typography.bodySmall,
+        color = extras.muted,
+    )
 
     // Dashed white card with upload button
     Box(
@@ -245,7 +197,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
     val parsing = draft.isParsing || draft.parseStatus == "parsing"
     if (parsing) {
         Text(draft.parseStageLabel.ifBlank { "Reading ${fileName ?: "CV"} on device…" }, style = MaterialTheme.typography.bodyMedium, color = extras.muted)
-        val p = draft.modelDownloadProgress
+        val p = draft.parseProgress
         if (p != null) LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
         else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
     }

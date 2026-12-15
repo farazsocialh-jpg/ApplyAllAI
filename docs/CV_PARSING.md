@@ -105,15 +105,16 @@ Android code can upload a CV, so the README's on-device claim stays true.
 - The scanned PDF fixture cannot be OCR-tested here. Only the absence of a text
   layer and the low-density trigger are tested.
 
-## 5. Domain consensus and Deep mode
+## 5. Domain consensus and parser modes
 
-`CvPipeline.parse()` now runs `CvDomainConsensus` after the NER pass: one
-opinion scores the extracted fields, the other reads the raw CV text, and
-`reconcile()` fuses them. A resolved conflict or a confidence below 0.60 adds
-`domain_review` to the quality report and a plain-language warning to the
-profile diagnostics.
+`CvPipeline.parse()` runs `CvDomainConsensus` after the NER pass: one opinion
+scores the extracted fields, the other reads the raw CV text, and `reconcile()`
+fuses them. A resolved conflict or a confidence below 0.60 adds `domain_review`
+to the quality report and a plain-language warning to the profile diagnostics.
 
-The local Qwen3-0.6B repair pass is **deferred**. The model is not bundled, so
-`CvParseMode.DEEP` adds a diagnostic line and the onboarding chip is disabled.
-It should be re-enabled only after the quantized model ships and is benchmarked
-on a real device.
+The selectable Fast, NER and Deep parser modes are removed. `CvParseMode` no
+longer exists, the onboarding screen has no mode chips, and pasted text uses
+the same pipeline as file uploads. Old preference keys for a parser mode are
+removed on load; existing drafts, reviews and profiles stay readable. The
+Qwen3-0.6B Deep refinement is not part of the product and is not referenced by
+the parser.

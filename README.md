@@ -15,16 +15,14 @@ adds live multi-engine discovery.
 - **3-step onboarding** — (1) add your CV, (2) quick review of everything that
   was extracted with a CV score and feedback, (3) job preferences. Every field
   is user-editable before the Master Profile is frozen.
-- **On-device 3-pass CV parser** — pass 1 extracts layout with
+- **One automatic on-device CV pipeline** — layout extraction with
   PDFBox-Android (`LayoutCvExtractor`, reading `yDirAdj`/`xDirAdj` so pages are
   never upside down and only genuine two-column layouts are reordered), DOCX
   through its OOXML `word/document.xml`, and scanned PDFs through `PdfRenderer`
-  plus ML Kit text recognition. Pass 2 runs a layout parse and a deterministic
-  ATS pattern parse in parallel and audits the merge. Pass 3 reparses only the
-  sections the audit flagged (truncated bullets, missing employer or dates,
-  mangled education years, mixed certifications/achievements). A Deep mode
-  (local Qwen3-0.6B repair) is shown disabled in onboarding: the quantized
-  model is not bundled yet, so the pipeline records it as deferred.
+  plus ML Kit text recognition. Every upload and pasted CV then runs Fast
+  parsing, on-device NER analysis and profile reconciliation in order. There
+  are no parser modes to choose. A missing or failed NER stage is reported as
+  degraded, not as a verified profile.
 - **3-tab UI** — `Jobs` (search, filter chips, compact list or focus deck),
   `Tailor CV` (CV Lab, Fix Queue, templates, PDF export), and `Tracker`
   (War Room pipeline, follow-ups, outreach, offers). A `Tools` sheet in the

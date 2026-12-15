@@ -1,14 +1,11 @@
 package com.jobradar.app.data
 
-import android.app.ActivityManager
 import android.content.Context
 import com.jobradar.core.match.ConsensusStatus
 import com.jobradar.core.match.CvDomainConsensus
 import com.jobradar.core.match.DomainConsensusResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-
-enum class CvParseMode { FAST, ACCURATE, DEEP }
 
 data class PipelineResult(
     val profile: StructuredCvProfile,
@@ -17,12 +14,16 @@ data class PipelineResult(
     val domainConsensus: DomainConsensusResult? = null,
 )
 
+/**
+ * One automatic CV pipeline. There are no selectable parsing modes: Fast
+ * layout extraction always runs first and NER runs when the device and the
+ * bundled model allow it. Later stages reconcile both outputs.
+ */
 object CvPipeline {
 
     suspend fun parse(
         context: Context,
         lines: List<StyledLine>,
-        mode: CvParseMode,
         onDownloadProgress: (Float) -> Unit = {},
     ): PipelineResult = withContext(Dispatchers.Default) {
         val s1 = GoldStandardCvParser.parseDetailed(lines)
@@ -30,7 +31,7 @@ object CvPipeline {
         var nerConf: Float? = null
         var stageLabel = "Fast layout parser · ${s1.confidence}%"
 
-        if (mode != CvParseMode.FAST && ResumeNerParser.canRunOnDevice(context)) {
+        if (ResumeNerParser.canRunOnDevice(context)) {
             val dl = ResumeNerParser.ensureModelDownloaded(context, onDownloadProgress)
             if (dl.isSuccess) {
                 runCatching {
@@ -67,9 +68,6 @@ object CvPipeline {
         val diagnostics = buildList {
             addAll(profile.diagnostics)
             consensus.conflictWarning?.let { add(it) }
-            if (mode == CvParseMode.DEEP) {
-                add("Qwen3-0.6B local refinement is deferred; used Layout + Resume-NER.")
-            }
         }.distinct()
 
         profile = profile.copy(diagnostics = diagnostics)
@@ -84,13 +82,5 @@ object CvPipeline {
             quality = quality,
             domainConsensus = consensus,
         )
-    }
-
-    fun hasRamForSlm(context: Context): Boolean {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        val totalGb = info.totalMem.toDouble() / (1024.0 * 1024.0 * 1024.0)
-        val availMb = info.availMem / (1024L * 1024L)
-        return totalGb >= 3.5 && !info.lowMemory && availMb >= 1200L
     }
 }
