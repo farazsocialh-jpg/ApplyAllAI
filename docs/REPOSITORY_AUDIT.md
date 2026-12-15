@@ -431,6 +431,27 @@ Suspected (need a test or external check before Phase 5/7 decisions):
 - rate-limit fairness behind a shared NAT (P2-10);
 - dependency CVE status (no scan run here).
 
+## 10a. Follow-up fixes (2026-12-15)
+
+Applied and covered by backend tests where possible:
+
+- Token storage is fail-closed (AES-GCM; no plaintext fallback), legacy values
+  migrate in place, and sign-out deletes both tokens and the Keystore key.
+- Resume-NER entities are deduplicated across overlapping chunks and merged
+  without dropping stage-1 skills; degree/institution/field are now read.
+- `CvDomainConsensus` runs in `CvPipeline`; Deep mode is disabled in onboarding
+  and recorded as deferred (Qwen3-0.6B is not bundled).
+- Expired postings are filtered in every search, and HF search falls back from
+  country to region to `GLOBAL_REMOTE` within the scan cap.
+- Idempotency uses a Redis-backed store so multiple workers share keys.
+- `LoginThrottle` in `backend/app/auth.py` uses Redis when `REDIS_URL` is set,
+  so login failures and lockouts are shared across workers.
+- ONNX Runtime keep rules and Play App Bundle ABI splits are configured.
+
+Still open: with `REDIS_URL` unset, idempotency and login throttles stay per
+process (single-worker only). The real-device SQLCipher migration plus the
+R8-shrunk ONNX smoke test need a physical device.
+
 ## 10. Phase 0 acceptance check
 
 - All major flows mapped: yes (section 3).

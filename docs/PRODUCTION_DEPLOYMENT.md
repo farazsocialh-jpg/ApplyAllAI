@@ -6,19 +6,17 @@ When `REDIS_URL` is set, these are shared across workers:
 
 - `rate_limiter` (`main.py`) — one fixed window per caller, so the 30 req/min
   limit is global.
+- `idempotency_store` (`main.py`) — `RedisIdempotencyStore`, so a replay hits
+  any worker.
+- `LoginThrottle` (`auth_store.login_throttle`) — failure counts and locks are
+  shared by every worker.
 - `_CURRENT_PROFILE_ETAG` and `_DELETION_STATUS` — `SharedKeyValue` on Redis.
 
-These remain process-local:
-
-- `IdempotencyStore` (`main.py:idempotency_store`).
-- `LoginThrottle` (`auth_store.login_throttle`).
-
-Without `REDIS_URL` every store falls back to process memory, so deploy as a
-**single uvicorn worker** (`--workers 1`) in that case. The
-`AuthStore`/`TenantStore` factories select the Postgres-backed implementations
-when `DATABASE_URL` is set, so user accounts, revoked tokens, feeds and outbox
-rows survive restarts. Idempotency keys and login throttles are still per
-process.
+When `REDIS_URL` is unset, or Redis fails, each store falls back to process
+memory. Deploy as a **single uvicorn worker** (`--workers 1`) in that case.
+The `AuthStore`/`TenantStore` factories select the Postgres-backed
+implementations when `DATABASE_URL` is set, so user accounts, revoked tokens,
+feeds and outbox rows survive restarts.
 
 ## Secrets and configuration
 
@@ -33,7 +31,7 @@ process.
 
 `/api/v1/auth/login` is limited to 5 failed attempts per normalised e-mail
 within 15 minutes, then locked for 15 minutes (HTTP 429 with `Retry-After`).
-Counts are per process (see above).
+Counts are shared through Redis when `REDIS_URL` is set; otherwise per process.
 
 ## Google verification (P2-11)
 

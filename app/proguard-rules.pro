@@ -42,6 +42,10 @@
 -keep class com.google.android.gms.internal.mlkit_vision_text** { *; }
 -dontwarn com.google.mlkit.**
 
+# ONNX Runtime (JNI symbols and native bindings) ---------------------------
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
 # Keep Kotlin metadata for reflective Compose/WorkManager wiring ------------
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlinx.android.**

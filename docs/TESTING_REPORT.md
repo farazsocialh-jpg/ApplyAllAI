@@ -78,15 +78,31 @@ Skipped tests: `test_postgres_rls_isolation.py` and `test_db_rls.py` (need
 - Room migrations tested only under Robolectric with framework SQLite, not
   SQLCipher on device.
 - No UK sponsor register configured, so `sponsor_licence` stays `UNKNOWN`.
-- In-memory state (rate limiter, idempotency, profile ETag, login throttle)
-  is per process; single worker required.
+- In-memory state (rate limiter, idempotency, profile ETag, login throttle) is
+  per process when `REDIS_URL` is unset; single worker required in that case.
 - CV parsing limits: DOCX pages depend on breaks; tables are flattened; OCR
   needs a device.
 - Preferred countries field not modelled in job preferences.
 - Feed filters for remote scope, seniority and date are applied on the client
   over fetched listings; they are not pushed to the backend.
 
-## 8. Commit
+## 8. Phase 10 hardening run (2026-12-15)
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| Backend suite (no live PostgreSQL) | `.venv/bin/python -m pytest backend --ignore=backend/tests/test_postgres_rls_isolation.py --ignore=backend/tests/test_job_index_postgres.py --ignore=backend/tests/test_db_rls.py -q -o addopts=""` | 239 passed, 1 skipped |
+| New discovery + multi-worker tests | `.venv/bin/python -m pytest backend/tests/test_global_discovery_regression.py backend/tests/test_production_multiworker.py -q` | 11 passed |
+| Android unit tests, lint, release build | `./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:bundleRelease` | Not run here (no Android SDK or device in this environment) |
+
+Changes covered by this run: fail-closed token crypto with in-place migration,
+session wipe on sign-out, NER entity deduplication and non-destructive merge,
+`CvDomainConsensus` wiring, unconditional expired-job filtering, HF country →
+region → GLOBAL_REMOTE fallback, Redis-backed idempotency, Redis-backed login
+throttle, ONNX ProGuard keep rules and Play ABI splits. The Android tests in
+`AuthTokenCryptoTest.kt` and `GoldStandardCvMetricsTest.kt` still need a local
+Gradle run.
+
+## 9. Commit
 
 Phase 9 closes the roadmap. Commit locally; do not push or deploy without
 approval.

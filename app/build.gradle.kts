@@ -49,6 +49,17 @@ extensions.configure<ApplicationExtension> {
         }
     }
 
+    androidResources {
+        // The ONNX session reads the model with an mmap; keep it uncompressed.
+        noCompress += listOf("onnx", "ort")
+    }
+
+    bundle {
+        abi {
+            enableSplit = true
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

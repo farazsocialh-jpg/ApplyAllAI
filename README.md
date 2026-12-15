@@ -22,7 +22,9 @@ adds live multi-engine discovery.
   plus ML Kit text recognition. Pass 2 runs a layout parse and a deterministic
   ATS pattern parse in parallel and audits the merge. Pass 3 reparses only the
   sections the audit flagged (truncated bullets, missing employer or dates,
-  mangled education years, mixed certifications/achievements).
+  mangled education years, mixed certifications/achievements). A Deep mode
+  (local Qwen3-0.6B repair) is shown disabled in onboarding: the quantized
+  model is not bundled yet, so the pipeline records it as deferred.
 - **3-tab UI** — `Jobs` (search, filter chips, compact list or focus deck),
   `Tailor CV` (CV Lab, Fix Queue, templates, PDF export), and `Tracker`
   (War Room pipeline, follow-ups, outreach, offers). A `Tools` sheet in the
