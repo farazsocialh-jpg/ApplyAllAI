@@ -573,6 +573,19 @@ def rank_search_results(
                     continue
             elif wanted_city not in job_location_text:
                 continue
+        # Expired postings never belong in results, even without a filter.
+        closing_raw = job.get("closing_at") or job.get("expires_at")
+        closing_dt = closing_raw
+        if isinstance(closing_raw, str) and closing_raw.strip():
+            try:
+                closing_dt = datetime.fromisoformat(closing_raw.replace("Z", "+00:00"))
+            except ValueError:
+                closing_dt = None
+        if isinstance(closing_dt, datetime):
+            if closing_dt.tzinfo is None:
+                closing_dt = closing_dt.replace(tzinfo=timezone.utc)
+            if (closing_dt - current).total_seconds() < 0:
+                continue
         if closing_soon:
             closing = job.get("closing_at") or job.get("expires_at")
             if isinstance(closing, str):

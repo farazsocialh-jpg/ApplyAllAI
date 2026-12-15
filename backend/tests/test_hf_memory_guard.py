@@ -223,7 +223,9 @@ def test_hf_fallback_survives_a_failing_partition_and_resets_duckdb(monkeypatch)
         _request(roles=[], skills=[], query="data engineer"), index=InMemoryJobIndex()
     )
 
-    assert len(calls) == 2  # first partition failed, second one answered
+    # The failing partition does not abort the scan; a later one answers.
+    assert calls[0] == ("GLOBAL_REMOTE", "data_ai")
+    assert ("GLOBAL_REMOTE", "it_software") in calls
     assert len(calls) <= job_search.HF_MAX_PARTITION_SCANS
     assert [item["title"] for item in result["listings"]] == ["Data Engineer"]
     # The idle DuckDB connection is closed so its C++ pages leave the process.

@@ -29,7 +29,7 @@ from typing import Any, Mapping
 from pydantic import BaseModel, Field, field_validator
 
 from .. import contracts
-from . import ranking, remote_scope, sponsor_register, sponsorship
+from . import ranking, regions as _regions_mod, remote_scope, sponsor_register, sponsorship
 from . import search as eligibility
 from .engines import (
     fetch_public_feeds,
@@ -92,6 +92,24 @@ def _normalize_hf_country(value: str) -> str:
     if len(v) == 2 and v.isalpha():
         return v.upper()
     return _COUNTRY_NAME_ISO.get(v.lower(), v.upper())
+
+
+def _hf_region_countries(country_code: str) -> list[str]:
+    """ISO codes of the smallest region that names ``country_code``."""
+    cc = (country_code or "").strip().upper()
+    if not cc or cc == "GLOBAL_REMOTE":
+        return []
+    table = _regions_mod.regions()
+    for region_name in (
+        "EU", "EEA", "EUROPE", "MIDDLE_EAST", "NORTH_AMERICA",
+        "LATAM", "APAC", "AFRICA", "EMEA",
+    ):
+        members = table.get(region_name, frozenset())
+        if cc in members:
+            return sorted(member for member in members if member != cc)
+    return []
+
+
 def _role_tokens(roles: list[str], skills: list[str], query: str | None) -> list[str]:
     """Split roles, skills and the query into up to five search tokens."""
     text = " ".join([query or "", *roles, *skills[:5]]).lower()
@@ -542,7 +560,11 @@ def search_jobs(
                 company = str(row.get("company") or "").strip() or "Unspecified employer"
                 country_raw = row.get("country")
                 country = str(country_raw).strip().upper() if country_raw is not None and str(country_raw).strip() else None
+                # The dataset's GLOBAL_REMOTE label reads as "global remote",
+                # the worldwide phrase the scope resolver understands.
                 location = row.get("location")
+                if isinstance(location, str):
+                    location = location.replace("_", " ")
                 remote = row.get("remote")
                 work_mode = "remote" if remote is True else "unknown"
                 posted_at = _as_datetime(row.get("posted_at"))
@@ -595,9 +617,11 @@ def search_jobs(
 
             if request.country:
                 cc = _normalize_hf_country(request.country)
+                siblings = _hf_region_countries(cc)
                 rings = [
-                    [(cc, base_cats[0]), (cc, "operations_ngo" if base_cats[0] != "operations_ngo" else "general")],
-                    [(cc, "general"), ("GLOBAL_REMOTE", base_cats[0])],
+                    [(cc, base_cats[0]), (cc, "general")],
+                    [(siblings[0], base_cats[0])] if siblings else [],
+                    [("GLOBAL_REMOTE", base_cats[0]), ("GLOBAL_REMOTE", "general")],
                 ]
             else:
                 rings = [
@@ -621,14 +645,14 @@ def search_jobs(
                             role_tokens.append(ex)
             role_query = role_tokens[:6] or None
             collected: list[NormalizedJob] = []
+            seen_urls: set[str] = set()
             wanted = max(15, min(int(request.limit or 20), 60))
-            answered = False
             scans = 0
             for ring in rings:
-                if answered or scans >= HF_MAX_PARTITION_SCANS:
+                if len(collected) >= wanted or scans >= HF_MAX_PARTITION_SCANS:
                     break
-                for country, category in ring[:HF_MAX_PARTITION_SCANS]:
-                    if scans >= HF_MAX_PARTITION_SCANS:
+                for country, category in ring:
+                    if len(collected) >= wanted or scans >= HF_MAX_PARTITION_SCANS:
                         break
                     scans += 1
                     try:
@@ -640,10 +664,9 @@ def search_jobs(
                         )
                         for row in rows or []:
                             job = _convert_hf_row(row)
-                            if job is not None:
+                            if job is not None and job.job_url not in seen_urls:
+                                seen_urls.add(job.job_url)
                                 collected.append(job)
-                        if rows:
-                            answered = True
                     except Exception as exc:  # noqa: BLE001 - skip this partition
                         logger.warning(
                             "hf_search_failed partition=%s/%s error=%s",
@@ -654,12 +677,10 @@ def search_jobs(
                     finally:
                         _reset_hf_connection()
                         gc.collect()
-                    if answered:
-                        break
             if not collected and role_query and scans < HF_MAX_PARTITION_SCANS:
                 # Nothing matched the tokens: fall back to the newest rows so
                 # ranking can still order them.
-                for country, category in rings[0]:
+                for country, category in [pair for ring in rings for pair in ring][:2]:
                     if scans >= HF_MAX_PARTITION_SCANS:
                         break
                     scans += 1
@@ -672,7 +693,8 @@ def search_jobs(
                         )
                         for row in rows or []:
                             job = _convert_hf_row(row)
-                            if job is not None:
+                            if job is not None and job.job_url not in seen_urls:
+                                seen_urls.add(job.job_url)
                                 collected.append(job)
                     except Exception:  # noqa: BLE001
                         pass
@@ -705,7 +727,8 @@ def search_jobs(
         remote_scopes=request.remote_scopes,
         seniorities=request.seniorities,
         posted_within_days=request.posted_within_days,
-        country=request.country,
+        # Ranking compares ISO codes, so accept a country name here too.
+        country=_normalize_hf_country(request.country) if request.country else None,
         city=request.city,
         location=request.location,
         closing_soon=request.closing_soon,
@@ -967,7 +990,7 @@ def search_hf_partitions(partitions, query=None, last_posted_at=None, limit=50, 
     tokens = _role_tokens([], [], query) if isinstance(query, str) else list(query or [])
     if tokens:
         or_clauses = []
-        for idx, tok in enumerate(tokens[:5]):
+        for idx, tok in enumerate(tokens[:6]):
             pname = f"tok_{idx}"
             params[pname] = tok
             or_clauses.append(
