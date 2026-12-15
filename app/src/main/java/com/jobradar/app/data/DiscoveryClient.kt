@@ -270,12 +270,75 @@ object DiscoveryClient {
 
     /** Region bucket for the geo-ring shard fallback. */
     private fun regionForCountry(cc: String): String? = when (cc.uppercase()) {
-        "PK", "IN", "BD", "SG", "MY", "PH", "ID", "VN", "AU", "NZ", "JP", "KR" -> "apac"
-        "AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "MA", "TR" -> "mena"
-        "NG", "KE", "ZA", "GH" -> "africa_remote"
-        "BR", "MX", "CO", "AR", "CL" -> "americas"
-        "GB", "DE", "FR", "NL", "ES", "IT", "PL", "SE" -> "europe"
+        "PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "AU", "NZ", "JP", "KR" -> "apac"
+        "AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR" -> "mena"
+        "NG", "KE", "ZA", "GH", "RW", "UG", "ET", "TZ", "MU", "SN" -> "africa_remote"
+        "BR", "MX", "CO", "AR", "CL", "PE", "CR", "PA", "EC", "UY" -> "americas"
+        "GB", "IE", "FR", "DE", "ES", "IT", "PT", "NL", "BE", "CH", "AT", "SE", "NO", "DK", "FI", "PL", "CZ", "RO", "GR", "HU" -> "europe"
         else -> null
+    }
+
+    private val REGION_COUNTRIES: Map<String, List<String>> = mapOf(
+        "apac" to listOf("PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "AU", "NZ", "JP", "KR"),
+        "mena" to listOf("AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR"),
+        "africa_remote" to listOf("NG", "KE", "ZA", "GH", "RW", "UG", "ET", "TZ", "MU", "SN"),
+        "americas" to listOf("BR", "MX", "CO", "AR", "CL", "PE", "CR", "PA", "EC", "UY"),
+        "europe" to listOf("GB", "IE", "FR", "DE", "ES", "IT", "PT", "NL", "BE", "CH", "AT", "SE", "NO", "DK", "FI", "PL", "CZ", "RO", "GR", "HU"),
+    )
+
+    private fun regionCodesForSlug(slug: String?): List<String> =
+        REGION_COUNTRIES[slug.orEmpty()].orEmpty()
+
+    private fun normalizeCountryCode(raw: String?): String? {
+        val v = raw?.trim().orEmpty()
+        if (v.isEmpty()) return null
+        if (v.length == 2 && v.all { it.isLetter() } && !v.equals("uk", ignoreCase = true)) {
+            return v.uppercase()
+        }
+        return when (v.lowercase()) {
+            "uk", "united kingdom" -> "GB"
+            "germany" -> "DE"
+            "qatar" -> "QA"
+            "pakistan" -> "PK"
+            "united states", "usa" -> "US"
+            "united arab emirates", "uae" -> "AE"
+            "saudi arabia" -> "SA"
+            "india" -> "IN"
+            "canada" -> "CA"
+            "australia" -> "AU"
+            "singapore" -> "SG"
+            else -> null
+        }
+    }
+
+    private fun regionCodesInText(text: String): List<String>? {
+        val lower = text.lowercase()
+        return when {
+            Regex("\\b(europe|eu|eea|emea)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("europe")
+            Regex("\\b(apac|asia[ -]pacific|asia)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("apac")
+            Regex("\\b(middle east|mena)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("mena")
+            Regex("\\b(north america|latam|latin america)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("americas")
+            Regex("\\bafrica\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("africa_remote")
+            else -> null
+        }
+    }
+
+    private fun scopeForRemoteRow(
+        rowCountry: String,
+        location: String,
+        explicit: RemoteScope,
+    ): Pair<RemoteScope, List<String>> {
+        val lower = location.lowercase()
+        val worldwide = Regex("\\b(worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere)\\b")
+            .containsMatchIn(lower)
+        if (explicit != RemoteScope.UNCLEAR) {
+            return explicit to emptyList()
+        }
+        if (rowCountry == "GLOBAL_REMOTE" || worldwide) return RemoteScope.WORLDWIDE to emptyList()
+        val regionCodes = regionCodesInText(location)
+        if (regionCodes != null) return RemoteScope.REGION to regionCodes
+        if (rowCountry.length == 2) return RemoteScope.COUNTRY to listOf(rowCountry)
+        return RemoteScope.UNCLEAR to emptyList()
     }
 
     suspend fun fetchEdgeShard(
@@ -325,22 +388,49 @@ object DiscoveryClient {
         fun pageFile(cat: String) = if (page <= 0) "$cat.json.gz" else "${cat}_p${page}.json.gz"
         val base = "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards"
         val regionSlug = regionForCountry(cc)
-        // Geo-ring fallback: country -> region -> GLOBAL_REMOTE. Small country
-        // shards often hold only a few rows, so the loop keeps going until it
-        // has enough listings.
-        val candidates = buildList {
+        val regionCodes = regionCodesForSlug(regionSlug)
+        // Explicit country -> region -> worldwide rings.  Region/worldwide
+        // rows are remote roles with an explicit scope label; they never
+        // replace the country constraint silently.
+        val candidates = buildList<Pair<String, String>> {
             if (cc != "GLOBAL_REMOTE") {
-                add("$base/countries/$cc/${pageFile(category)}")
+                add("$base/countries/$cc/${pageFile(category)}" to "country")
                 if (category != "all") {
-                    add("$base/countries/$cc/${pageFile("all")}")
+                    add("$base/countries/$cc/${pageFile("all")}" to "country")
                 }
             }
             if (regionSlug != null) {
-                add("$base/regions/$regionSlug/${pageFile(category)}")
-                add("$base/regions/$regionSlug/${pageFile("all")}")
+                add("$base/regions/$regionSlug/${pageFile(category)}" to "region")
+                add("$base/regions/$regionSlug/${pageFile("all")}" to "region")
             }
-            add("$base/GLOBAL_REMOTE/${pageFile(category)}")
-            add("$base/GLOBAL_REMOTE/${pageFile("all")}")
+            add("$base/GLOBAL_REMOTE/${pageFile(category)}" to "worldwide")
+            add("$base/GLOBAL_REMOTE/${pageFile("all")}" to "worldwide")
+        }
+
+        fun acceptForStage(items: List<Listing>, stage: String): List<Listing> = items.mapNotNull { item ->
+            when (stage) {
+                "country" -> {
+                    if (item.remote && item.remoteScope == RemoteScope.UNCLEAR) {
+                        item.copy(remoteScope = RemoteScope.COUNTRY, remoteCountries = listOf(cc))
+                    } else {
+                        item
+                    }
+                }
+                "region" -> {
+                    if (!item.remote) {
+                        null
+                    } else if (item.remoteScope == RemoteScope.WORLDWIDE) {
+                        item
+                    } else if (item.remoteScope == RemoteScope.COUNTRY && item.remoteCountries.isNotEmpty() && cc !in item.remoteCountries) {
+                        null
+                    } else if (item.remoteScope == RemoteScope.COUNTRY) {
+                        item
+                    } else {
+                        item.copy(remoteScope = RemoteScope.REGION, remoteCountries = regionCodes)
+                    }
+                }
+                else -> if (!item.remote) null else item.copy(remoteScope = RemoteScope.WORLDWIDE, remoteCountries = emptyList())
+            }
         }
 
         // Keep the last downloaded shard on disk so a 304 Not Modified (or a
@@ -348,10 +438,8 @@ object DiscoveryClient {
         val shardDir = cacheDir?.let { java.io.File(it, "edge_shards").apply { mkdirs() } }
 
         val collected = mutableListOf<Listing>()
-        var gotCountryHit = false
-        for (urlStr in candidates) {
+        for ((urlStr, stage) in candidates) {
             if (collected.size >= 20) break
-            val isCountryShard = cc != "GLOBAL_REMOTE" && "/countries/$cc/" in urlStr
             val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
             val key = urlStr.hashCode().toString()
             val etagKey = "edge_etag_$key"
@@ -375,11 +463,8 @@ object DiscoveryClient {
                 }
                 val code = connection.responseCode
                 if (code == 304 && cacheFile?.exists() == true) {
-                    val items = parseGzipShard(cacheFile.readBytes())
-                    if (items.isNotEmpty()) {
-                        collected += items
-                        if (isCountryShard) gotCountryHit = true
-                    }
+                    val items = acceptForStage(parseGzipShard(cacheFile.readBytes()), stage)
+                    if (items.isNotEmpty()) collected += items
                     continue
                 }
                 if (code !in 200..299) continue
@@ -391,16 +476,13 @@ object DiscoveryClient {
                     connection.getHeaderField("ETag")?.let { etag ->
                         preferences.edit().putString(etagKey, etag).apply()
                     }
-                    collected += items
-                    if (isCountryShard) gotCountryHit = true
+                    val accepted = acceptForStage(items, stage)
+                    if (accepted.isNotEmpty()) collected += accepted
                 }
             } catch (_: Exception) {
                 if (cacheFile?.exists() == true) {
-                    val items = runCatching { parseGzipShard(cacheFile.readBytes()) }.getOrDefault(emptyList())
-                    if (items.isNotEmpty()) {
-                        collected += items
-                        if (isCountryShard) gotCountryHit = true
-                    }
+                    val items = runCatching { acceptForStage(parseGzipShard(cacheFile.readBytes()), stage) }.getOrDefault(emptyList())
+                    if (items.isNotEmpty()) collected += items
                 }
             } finally {
                 connection?.disconnect()
@@ -428,7 +510,11 @@ object DiscoveryClient {
         val q = query.trim()
         if (q.isEmpty()) return@withContext DiscoveryResult.Success(emptyList(), hasMore = false, total = 0)
         val encodedQ = URLEncoder.encode(q, "UTF-8")
-        val ccFilter = country?.trim()?.uppercase()?.takeIf { it.length == 2 }
+        val ccFilter = normalizeCountryCode(country)
+        val queryTokens = Regex("[a-z0-9+#.]+").findAll(q.lowercase())
+            .map { it.value }
+            .filter { it.length > 1 }
+            .toList()
         val endpoint = buildString {
             if (ccFilter != null) {
                 append("https://datasets-server.huggingface.co/filter")
@@ -460,7 +546,9 @@ object DiscoveryClient {
             val items = rows.mapNotNull { element ->
                 val row = ((element as? JsonObject)?.get("row") as? JsonObject) ?: return@mapNotNull null
                 val rowCountry = row.str("country").orEmpty().uppercase()
-                if (ccFilter != null && rowCountry.isNotBlank() && rowCountry != ccFilter) {
+                // Country restriction is strict: never accept another country
+                // or a blank country row under a country filter.
+                if (ccFilter != null && rowCountry != ccFilter) {
                     return@mapNotNull null
                 }
                 val title = row.str("title") ?: return@mapNotNull null
@@ -470,32 +558,58 @@ object DiscoveryClient {
                     ?: row.str("url")
                     ?: return@mapNotNull null
                 val employer = row.str("company") ?: row.str("employer") ?: "Company"
-                val postedAt = row.str("posted_at")
-                val workMode = row.str("work_mode")
-                val remote = row.bool("remote")
-                    ?: (workMode.equals("remote", ignoreCase = true) || rowCountry == "GLOBAL_REMOTE")
                 val location = row.str("location")
                     ?: row.str("location_text")
                     ?: rowCountry.takeIf { it.isNotBlank() }
                     ?: "Remote"
-                val scope = when {
-                    rowCountry == "GLOBAL_REMOTE" -> RemoteScope.WORLDWIDE
-                    rowCountry.length == 2 -> RemoteScope.COUNTRY
-                    else -> RemoteScope.UNCLEAR
+                val description = row.str("description_text") ?: row.str("description")
+                    ?: "$title at $employer"
+                // Keyword constraint is enforced on the /filter path too.
+                if (queryTokens.isNotEmpty()) {
+                    val haystack = "$title $employer $location $description".lowercase()
+                    if (queryTokens.none { haystack.contains(it) }) {
+                        return@mapNotNull null
+                    }
+                }
+                val postedAt = row.str("posted_at")
+                val rawWorkMode = row.str("work_mode")?.lowercase()
+                val explicitRemote = row.bool("remote")
+                val locationRemote = location.contains("remote", ignoreCase = true) ||
+                    rowCountry == "GLOBAL_REMOTE"
+                val remote = when {
+                    rawWorkMode == "remote" -> true
+                    rawWorkMode == "hybrid" || rawWorkMode == "onsite" || rawWorkMode == "on-site" -> false
+                    else -> explicitRemote ?: locationRemote
+                }
+                val workMode = when {
+                    rawWorkMode == "hybrid" -> "hybrid"
+                    rawWorkMode == "onsite" || rawWorkMode == "on-site" -> "onsite"
+                    remote -> "remote"
+                    explicitRemote == false -> "onsite"
+                    location.contains("hybrid", ignoreCase = true) -> "hybrid"
+                    else -> "unknown"
+                }
+                val (scope, remoteCountries) = if (workMode == "remote") {
+                    scopeForRemoteRow(
+                        rowCountry,
+                        location,
+                        RemoteScope.fromWire(row.str("remote_scope")),
+                    )
+                } else {
+                    RemoteScope.UNCLEAR to emptyList()
                 }
                 Listing(
                     id = row.str("job_id") ?: row.str("id") ?: applyUrl,
                     title = title,
                     employer = employer,
                     location = location,
-                    remote = remote,
-                    workMode = if (remote) "remote" else "onsite",
+                    remote = workMode == "remote",
+                    workMode = workMode,
                     employmentType = row.str("employment_type")
                         ?.let(::displayEmploymentType) ?: "Full-Time",
                     salaryMin = row.num("salary_min")?.toInt(),
                     salaryMax = row.num("salary_max")?.toInt(),
-                    description = row.str("description_text") ?: row.str("description")
-                        ?: "$title at $employer",
+                    description = description,
                     skills = emptyList(),
                     postedHoursAgo = hoursSince(postedAt) ?: 24.0,
                     sourceTier = 2,
@@ -510,13 +624,11 @@ object DiscoveryClient {
                     postedAt = postedAt,
                     closingAt = row.str("closing_date") ?: row.str("closing_at"),
                     remoteScope = scope,
+                    remoteCountries = remoteCountries,
                 )
             }
-            if (items.isEmpty() && ccFilter != null) {
-                // The /filter index can be cold or miss a country; fall back to
-                // the full-text /search endpoint.
-                return@withContext searchHuggingFaceCatalog(query, null, limit, offset)
-            }
+            // Never fall back to an unfiltered search: when a country filter
+            // returns no matches, the correct result is an empty page.
             val total = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: rows.size
             DiscoveryResult.Success(
                 items,

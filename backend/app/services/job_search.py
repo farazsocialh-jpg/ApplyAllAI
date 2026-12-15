@@ -89,16 +89,19 @@ _COUNTRY_NAME_ISO = {
 
 def _normalize_hf_country(value: str) -> str:
     v = (value or "").strip()
+    mapped = _COUNTRY_NAME_ISO.get(v.lower())
+    if mapped:
+        return mapped
     if len(v) == 2 and v.isalpha():
         return v.upper()
-    return _COUNTRY_NAME_ISO.get(v.lower(), v.upper())
+    return v.upper()
 
 
-def _hf_region_countries(country_code: str) -> list[str]:
-    """ISO codes of the smallest region that names ``country_code``."""
+def _hf_region_for_country(country_code: str) -> tuple[str | None, list[str]]:
+    """Canonical region name and sibling ISO codes for ``country_code``."""
     cc = (country_code or "").strip().upper()
     if not cc or cc == "GLOBAL_REMOTE":
-        return []
+        return None, []
     table = _regions_mod.regions()
     for region_name in (
         "EU", "EEA", "EUROPE", "MIDDLE_EAST", "NORTH_AMERICA",
@@ -106,8 +109,105 @@ def _hf_region_countries(country_code: str) -> list[str]:
     ):
         members = table.get(region_name, frozenset())
         if cc in members:
-            return sorted(member for member in members if member != cc)
-    return []
+            return region_name, sorted(member for member in members if member != cc)
+    return None, []
+
+
+def _hf_region_countries(country_code: str) -> list[str]:
+    """ISO codes of the smallest region that names ``country_code``."""
+    return _hf_region_for_country(country_code)[1]
+
+
+def _hf_work_mode(row: Mapping[str, Any]) -> str:
+    """Normalize the HF row's work arrangement without guessing an unknown."""
+    raw = str(row.get("work_mode") or row.get("work_arrangement") or "").strip().lower()
+    if raw in {"remote", "hybrid", "onsite", "on-site", "office"}:
+        return "onsite" if raw in {"on-site", "office"} else raw
+    location = str(row.get("location") or "").lower()
+    if "hybrid" in location:
+        return "hybrid"
+    if "on-site" in location or "onsite" in location:
+        return "onsite"
+    if row.get("remote") is True:
+        return "remote"
+    if str(row.get("country") or "").strip().upper() == "GLOBAL_REMOTE":
+        return "remote"
+    return "unknown"
+
+
+def _hf_row_country(row: Mapping[str, Any]) -> str:
+    value = str(row.get("country") or "").strip()
+    return _normalize_hf_country(value) if value else ""
+
+
+def _hf_row_reach(row: Mapping[str, Any]) -> dict[str, Any]:
+    location = str(row.get("location") or "").replace("_", " ")
+    description = str(row.get("description_text") or row.get("description") or "")
+    return remote_scope.remote_scope_from_text(
+        location_text=location,
+        description=description,
+        work_mode="remote",
+        remote=True,
+    )
+
+
+def _hf_row_allowed(
+    row: Mapping[str, Any],
+    *,
+    stage: str,
+    requested_cc: str,
+    region_codes: list[str],
+    role_tokens: list[str],
+) -> bool:
+    """Enforce the keyword and country constraints for one fallback ring."""
+    if not isinstance(row, Mapping):
+        return False
+    work_mode = _hf_work_mode(row)
+    remote = work_mode == "remote" or (stage == "worldwide" and work_mode == "unknown")
+    row_cc = _hf_row_country(row)
+    if requested_cc:
+        if stage == "country":
+            if row_cc == requested_cc:
+                pass
+            elif remote and row_cc in {"", "GLOBAL_REMOTE", "WORLDWIDE"}:
+                reach = _hf_row_reach(row)
+                if remote_scope.covers_country(
+                    reach["scope"], reach["countries"], requested_cc
+                ) is not True:
+                    return False
+            else:
+                return False
+        elif stage == "region":
+            # Only a remote role whose stated reach covers the requested country
+            # may enter from the region ring.  Sibling onsite jobs never do.
+            if not remote:
+                return False
+            if row_cc and row_cc not in {"GLOBAL_REMOTE", "WORLDWIDE", "", requested_cc, *region_codes}:
+                return False
+            reach = _hf_row_reach(row)
+            if remote_scope.covers_country(
+                reach["scope"], reach["countries"], requested_cc
+            ) is not True:
+                return False
+        else:  # worldwide fallback
+            if not remote:
+                return False
+            if row_cc and row_cc not in {"GLOBAL_REMOTE", "WORLDWIDE", "", requested_cc}:
+                return False
+    else:
+        # No country was requested: only remote worldwide rows qualify.
+        if not remote:
+            return False
+        if row_cc and row_cc not in {"GLOBAL_REMOTE", "WORLDWIDE", ""}:
+            return False
+    if role_tokens:
+        haystack = " ".join(
+            str(row.get(field) or "")
+            for field in ("title", "company", "location", "description_text", "description")
+        ).lower()
+        if not any(token in haystack for token in role_tokens):
+            return False
+    return True
 
 
 def _role_tokens(roles: list[str], skills: list[str], query: str | None) -> list[str]:
@@ -549,7 +649,13 @@ def search_jobs(
     # errors degrade gracefully.
     hf_jobs: list[NormalizedJob] = []
     if len(candidates) < MIN_LOCAL_MATCHES:
-        def _convert_hf_row(row: Any) -> NormalizedJob | None:
+        def _convert_hf_row(
+            row: Any,
+            *,
+            stage: str,
+            requested_cc: str,
+            region_codes: list[str],
+        ) -> NormalizedJob | None:
             try:
                 if not isinstance(row, Mapping):
                     return None
@@ -559,14 +665,53 @@ def search_jobs(
                     return None
                 company = str(row.get("company") or "").strip() or "Unspecified employer"
                 country_raw = row.get("country")
-                country = str(country_raw).strip().upper() if country_raw is not None and str(country_raw).strip() else None
-                # The dataset's GLOBAL_REMOTE label reads as "global remote",
-                # the worldwide phrase the scope resolver understands.
+                row_cc = str(country_raw).strip().upper() if country_raw is not None and str(country_raw).strip() else ""
+                # Region/worldwide fallback rows are remote roles whose reach
+                # covers the request; they are not country-restricted rows.
+                country = None if stage in {"region", "worldwide"} and row_cc != requested_cc else (row_cc or None)
                 location = row.get("location")
                 if isinstance(location, str):
                     location = location.replace("_", " ")
-                remote = row.get("remote")
-                work_mode = "remote" if remote is True else "unknown"
+                work_mode = _hf_work_mode(row)
+                if stage == "worldwide" and work_mode == "unknown":
+                    work_mode = "remote"
+                discovery_scope = stage
+                scope_value: str | None = None
+                scope_countries: list[str] = []
+                if work_mode == "remote":
+                    if stage == "worldwide" and not requested_cc:
+                        scope_value, scope_countries = "WORLDWIDE", []
+                    elif stage == "worldwide":
+                        scope_value, scope_countries = "WORLDWIDE", []
+                    elif stage == "region":
+                        reach = _hf_row_reach(row)
+                        if reach["scope"] == "WORLDWIDE":
+                            scope_value, scope_countries = "WORLDWIDE", []
+                        elif reach["scope"] == "REGION":
+                            scope_value = "REGION"
+                            scope_countries = list(reach["countries"] or sorted(region_codes))
+                        else:
+                            scope_value = "COUNTRY"
+                            scope_countries = [requested_cc] if requested_cc else ([row_cc] if row_cc else [])
+                    elif requested_cc:
+                        if row_cc == requested_cc:
+                            scope_value, scope_countries = "COUNTRY", [requested_cc]
+                        else:
+                            reach = _hf_row_reach(row)
+                            if reach["scope"] == "WORLDWIDE":
+                                scope_value, scope_countries = "WORLDWIDE", []
+                            elif reach["scope"] == "REGION":
+                                scope_value = "REGION"
+                                scope_countries = list(reach["countries"] or [])
+                            else:
+                                scope_value, scope_countries = "COUNTRY", [requested_cc]
+                    elif row_cc in {"GLOBAL_REMOTE", "WORLDWIDE", ""}:
+                        scope_value, scope_countries = "WORLDWIDE", []
+                if stage == "country" and requested_cc and row_cc != requested_cc:
+                    if scope_value == "WORLDWIDE":
+                        discovery_scope = "worldwide"
+                    elif scope_value == "REGION":
+                        discovery_scope = "region"
                 posted_at = _as_datetime(row.get("posted_at"))
                 closing = _as_datetime(row.get("closing_date"))
                 salary_min = row.get("salary_min")
@@ -587,6 +732,9 @@ def search_jobs(
                     closing_at=closing,
                     expires_at=closing,
                     job_url=apply_url,
+                    discovery_scope=discovery_scope,
+                    remote_scope=scope_value,
+                    remote_countries=scope_countries,
                     raw=dict(row),
                 )
             except Exception:  # noqa: BLE001 - skip malformed rows
@@ -615,19 +763,21 @@ def search_jobs(
                     break
             base_cats = [primary_cat] + [c for c in HF_CATEGORIES if c != primary_cat]
 
-            if request.country:
-                cc = _normalize_hf_country(request.country)
-                siblings = _hf_region_countries(cc)
-                rings = [
-                    [(cc, base_cats[0]), (cc, "general")],
-                    [(siblings[0], base_cats[0])] if siblings else [],
-                    [("GLOBAL_REMOTE", base_cats[0]), ("GLOBAL_REMOTE", "general")],
-                ]
+            cc = _normalize_hf_country(request.country) if request.country else ""
+            region_name, siblings = _hf_region_for_country(cc) if cc and cc != "GLOBAL_REMOTE" else (None, [])
+            rings: list[tuple[str, list[tuple[str, str]], list[str]]] = []
+            if cc and cc != "GLOBAL_REMOTE":
+                # Explicit country -> region -> worldwide rings.  Each ring is
+                # constrained by _hf_row_allowed; fallback rows are labelled
+                # with the ring that produced them instead of being passed off
+                # as country matches.
+                rings.append(("country", [(cc, base_cats[0]), (cc, "general")], [cc]))
+                if siblings:
+                    region_codes = sorted({cc, *siblings})
+                    rings.append(("region", [(siblings[0], base_cats[0])], region_codes))
+                rings.append(("worldwide", [("GLOBAL_REMOTE", base_cats[0]), ("GLOBAL_REMOTE", "general")], []))
             else:
-                rings = [
-                    [("GLOBAL_REMOTE", cat) for cat in base_cats[:2]],
-                    [("GLOBAL_REMOTE", "general")],
-                ]
+                rings.append(("worldwide", [("GLOBAL_REMOTE", cat) for cat in base_cats[:2]], []))
 
             role_tokens = _role_tokens(request.roles or [], request.skills or [], index_query)
             # Expand academic/environmental/safety terms so industry titles match
@@ -648,7 +798,7 @@ def search_jobs(
             seen_urls: set[str] = set()
             wanted = max(15, min(int(request.limit or 20), 60))
             scans = 0
-            for ring in rings:
+            for stage, ring, region_codes in rings:
                 if len(collected) >= wanted or scans >= HF_MAX_PARTITION_SCANS:
                     break
                 for country, category in ring:
@@ -663,10 +813,25 @@ def search_jobs(
                             limit=wanted,
                         )
                         for row in rows or []:
-                            job = _convert_hf_row(row)
-                            if job is not None and job.job_url not in seen_urls:
-                                seen_urls.add(job.job_url)
-                                collected.append(job)
+                            if not _hf_row_allowed(
+                                row,
+                                stage=stage,
+                                requested_cc=cc if cc != "GLOBAL_REMOTE" else "",
+                                region_codes=region_codes,
+                                role_tokens=role_tokens,
+                            ):
+                                continue
+                            job = _convert_hf_row(
+                                row,
+                                stage=stage,
+                                requested_cc=cc if cc != "GLOBAL_REMOTE" else "",
+                                region_codes=region_codes,
+                            )
+                            if job is not None:
+                                key = job.canonical_url or job.job_url
+                                if key not in seen_urls:
+                                    seen_urls.add(key)
+                                    collected.append(job)
                     except Exception as exc:  # noqa: BLE001 - skip this partition
                         logger.warning(
                             "hf_search_failed partition=%s/%s error=%s",
@@ -678,29 +843,45 @@ def search_jobs(
                         _reset_hf_connection()
                         gc.collect()
             if not collected and role_query and scans < HF_MAX_PARTITION_SCANS:
-                # Nothing matched the tokens: fall back to the newest rows so
-                # ranking can still order them.
-                for country, category in [pair for ring in rings for pair in ring][:2]:
-                    if scans >= HF_MAX_PARTITION_SCANS:
-                        break
-                    scans += 1
-                    try:
-                        rows = search_hf_partitions(
-                            [(country, category)],
-                            query=None,
-                            remote_only=remote_only,
-                            limit=wanted,
-                        )
-                        for row in rows or []:
-                            job = _convert_hf_row(row)
-                            if job is not None and job.job_url not in seen_urls:
-                                seen_urls.add(job.job_url)
-                                collected.append(job)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    finally:
-                        _reset_hf_connection()
-                        gc.collect()
+                # Nothing matched the tokens: try the newest rows with the
+                # same country and keyword constraints still enforced.
+                for stage, ring, region_codes in rings:
+                    for country, category in ring[:1]:
+                        if scans >= HF_MAX_PARTITION_SCANS:
+                            break
+                        scans += 1
+                        try:
+                            rows = search_hf_partitions(
+                                [(country, category)],
+                                query=None,
+                                remote_only=remote_only,
+                                limit=wanted,
+                            )
+                            for row in rows or []:
+                                if not _hf_row_allowed(
+                                    row,
+                                    stage=stage,
+                                    requested_cc=cc if cc != "GLOBAL_REMOTE" else "",
+                                    region_codes=region_codes,
+                                    role_tokens=role_tokens,
+                                ):
+                                    continue
+                                job = _convert_hf_row(
+                                    row,
+                                    stage=stage,
+                                    requested_cc=cc if cc != "GLOBAL_REMOTE" else "",
+                                    region_codes=region_codes,
+                                )
+                                if job is not None:
+                                    key = job.canonical_url or job.job_url
+                                    if key not in seen_urls:
+                                        seen_urls.add(key)
+                                        collected.append(job)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        finally:
+                            _reset_hf_connection()
+                            gc.collect()
             return collected
 
         hf_jobs = _run_single_flight(

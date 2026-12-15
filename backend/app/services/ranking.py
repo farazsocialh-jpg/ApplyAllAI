@@ -547,14 +547,21 @@ def rank_search_results(
                 # "Worldwide" covers every country, an explicit region or
                 # country list covers only its members. Unknown reach stays
                 # visible as unknown only when no country filter applies.
-                reach = remote_scope.remote_scope_from_text(
-                    location_text=str(job.get("location_text") or ""),
-                    description=str(job.get("description") or ""),
-                    work_mode=str(job.get("work_mode") or ""),
-                    remote=bool(job.get("remote")) or work_mode == "remote",
-                )
+                supplied_scope = str(job.get("remote_scope") or "").strip().upper()
+                if supplied_scope in {"WORLDWIDE", "REGION", "COUNTRY"}:
+                    reach_scope = supplied_scope
+                    reach_countries = job.get("remote_countries") or []
+                else:
+                    reach = remote_scope.remote_scope_from_text(
+                        location_text=str(job.get("location_text") or ""),
+                        description=str(job.get("description") or ""),
+                        work_mode=str(job.get("work_mode") or ""),
+                        remote=bool(job.get("remote")) or work_mode == "remote",
+                    )
+                    reach_scope = reach["scope"]
+                    reach_countries = reach["countries"]
                 covered = remote_scope.covers_country(
-                    reach["scope"], reach["countries"], wanted_country
+                    reach_scope, reach_countries, wanted_country
                 )
                 if covered is True:
                     pass

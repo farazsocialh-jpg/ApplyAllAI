@@ -196,6 +196,11 @@ class NormalizedJob(BaseModel):
     country_name: Optional[str] = None
     city_name: Optional[str] = None
     role_family: Optional[str] = None
+    #: Discovery provenance: which fallback ring produced the row.
+    discovery_scope: Optional[str] = None
+    #: Explicit remote reach derived by the discovery stage.
+    remote_scope: Optional[str] = None
+    remote_countries: list[str] = Field(default_factory=list)
     #: ``expires_at`` is the wire name from Schema.org ``validThrough``; the
     #: app reads the same instant as ``closing_at``.
     closing_at: Optional[datetime] = None
