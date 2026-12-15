@@ -2,11 +2,21 @@ name: Test Orch
 
 on:
   workflow_dispatch:
+    inputs:
+      run_model_upload:
+        description: test
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  discover:
+  hello:
+    uses: ./.github/workflows/_reusable-disc.yml
+    secrets: inherit
+
+  upload:
+    if: inputs.run_model_upload == true
     uses: ./.github/workflows/_reusable-disc.yml
     secrets: inherit
