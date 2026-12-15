@@ -7,6 +7,11 @@ permissions:
   contents: write
 
 jobs:
-  sync:
-    uses: ./.github/workflows/sync_jobs.yml
+  discover_boards:
+    uses: ./.github/workflows/discover_boards.yml
+    secrets: inherit
+
+  verify_boards:
+    needs: discover_boards
+    uses: ./.github/workflows/verify-boards.yml
     secrets: inherit
