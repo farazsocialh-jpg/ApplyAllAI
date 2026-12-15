@@ -68,7 +68,7 @@ object RadarRanker {
         val confirmedSkills = profile.verifiedSkills.ifEmpty { profile.skills }
         val profileTokens = MinHash.tokens(
             profile.bullets.joinToString(" ") + " " + confirmedSkills.joinToString(" ") + " " +
-                persona.demandSkills.joinToString(" "),
+                profile.careerDomain + " " + persona.demandSkills.joinToString(" "),
         ).toSet()
         val targetTitleTokens = persona.targetTitles
             .flatMap { MinHash.tokens(it) }
