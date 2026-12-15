@@ -1,0 +1,9 @@
+name: Test Orch
+
+on:
+  workflow_dispatch:
+
+jobs:
+  discover:
+    uses: ./.github/workflows/discover_boards.yml
+    secrets: inherit
