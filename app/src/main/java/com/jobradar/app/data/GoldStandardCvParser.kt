@@ -31,7 +31,8 @@ object GoldStandardCvParser {
     private const val OCR_CONFIDENCE_THRESHOLD = 0.70f
 
     private enum class Section {
-        HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, AWARDS, PROJECTS, OTHER, NONE,
+        HEADER, SUMMARY, SKILLS, EXPERIENCE, EDUCATION, CERTIFICATIONS, ACHIEVEMENTS, AWARDS,
+        PROJECTS, LANGUAGES, MEMBERSHIPS, PUBLICATIONS, TEACHING, RESEARCH, FUNDING, OTHER, NONE,
     }
 
     private val EMAIL = Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""")
@@ -182,6 +183,12 @@ object GoldStandardCvParser {
         profile.certifications.firstOrNull()?.let { add("certifications", it, "layout") }
         profile.achievements.firstOrNull()?.let { add("achievements", it, "layout") }
         profile.projects.firstOrNull()?.let { add("projects", it, "layout") }
+        profile.languages.firstOrNull()?.let { add("languages", it, "layout") }
+        profile.memberships.firstOrNull()?.let { add("memberships", it, "layout") }
+        profile.publications.firstOrNull()?.let { add("publications", it, "layout") }
+        profile.teaching.firstOrNull()?.let { add("teaching", it, "layout") }
+        profile.research.firstOrNull()?.let { add("research", it, "layout") }
+        profile.funding.firstOrNull()?.let { add("funding", it, "layout") }
         return profile.copy(provenance = entries)
     }
 
@@ -207,6 +214,12 @@ object GoldStandardCvParser {
         val achievements = mutableListOf<String>()
         val awards = mutableListOf<String>()
         val projects = mutableListOf<String>()
+        val languages = mutableListOf<String>()
+        val memberships = mutableListOf<String>()
+        val publications = mutableListOf<String>()
+        val teaching = mutableListOf<String>()
+        val research = mutableListOf<String>()
+        val funding = mutableListOf<String>()
 
         val bodyFontSize = lines.map { it.fontSize }.filter { it > 0f }.sorted()
             .let { sizes -> if (sizes.isEmpty()) 11f else sizes[sizes.size / 2] }
@@ -236,6 +249,12 @@ object GoldStandardCvParser {
                 Section.ACHIEVEMENTS -> achievements.addAll(splitCertItems(text))
                 Section.AWARDS -> awards.addAll(splitCertItems(text))
                 Section.PROJECTS -> projects.add(cleanInline(text))
+                Section.LANGUAGES -> languages.addAll(splitListItems(text))
+                Section.MEMBERSHIPS -> memberships.addAll(splitCertItems(text))
+                Section.PUBLICATIONS -> publications.addAll(splitCertItems(text))
+                Section.TEACHING -> teaching.addAll(splitCertItems(text))
+                Section.RESEARCH -> research.addAll(splitCertItems(text))
+                Section.FUNDING -> funding.addAll(splitCertItems(text))
                 Section.EDUCATION -> {
                     if (text.any { it.isLetter() }) education.add(parseEducation(text))
                 }
@@ -386,6 +405,12 @@ object GoldStandardCvParser {
             projects = projects,
             skills = skills.distinct(),
             bullets = experiences.flatMap { it.bullets },
+            languages = languages.distinct(),
+            memberships = memberships.distinct(),
+            publications = publications.distinct(),
+            teaching = teaching.distinct(),
+            research = research.distinct(),
+            funding = funding.distinct(),
         )
     }
 
@@ -871,6 +896,14 @@ object GoldStandardCvParser {
         return splitDateRange(range.value)
     }
 
+    /** Languages stay separate items, for example "English, Arabic". */
+    private fun splitListItems(text: String): List<String> = cleanInline(text)
+        .split(',', ';', '•', '|')
+        .map { it.trim().trim('-', '–', '—', '*', '·') }
+        .filter { item -> item.any { ch -> ch.isLetter() } }
+        .filterNot { item -> item.lowercase().matches(Regex("""(?:native|fluent|proficient|basic|advanced|intermediate|working knowledge|c1|c2|b1|b2|a1|a2)""")) }
+        .distinct()
+
     /** One certification per item, never one mashed "a • b" string. */
     private fun splitCertItems(text: String): List<String> = cleanInline(text)
         .split('•', '|', ';')
@@ -1065,8 +1098,14 @@ object GoldStandardCvParser {
         Regex(
             """^(?:awards?|honors?|honours?)(?: and | )?(?:awards?|honors?|honours?)?$""",
         ) to Section.AWARDS,
-        Regex("""^(?:publications|languages|volunteer(?:ing| experience)?|community involvement)$""") to Section.AWARDS,
-        Regex("""^(?:projects|selected projects|personal projects|portfolio|publications)$""") to Section.PROJECTS,
+        Regex("""^(?:volunteer(?:ing| experience)?|community involvement)$""") to Section.AWARDS,
+        Regex("""^(?:projects|selected projects|personal projects|portfolio)$""") to Section.PROJECTS,
+        Regex("""^(?:languages?|language skills|sprachen|langues|idiomas)$""") to Section.LANGUAGES,
+        Regex("""^(?:professional memberships?|memberships?|affiliations?|professional affiliations?|mitgliedschaften)$""") to Section.MEMBERSHIPS,
+        Regex("""^(?:(?:q[1-4]\s+)?publications?(?:.*)?|patents?(?:.*)?|selected publications|peer-reviewed publications)$""") to Section.PUBLICATIONS,
+        Regex("""^(?:teaching(?: experience| portfolio)?|courses taught|subjects taught|supervision|academic supervision)$""") to Section.TEACHING,
+        Regex("""^(?:research(?: interests| areas| experience| projects)?|research focus)$""") to Section.RESEARCH,
+        Regex("""^(?:funding|research grants?(?: projects)?|grants?(?: and funding)?|awards? and funding)$""") to Section.FUNDING,
         // German, French and Spanish headings. Accents are removed by normalize().
         Regex("""^(?:berufserfahrung|beruflicher werdegang|arbeitserfahrung|praxis)$""") to Section.EXPERIENCE,
         Regex("""^(?:ausbildung|bildung|schulbildung|studium)$""") to Section.EDUCATION,
@@ -1085,8 +1124,7 @@ object GoldStandardCvParser {
         Regex("""^(?:resumen|perfil profesional|perfil|sobre mi)$""") to Section.SUMMARY,
         Regex("""^(?:certificaciones|certificados)$""") to Section.CERTIFICATIONS,
         Regex("""^(?:logros|reconocimientos)$""") to Section.ACHIEVEMENTS,
-        Regex("""^(?:q[1-4]\\s+)?publications.*$""") to Section.PROJECTS,
-        Regex("""^(?:courses taught|subjects taught|teaching portfolio|research interests|research grants(?: projects)?|research impact|patents?|references|referees)$""") to Section.OTHER,
+        Regex("""^(?:research impact|references|referees)$""") to Section.OTHER,
     )
 
     private fun sectionAlias(normalized: String): Section? =

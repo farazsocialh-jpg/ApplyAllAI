@@ -128,10 +128,31 @@ data class Profile(
     val linkedinUrl: String = "",
     val location: String = "",
     val summary: String = "",
+    /** Skills confirmed by the user or backed by source evidence. Match scoring uses these. */
+    val verifiedSkills: List<String> = emptyList(),
+    /** Related or inferred skills kept for advice only; never treated as confirmed. */
+    val inferredSkills: List<String> = emptyList(),
+    /** Reconciled career domain id, for example ENVIRONMENTAL_HSE. */
+    val careerDomain: String = "",
+    /** Field-level evidence from the reconciled CV profile. */
+    val fieldEvidence: List<FieldProvenance> = emptyList(),
+    /** Parser version that produced the confirmed profile. */
+    val parserVersion: String = "",
+    /** Stages that did not complete when the profile was confirmed. */
+    val degradedStages: List<String> = emptyList(),
 )
 
 /** Whether a field was printed in the CV or derived by the parser. */
 enum class FieldOrigin { EXPLICIT, INFERRED }
+
+/** Explicit state of one reconciled field. */
+enum class FieldValidationStatus {
+    VERIFIED,
+    HIGH_CONFIDENCE,
+    NEEDS_REVIEW,
+    CONFLICT,
+    NOT_FOUND,
+}
 
 /**
  * Where one extracted field came from. The review screen shows this so a user
@@ -144,6 +165,19 @@ data class FieldProvenance(
     val section: String = "",
     val pass: String = "",
     val origin: FieldOrigin = FieldOrigin.EXPLICIT,
+    /** Normalised value kept by the reconciled profile. */
+    val value: String = "",
+    /** 0..1 field confidence from reconciliation. */
+    val confidence: Float? = null,
+    val validationStatus: FieldValidationStatus = FieldValidationStatus.HIGH_CONFIDENCE,
+    /** Parser names that proposed this field, for example fast and ner. */
+    val parsers: List<String> = emptyList(),
+    /** Short source excerpt that supports the value. Empty when unsupported. */
+    val evidence: String = "",
+    /** Values that disagreed and were not combined. */
+    val conflictingValues: List<String> = emptyList(),
+    /** Plain-language reason for a review, conflict or missing state. */
+    val issue: String = "",
 )
 
 /**
@@ -177,6 +211,17 @@ data class StructuredCvProfile(
     val ocrPages: List<Int> = emptyList(),
     /** OCR lines below the 0.70 confidence threshold. */
     val ocrLowConfidenceLines: Int = 0,
+    val languages: List<String> = emptyList(),
+    val memberships: List<String> = emptyList(),
+    val publications: List<String> = emptyList(),
+    val teaching: List<String> = emptyList(),
+    val research: List<String> = emptyList(),
+    val funding: List<String> = emptyList(),
+    /** Stages that were unavailable or failed, for example "ner". */
+    val degradedStages: List<String> = emptyList(),
+    /** Measured wall-clock time for each completed stage, in milliseconds. */
+    val stageTimingsMs: Map<String, Long> = emptyMap(),
+    val parserVersion: String = "",
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */

@@ -1,33 +1,20 @@
-# CV parsing and profile intelligence (Phase 4)
+# CV parsing and profile intelligence
 
-Status: Phase 4. Every CV file is read on the device. No CV text is uploaded.
+Status: unified sequential on-device pipeline. Every CV file and every pasted
+CV runs the same path. No CV text is uploaded.
 
 ## 1. Audit before change
 
-The pipeline was: `LayoutCvExtractor` (pass 1) → `GoldStandardCvParser` (dual
-parse, audit, targeted reparse). The review step and profile build already
-worked and were kept. The audit found these gaps:
+See `docs/CV_PARSING_AUDIT.md` for the Phase 1 dependency map, defects and
+existing test coverage.
 
-| Finding | Evidence |
-| --- | --- |
-| Two PDF/DOCX extractors could disagree | `CvFileParser` had its own `PDFTextStripper` and its own DOCX XML reader next to `LayoutCvExtractor` |
-| DOCX always reported page 1 | every `StyledLine` in `LayoutCvExtractor.parseDocxXml` used `page = 1` |
-| DOCX tables were mangled | `tc` appended `" | "` but no row boundary flushed the row, so cells merged into one long line |
-| DOCX lost run sizes and page breaks | `w:sz`, `w:br w:type="page"` and `w:lastRenderedPageBreak` were ignored |
-| Headings were English-only | `SECTION_RULES` matched only English aliases, so a German, French or Spanish CV lost its sections |
-| Open-ended dates were English-only | `DATE_RANGE` accepted `Present/Current` but not `heute`/`bis` |
-| OCR uncertainty was discarded | `Text.Line.confidence` was dropped and page boundaries were lost |
-| No field evidence | the review screen showed values with no page, section or pass |
-| Dead backend import path | `CvImportClient.import` had no caller (P2-6) |
-| No real corpus | parser tests used hand-built line lists only |
-
-## 2. What changed
+## 2. Extractors
 
 ### One extractor
 
-`CvFileParser` now takes PDF and DOCX text from `LayoutCvExtractor` and keeps
-only the image OCR path. The layout pass and the plain-text pass can no longer
-read the same file differently.
+`CvFileParser` takes PDF and DOCX text from `LayoutCvExtractor` and keeps only
+the image OCR path. The layout pass and the plain-text pass cannot read the
+same file differently.
 
 ### DOCX
 
@@ -42,79 +29,78 @@ read the same file differently.
 
 Page-by-page reading is unchanged (positional `xDirAdj`/`yDirAdj`, top-down).
 A page is split into columns only when both halves are dense, tall clusters
-with a real gutter, as before. Page numbers stay attached to every line.
+with a real gutter. Page numbers stay attached to every line.
 
 ### Non-English CVs
 
-Section headings and date ranges now include German, French and Spanish:
-`Berufserfahrung`, `Ausbildung`, `Kenntnisse`, `Zusammenfassung`,
-`Zertifikate`, `Expérience professionnelle`, `Formation`, `Compétences`,
-`Experiencia profesional`, `Formación académica`, `Habilidades`, and the date
-separator `bis` with the end word `heute`/`aujourd'hui`/`actualidad`. Accents
+Section headings and date ranges include German, French and Spanish. Accents
 are removed by the existing normaliser, so `Formación` matches `formacion`.
 
-### Per-field provenance
+### Advances carried from the earlier parser
 
-`StructuredCvProfile.provenance` holds one `FieldProvenance` per extracted
-field: page, section, parser pass (`patterns` or `layout`) and origin
-(`EXPLICIT` when the value is printed in the file, `INFERRED` when the parser
-derived it or could not find its source line). Quick Review shows the list on
-demand. A field with no source line is marked `INFERRED`, never `EXPLICIT`.
+- `StructuredCvProfile.provenance` records page, section, parser pass and
+  whether a value was printed (`EXPLICIT`) or derived (`INFERRED`).
+- `StyledLine` keeps OCR page and confidence. A file with low-confidence OCR
+  lines shows a warning in Quick Review.
+- `CvFileParser` and `CvTextParser` no longer call the backend.
+- Section parsing now keeps languages, memberships, publications, teaching,
+  research and funding apart from awards and projects.
 
-### OCR uncertainty
+## 3. Sequential pipeline
 
-`StyledLine` carries `ocr` and the ML Kit `confidence`. The parser sets
-`ocrPages` and counts lines below 0.70 confidence. Quick Review shows a warning
-with those pages and the count, and tells the user to check names, employers
-and dates. The confidence is the real ML Kit line score, not a new heuristic.
-Note: the threshold 0.70 is a display choice, not a calibrated accuracy figure.
+`CvPipeline.parse()` runs four stages in a fixed order:
 
-### Corpus
+1. **Stage A, Fast parser.** `GoldStandardCvParser` runs the layout, ATS pattern
+   and targeted repair passes. It keeps page and section evidence.
+2. **Stage B, NER.** `ResumeNerParser.parseAndClose` runs the bundled on-device
+   model on the original CV lines. It receives the Fast profile as extra
+   context. It returns entities plus close-range relationships (title at
+   employer, degree at institution), each with a source excerpt and page. It
+   does not merge itself into a profile.
+3. **Stage C, Reconciliation.** `CvReconciler` compares the original text, the
+   Fast profile and NER entity by entity:
+   - NER entities below 0.55 confidence or without a source excerpt are
+     rejected.
+   - Values are compared field by field. A supported value resolves a
+     disagreement. When both sides are supported, the field is marked
+     `CONFLICT`, both values are kept in the evidence record, and the field is
+     not merged.
+   - Skills pass through `CvSkillTaxonomy`; real synonyms collapse to one
+     canonical label and related concepts stay separate.
+   - Education and experience dates are checked for a valid year and a valid
+     order. Invalid dates are cleared from the canonical entry and marked
+     `NEEDS_REVIEW`.
+   - Missing fields get `NOT_FOUND`. No missing value is invented.
+4. **Stage D, Canonical profile.** Every field keeps its normalised value,
+   source excerpt, page, parser provenance, confidence, validation status and
+   unresolved conflict values. The statuses are `VERIFIED`,
+   `HIGH_CONFIDENCE`, `NEEDS_REVIEW`, `CONFLICT` and `NOT_FOUND`.
 
-`app/src/test/resources/cv` holds five synthetic, anonymised files:
-`two_page_table_english.docx`, `two_column_english.pdf`,
-`single_column_english.txt`, `single_column_german.txt` and
-`scanned_english.pdf` (image only, no text layer). They are generated by
-`tools/make_cv_fixtures.py`, which can rebuild them.
+`CvDomainConsensus` runs after reconciliation. A resolved domain conflict or a
+domain confidence below 0.60 adds `domain_review` to the quality report.
 
-### Dead upload path
+## 4. Reliability and UX
 
-`CvImportClient.import` and its response parser were removed. The object keeps
-only the shared settings (`baseUrl`, `authToken`, `isDebuggable`,
-`isAllowedUrl`) that the other clients use. The backend route
-`POST /api/v1/profiles/import` still exists and is tested server-side, but no
-Android code can upload a CV, so the README's on-device claim stays true.
+- Stage progress and user-facing labels come from `CvPipelineStage`.
+- Each completed stage records wall-clock time in `stageTimingsMs`.
+- If NER is unavailable or fails, the profile is marked `degraded`, the
+  incomplete stage is listed as `ner`, and the quality gate reports
+  `ner_incomplete`. It is never labelled verified.
+- A new upload cancels the previous parse job, and a failed parse keeps the
+  previous valid review and profile.
+- Parser errors use fixed messages and never print CV content.
 
-## 3. What was kept
-
-- `LayoutCvExtractor` positional reading and the top-down reading order.
-- The 3-pass ensemble and the user review/correction flow.
-- The deterministic pattern parser and the audit gate.
-- No invented values: a missing date, employer or metric stays empty.
-
-## 4. Limits
+## 5. Limits
 
 - DOCX has no real page model. Page numbers come from explicit breaks and
   Word's layout hint; a file exported without either reports page 1.
 - Tables are flattened to `Cell A | Cell B` lines. A table used as a visual
-  layout (for example a sidebar) is read in row order, not as columns.
-- German, French and Spanish cover headings and dates only. Prose continuation
-  words ("and", "with", …) and the audit messages remain English.
-- OCR confidence and page detection need a device with ML Kit. The JVM tests
-  check the flagging maths with synthetic OCR lines; they do not run ML Kit.
-- The scanned PDF fixture cannot be OCR-tested here. Only the absence of a text
-  layer and the low-density trigger are tested.
+  layout is read in row order, not as columns.
+- OCR and ONNX NER need an Android device. JVM tests check the logic and fake
+  stage providers; they do not measure model accuracy on a physical device.
+- The Qwen3-0.6B Deep refinement is removed and is not part of the product.
 
-## 5. Domain consensus and parser modes
+## 6. Benchmark
 
-`CvPipeline.parse()` runs `CvDomainConsensus` after the NER pass: one opinion
-scores the extracted fields, the other reads the raw CV text, and `reconcile()`
-fuses them. A resolved conflict or a confidence below 0.60 adds `domain_review`
-to the quality report and a plain-language warning to the profile diagnostics.
-
-The selectable Fast, NER and Deep parser modes are removed. `CvParseMode` no
-longer exists, the onboarding screen has no mode chips, and pasted text uses
-the same pipeline as file uploads. Old preference keys for a parser mode are
-removed on load; existing drafts, reviews and profiles stay readable. The
-Qwen3-0.6B Deep refinement is not part of the product and is not referenced by
-the parser.
+See `docs/CV_PARSING_BENCHMARK.md` for the labelled dataset, metric definitions
+and measured results.

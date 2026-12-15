@@ -506,7 +506,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     private var lastCvMimeType: String = ""
     private var cvParseJob: kotlinx.coroutines.Job? = null
 
-    private     private val savedOnboarding = run {
+    private val savedOnboarding = run {
         OnboardingStore.migrateLegacy(preferences)
         OnboardingStore.load(preferences)
     }
@@ -852,9 +852,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val app = getApplication<android.app.Application>()
                 val lines = extract()
                 if (lines.isEmpty()) error("No readable text was found in this CV.")
-                CvPipeline.parse(app, lines) { pct ->
+                CvPipeline.parse(app, lines) { stage ->
                     updateOnboarding {
-                        it.copy(parseProgress = pct, parseStageLabel = "Preparing the on-device model")
+                        it.copy(parseProgress = stage.progress, parseStageLabel = stage.userLabel)
                     }
                 }
             }
@@ -867,7 +867,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     status = "done",
                     stage = result.stageLabel,
                     backendStatus = "local",
-                    backendStage = if (result.quality.needsStage3) "needs_review" else "verified",
+                    backendStage = when {
+                        result.quality.degraded -> "degraded"
+                        result.quality.needsStage3 -> "needs_review"
+                        else -> "verified"
+                    },
                     diagnostics = result.profile.diagnostics,
                     fileName = fileName,
                 )

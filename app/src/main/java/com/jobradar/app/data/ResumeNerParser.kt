@@ -15,8 +15,37 @@ import java.net.URL
 import java.nio.LongBuffer
 import kotlin.math.exp
 
-data class NerEntity(val label: String, val text: String, val confidence: Float)
-data class NerParseOutcome(val profile: StructuredCvProfile, val avgConfidence: Float?)
+data class NerEntity(
+    val label: String,
+    val text: String,
+    val confidence: Float,
+    /** Short source excerpt that contains the entity. */
+    val evidence: String = "",
+    /** Page of the source excerpt; null when no source line was found. */
+    val page: Int? = null,
+)
+
+/** A relationship found in the original CV text, never guessed from list order. */
+data class NerRelationship(
+    val type: String,
+    val sourceLabel: String,
+    val sourceText: String,
+    val targetLabel: String,
+    val targetText: String,
+    val confidence: Float,
+    val evidence: String = "",
+    val page: Int? = null,
+)
+
+/** NER output only. It is not merged into a profile until reconciliation. */
+data class NerAnalysis(
+    val entities: List<NerEntity> = emptyList(),
+    val relationships: List<NerRelationship> = emptyList(),
+    val avgConfidence: Float? = null,
+    val completed: Boolean = true,
+    val failureReason: String = "",
+    val modelVersion: String = "resume-ner-1",
+)
 
 object ResumeNerParser {
 
@@ -91,13 +120,22 @@ object ResumeNerParser {
         else Result.failure(IllegalStateException("Bundled Resume-NER model missing"))
     }
 
+    /**
+     * Runs NER on the original CV lines. [fastContext] is available as extra
+     * context for interpretation, but the entities come from the source text
+     * and are returned separately for reconciliation. This function never
+     * writes a merged profile.
+     */
     suspend fun parseAndClose(
         context: Context,
         lines: List<StyledLine>,
-        stage1: StructuredCvProfile,
-    ): NerParseOutcome = withContext(Dispatchers.Default) {
+        fastContext: StructuredCvProfile? = null,
+    ): NerAnalysis = withContext(Dispatchers.Default) {
         if (!isModelReady(context) || !canRunOnDevice(context)) {
-            return@withContext NerParseOutcome(stage1, null)
+            return@withContext NerAnalysis(
+                completed = false,
+                failureReason = "The on-device NER model is not ready on this device.",
+            )
         }
         val dir = modelDir(context)
         val vocab = loadVocab(File(dir, "vocab.txt"))
@@ -107,9 +145,9 @@ object ResumeNerParser {
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
         }
 
+        val fullText = lines.joinToString("\n") { it.text }
         val rawEntities = mutableListOf<NerEntity>()
         env.createSession(File(dir, "onnx/model_quantized.onnx").absolutePath, opts).use { session ->
-            val fullText = lines.joinToString("\n") { it.text }
             val words = fullText.split(Regex("""\s+""")).filter { it.isNotBlank() }
             var start = 0
             while (start < words.size) {
@@ -122,9 +160,111 @@ object ResumeNerParser {
             }
         }
 
-        val entities = deduplicateEntities(rawEntities)
+        val entities = attachEvidence(deduplicateEntities(rawEntities), lines, fullText)
+        val relationships = buildRelationships(entities, fullText, lines, fastContext)
         val avgConf = entities.map { it.confidence }.average().toFloat().takeIf { entities.isNotEmpty() }
-        NerParseOutcome(mergeIntoProfile(stage1, entities), avgConf)
+        NerAnalysis(
+            entities = entities,
+            relationships = relationships,
+            avgConfidence = avgConf,
+            completed = true,
+        )
+    }
+
+    /** Finds the source line and page for every entity. Missing evidence stays empty. */
+    internal fun attachEvidence(
+        entities: List<NerEntity>,
+        lines: List<StyledLine>,
+        fullText: String = lines.joinToString("\n") { it.text },
+    ): List<NerEntity> {
+        val lowerFull = fullText.lowercase()
+        return entities.map { entity ->
+            val needle = entity.text.trim().lowercase()
+            if (needle.isEmpty()) return@map entity.copy(evidence = "", page = null)
+            val lineIndex = lines.indexOfFirst { it.text.lowercase().contains(needle) }
+            if (lineIndex >= 0) {
+                val line = lines[lineIndex]
+                entity.copy(
+                    evidence = line.text.trim().take(180),
+                    page = line.page,
+                )
+            } else {
+                val offset = lowerFull.indexOf(needle)
+                if (offset >= 0) {
+                    entity.copy(
+                        evidence = fullText.substring(offset, minOf(fullText.length, offset + 180))
+                            .replace(Regex("""\s+"""), " ").trim(),
+                        page = null,
+                    )
+                } else {
+                    entity.copy(evidence = "", page = null)
+                }
+            }
+        }
+    }
+
+    /** Builds only relationships that are close together in the original text. */
+    internal fun buildRelationships(
+        entities: List<NerEntity>,
+        fullText: String,
+        lines: List<StyledLine>,
+        fastContext: StructuredCvProfile? = null,
+    ): List<NerRelationship> {
+        if (entities.isEmpty()) return emptyList()
+        val lower = fullText.lowercase()
+        data class Placed(val entity: NerEntity, val offset: Int)
+        val placed = entities.mapNotNull { entity ->
+            val at = lower.indexOf(entity.text.trim().lowercase())
+            if (at >= 0 && entity.evidence.isNotBlank()) Placed(entity, at) else null
+        }
+        val out = mutableListOf<NerRelationship>()
+        fun nearest(origin: Placed, label: String, maxDistance: Int): Placed? = placed
+            .filter { it.entity.label.equals(label, true) && it.entity !== origin.entity }
+            .filter { kotlin.math.abs(it.offset - origin.offset) <= maxDistance }
+            .minByOrNull { kotlin.math.abs(it.offset - origin.offset) }
+
+        for (title in placed.filter { it.entity.label.equals("TITLE", true) }) {
+            val employer = nearest(title, "COMPANY", 220) ?: continue
+            out += NerRelationship(
+                type = "title_at_employer",
+                sourceLabel = "COMPANY",
+                sourceText = employer.entity.text,
+                targetLabel = "TITLE",
+                targetText = title.entity.text,
+                confidence = minOf(title.entity.confidence, employer.entity.confidence),
+                evidence = listOf(employer.entity.evidence, title.entity.evidence)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" | ").take(220),
+                page = title.entity.page ?: employer.entity.page,
+            )
+        }
+        for (degree in placed.filter { it.entity.label.equals("DEGREE", true) }) {
+            val institution = nearest(degree, "INSTITUTION", 220) ?: continue
+            out += NerRelationship(
+                type = "degree_at_institution",
+                sourceLabel = "INSTITUTION",
+                sourceText = institution.entity.text,
+                targetLabel = "DEGREE",
+                targetText = degree.entity.text,
+                confidence = minOf(degree.entity.confidence, institution.entity.confidence),
+                evidence = listOf(institution.entity.evidence, degree.entity.evidence)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" | ").take(220),
+                page = degree.entity.page ?: institution.entity.page,
+            )
+        }
+        // Fast output is context only: it must not invent an NER relationship.
+        // Keep the parameter in the signature so callers pass it explicitly and
+        // the pipeline contract stays visible in tests.
+        @Suppress("UNUSED_VARIABLE")
+        val contextSize = fastContext?.experiences?.size ?: 0
+        @Suppress("UNUSED_VARIABLE")
+        val lineCount = lines.size
+        return out.distinctBy {
+            listOf(it.type, it.sourceText.lowercase(), it.targetText.lowercase()).joinToString("|")
+        }
     }
 
     internal fun deduplicateEntities(entities: List<NerEntity>): List<NerEntity> {
