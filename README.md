@@ -124,7 +124,7 @@ python3 -m pytest -q
 1. Server-side scheduling and rate limits for the discovery engines (client
    connectors already use bounded concurrency, caching and circuit breakers).
 2. Tenant authentication and Postgres row-level security for the hosted API
-   (implemented; CI verifies RLS isolation and backup/restore with Postgres).
+   (optional; Postgres is not required and is not provisioned by CI).
 3. WorkManager outbox replay and the First-Mover alert engine against a live
    feed.
 4. Additional ATS connectors and richer salary normalization.
