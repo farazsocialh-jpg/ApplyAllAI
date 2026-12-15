@@ -106,3 +106,37 @@ Gradle run.
 
 Phase 9 closes the roadmap. Commit locally; do not push or deploy without
 approval.
+## 10. CV parsing refactor verification (2026-12-15)
+
+Commands run:
+
+```bash
+export JAVA_HOME=/tmp/tools/jdk17
+export ANDROID_HOME=/tmp/tools/android-sdk
+export ANDROID_SDK_ROOT=/tmp/tools/android-sdk
+export PATH=$JAVA_HOME/bin:$PATH
+./gradlew :core:test :app:testDebugUnitTest --console=plain
+./gradlew :app:compileDebugKotlin --console=plain
+```
+
+Results:
+
+- `:core:test`: passed.
+- `:app:testDebugUnitTest`: passed on the final two full runs. One earlier
+  full run failed `DeleteEverythingTest` at `AuthTokenCrypto.keyProvider.getKey()`,
+  but the same test passed alone and the full suite passed on rerun.
+- `:app:compileDebugKotlin`: passed.
+- `CvBenchmarkTest`: 14 cases, all measured metrics at 100.00% on the fixed
+  synthetic corpus. See `docs/CV_PARSING_BENCHMARK.md`.
+- `CvSequentialPipelineTest`: passed, including the degraded NER case.
+- `CodecRoundTripTest`: passed after persisting the new CV fields.
+
+Scope of the refactor:
+
+- Deep mode removed from UI, enums, config, backend contracts, docs and tests.
+- One sequential pipeline: Fast -> NER -> reconciliation -> verified profile.
+- Cross-profession domain taxonomy and 14-case CV benchmark added.
+- Field states, evidence, conflicts, degraded stages, stage timings persisted.
+- Job matching uses evidence-backed skills and the reconciled career domain.
+
+No production deployment was performed.
