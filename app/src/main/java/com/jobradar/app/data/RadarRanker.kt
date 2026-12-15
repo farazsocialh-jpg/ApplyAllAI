@@ -63,8 +63,12 @@ object RadarRanker {
             duplicateCounts = duplicateOf.values.groupingBy { it }.eachCount()
         }
 
+        // Only skills backed by CV evidence are used for matching. Inferred
+        // skills stay out of the score; they are advice only.
+        val confirmedSkills = profile.verifiedSkills.ifEmpty { profile.skills }
         val profileTokens = MinHash.tokens(
-            profile.bullets.joinToString(" ") + " " + persona.demandSkills.joinToString(" "),
+            profile.bullets.joinToString(" ") + " " + confirmedSkills.joinToString(" ") + " " +
+                persona.demandSkills.joinToString(" "),
         ).toSet()
         val targetTitleTokens = persona.targetTitles
             .flatMap { MinHash.tokens(it) }
@@ -127,7 +131,7 @@ object RadarRanker {
                 clearanceRequirementMet = !listing.requiresClearance || profile.holdsClearance,
             )
 
-            val hits = listing.skills.filter { skill -> profile.skills.any { it.equals(skill, true) } }
+            val hits = listing.skills.filter { skill -> confirmedSkills.any { it.equals(skill, true) } }
             val skillScore = if (listing.skills.isEmpty()) 0.5 else hits.size.toDouble() / listing.skills.size
 
             // Phase 3: one fit score, tier and reasons from the posting text.
@@ -139,7 +143,7 @@ object RadarRanker {
                     listingSkills = listing.skills,
                 ),
                 candidate = CandidateFitProfile(
-                    skills = profile.skills,
+                    skills = confirmedSkills,
                     yearsOfExperience = profileYears,
                     seniorityRank = candidateSeniorityRank,
                 ),

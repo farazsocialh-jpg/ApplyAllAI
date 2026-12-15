@@ -148,7 +148,7 @@ object CvPipeline {
             addAll(profile.diagnostics)
             consensus.conflictWarning?.let { add(it) }
         }.distinct()
-        profile = profile.copy(diagnostics = diagnostics)
+        profile = profile.copy(diagnostics = diagnostics, careerDomain = consensus.primaryDomain.name)
 
         onStage(CvPipelineStage.COMPLETE)
         PipelineResult(

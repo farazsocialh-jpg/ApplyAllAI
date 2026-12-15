@@ -468,6 +468,55 @@ data class RestoredState(
 
 // ---------------------------------------------------------------------- codecs
 
+object FieldProvenanceCodec {
+
+    fun encode(list: List<FieldProvenance>): String = buildJsonArray {
+        list.forEach { item ->
+            add(
+                buildJsonObject {
+                    put("field", item.field)
+                    item.page?.let { put("page", it) }
+                    put("section", item.section)
+                    put("pass", item.pass)
+                    put("origin", item.origin.name)
+                    put("value", item.value)
+                    item.confidence?.let { put("confidence", it.toDouble()) }
+                    put("validationStatus", item.validationStatus.name)
+                    put("parsers", item.parsers.asJsonArray())
+                    put("evidence", item.evidence)
+                    put("conflictingValues", item.conflictingValues.asJsonArray())
+                    put("issue", item.issue)
+                },
+            )
+        }
+    }.toString()
+
+    fun decode(element: kotlinx.serialization.json.JsonElement?): List<FieldProvenance> =
+        runCatching {
+            (element as? JsonArray)?.mapNotNull { entry ->
+                val obj = (entry as? JsonObject) ?: return@mapNotNull null
+                FieldProvenance(
+                    field = obj.string("field").orEmpty(),
+                    page = obj["page"]?.jsonPrimitive?.intOrNull,
+                    section = obj.string("section").orEmpty(),
+                    pass = obj.string("pass").orEmpty(),
+                    origin = runCatching {
+                        FieldOrigin.valueOf(obj.string("origin").orEmpty())
+                    }.getOrDefault(FieldOrigin.EXPLICIT),
+                    value = obj.string("value").orEmpty(),
+                    confidence = obj["confidence"]?.jsonPrimitive?.doubleOrNull?.toFloat(),
+                    validationStatus = runCatching {
+                        FieldValidationStatus.valueOf(obj.string("validationStatus").orEmpty())
+                    }.getOrDefault(FieldValidationStatus.HIGH_CONFIDENCE),
+                    parsers = obj.strings("parsers"),
+                    evidence = obj.string("evidence").orEmpty(),
+                    conflictingValues = obj.strings("conflictingValues"),
+                    issue = obj.string("issue").orEmpty(),
+                )
+            } ?: emptyList()
+        }.getOrDefault(emptyList())
+}
+
 object ProfileCodec {
 
     fun encode(profile: Profile): String = buildJsonObject {
@@ -484,6 +533,12 @@ object ProfileCodec {
         put("education", profile.education.asEducationJsonArray())
         put("certifications", profile.certifications.asJsonArray())
         put("projects", profile.projects.asJsonArray())
+        put("verified_skills", profile.verifiedSkills.asJsonArray())
+        put("inferred_skills", profile.inferredSkills.asJsonArray())
+        put("career_domain", profile.careerDomain)
+        put("field_evidence", kotlinx.serialization.json.Json.parseToJsonElement(FieldProvenanceCodec.encode(profile.fieldEvidence)))
+        put("parser_version", profile.parserVersion)
+        put("degraded_stages", profile.degradedStages.asJsonArray())
         put("needs_sponsorship", profile.needsSponsorship)
         put("holds_license", profile.holdsLicense)
         put("holds_clearance", profile.holdsClearance)
@@ -535,6 +590,12 @@ object ProfileCodec {
             ),
             skills = obj.strings("skills"),
             languages = obj.strings("languages"),
+            verifiedSkills = obj.strings("verified_skills"),
+            inferredSkills = obj.strings("inferred_skills"),
+            careerDomain = obj.string("career_domain").orEmpty(),
+            fieldEvidence = FieldProvenanceCodec.decode(obj["field_evidence"]),
+            parserVersion = obj.string("parser_version").orEmpty(),
+            degradedStages = obj.strings("degraded_stages"),
             needsSponsorship = obj.bool("needs_sponsorship"),
             holdsLicense = obj.bool("holds_license"),
             holdsClearance = obj.bool("holds_clearance"),

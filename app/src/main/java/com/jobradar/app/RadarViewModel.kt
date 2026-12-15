@@ -35,6 +35,7 @@ import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.FieldProvenance
+import com.jobradar.app.data.FieldProvenanceCodec
 import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.FixCardState
 import com.jobradar.app.data.GoogleSignIn
@@ -210,6 +211,12 @@ data class OnboardingDraft(
     val diagnostics: List<String> = emptyList(),
     /** Per-field parse evidence shown in Quick Review; lost on restart is fine. */
     val provenance: List<FieldProvenance> = emptyList(),
+    val verifiedSkills: List<String> = emptyList(),
+    val inferredSkills: List<String> = emptyList(),
+    val careerDomain: String = "",
+    val fieldEvidence: List<FieldProvenance> = emptyList(),
+    val parserVersion: String = "",
+    val degradedStages: List<String> = emptyList(),
     /** Pages whose text came from OCR, and how many lines are low confidence. */
     val ocrPages: List<Int> = emptyList(),
     val ocrLowConfidenceLines: Int = 0,
@@ -265,6 +272,13 @@ private object OnboardingStore {
             put("backendStatus", draft.backendStatus)
             put("backendStage", draft.backendStage)
             put("diagnostics", JsonArray(draft.diagnostics.map { JsonPrimitive(it) }))
+            put("provenance", FieldProvenanceCodec.encode(draft.provenance))
+            put("verifiedSkills", JsonArray(draft.verifiedSkills.map { JsonPrimitive(it) }))
+            put("inferredSkills", JsonArray(draft.inferredSkills.map { JsonPrimitive(it) }))
+            put("careerDomain", draft.careerDomain)
+            put("fieldEvidence", FieldProvenanceCodec.encode(draft.fieldEvidence))
+            put("parserVersion", draft.parserVersion)
+            put("degradedStages", JsonArray(draft.degradedStages.map { JsonPrimitive(it) }))
             put("currency", draft.currency)
             put("currencyAssumed", draft.currencyAssumed)
             put("review", ReviewCodec.encode(draft.review))
@@ -301,6 +315,13 @@ private object OnboardingStore {
             backendStatus = obj.string("backendStatus").orEmpty(),
             backendStage = obj.string("backendStage").orEmpty(),
             diagnostics = obj.strings("diagnostics"),
+            provenance = FieldProvenanceCodec.decode(Json.parseToJsonElement(obj.string("provenance") ?: "[]")),
+            verifiedSkills = obj.strings("verifiedSkills"),
+            inferredSkills = obj.strings("inferredSkills"),
+            careerDomain = obj.string("careerDomain").orEmpty(),
+            fieldEvidence = FieldProvenanceCodec.decode(Json.parseToJsonElement(obj.string("fieldEvidence") ?: "[]")),
+            parserVersion = obj.string("parserVersion").orEmpty(),
+            degradedStages = obj.strings("degradedStages"),
             currency = obj.string("currency").orEmpty().ifBlank { "USD" },
             currencyAssumed = obj.bool("currencyAssumed"),
             review = obj.string("review")?.let { ReviewCodec.decode(it) } ?: ReviewDraft(),
@@ -922,6 +943,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             backendStage = backendStage,
             diagnostics = diagnostics,
             provenance = cv.provenance,
+            verifiedSkills = cv.skills,
+            inferredSkills = emptyList(),
+            careerDomain = cv.careerDomain,
+            fieldEvidence = cv.provenance,
+            parserVersion = cv.parserVersion,
+            degradedStages = cv.degradedStages,
             ocrPages = cv.ocrPages,
             ocrLowConfidenceLines = cv.ocrLowConfidenceLines,
             // A new parse replaces every structured field: keeping the previous
@@ -1234,6 +1261,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             bullets = review.bullets.filter { it.isNotBlank() },
             persona = persona,
             skills = derivedSkills(review, persona),
+            verifiedSkills = derivedSkills(review, persona),
+            inferredSkills = draft.inferredSkills,
+            careerDomain = draft.careerDomain,
+            fieldEvidence = draft.fieldEvidence.ifEmpty { draft.provenance },
+            parserVersion = draft.parserVersion,
+            degradedStages = draft.degradedStages,
             languages = review.languages.split(",").map { it.trim() }.filter { it.isNotBlank() },
             needsSponsorship = review.needsSponsorship,
             holdsLicense = review.holdsLicense,

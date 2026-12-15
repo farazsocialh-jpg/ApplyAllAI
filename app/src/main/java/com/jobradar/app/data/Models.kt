@@ -207,6 +207,8 @@ data class StructuredCvProfile(
     val headline: String = "",
     /** Per-field evidence: page, section, parser pass, explicit or inferred. */
     val provenance: List<FieldProvenance> = emptyList(),
+    /** Reconciled career domain id, for example ENVIRONMENTAL_HSE. */
+    val careerDomain: String = "",
     /** Pages whose text came from OCR. Empty when the file had selectable text. */
     val ocrPages: List<Int> = emptyList(),
     /** OCR lines below the 0.70 confidence threshold. */

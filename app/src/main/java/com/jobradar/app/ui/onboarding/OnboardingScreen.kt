@@ -339,6 +339,21 @@ private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
                 Text(line, style = MaterialTheme.typography.labelSmall, color = extras.muted)
             }
         }
+        if (draft.careerDomain.isNotBlank()) {
+            Text(
+                "Career domain: ${draft.careerDomain}",
+                style = MaterialTheme.typography.labelSmall,
+                color = extras.muted,
+            )
+        }
+        val statusCounts = draft.fieldEvidence.groupingBy { it.validationStatus.name }.eachCount()
+        if (statusCounts.isNotEmpty()) {
+            Text(
+                "Field status: " + statusCounts.entries.joinToString(", ") { "${it.key} ${it.value}" },
+                style = MaterialTheme.typography.labelSmall,
+                color = extras.muted,
+            )
+        }
     }
 
     OutlinedTextField(
