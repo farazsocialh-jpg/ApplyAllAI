@@ -7,6 +7,6 @@ permissions:
   contents: write
 
 jobs:
-  discover:
-    uses: ./.github/workflows/discover_boards.yml
+  verify:
+    uses: ./.github/workflows/verify-boards.yml
     secrets: inherit
