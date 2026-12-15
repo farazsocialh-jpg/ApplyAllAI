@@ -482,6 +482,7 @@ object FieldProvenanceCodec {
                     put("value", item.value)
                     item.confidence?.let { put("confidence", it.toDouble()) }
                     put("validationStatus", item.validationStatus.name)
+                    put("reconciliationStatus", item.reconciliationStatus.name)
                     put("parsers", item.parsers.asJsonArray())
                     put("evidence", item.evidence)
                     put("conflictingValues", item.conflictingValues.asJsonArray())
@@ -508,6 +509,9 @@ object FieldProvenanceCodec {
                     validationStatus = runCatching {
                         FieldValidationStatus.valueOf(obj.string("validationStatus").orEmpty())
                     }.getOrDefault(FieldValidationStatus.HIGH_CONFIDENCE),
+                    reconciliationStatus = runCatching {
+                        ReconciliationStatus.valueOf(obj.string("reconciliationStatus").orEmpty())
+                    }.getOrDefault(ReconciliationStatus.UNRESOLVED),
                     parsers = obj.strings("parsers"),
                     evidence = obj.string("evidence").orEmpty(),
                     conflictingValues = obj.strings("conflictingValues"),
@@ -535,7 +539,12 @@ object ProfileCodec {
         put("projects", profile.projects.asJsonArray())
         put("verified_skills", profile.verifiedSkills.asJsonArray())
         put("inferred_skills", profile.inferredSkills.asJsonArray())
+        put("uncertain_skills", profile.uncertainSkills.asJsonArray())
         put("career_domain", profile.careerDomain)
+        put("ner_model_version", profile.nerModelVersion)
+        put("reconciliation_version", profile.reconciliationVersion)
+        put("user_decisions", profile.userDecisions.asJsonArray())
+        profile.ocrQuality?.let { put("ocr_quality", it.toDouble()) }
         put("field_evidence", kotlinx.serialization.json.Json.parseToJsonElement(FieldProvenanceCodec.encode(profile.fieldEvidence)))
         put("parser_version", profile.parserVersion)
         put("degraded_stages", profile.degradedStages.asJsonArray())
@@ -592,7 +601,12 @@ object ProfileCodec {
             languages = obj.strings("languages"),
             verifiedSkills = obj.strings("verified_skills"),
             inferredSkills = obj.strings("inferred_skills"),
+            uncertainSkills = obj.strings("uncertain_skills"),
             careerDomain = obj.string("career_domain").orEmpty(),
+            nerModelVersion = obj.string("ner_model_version").orEmpty(),
+            reconciliationVersion = obj.string("reconciliation_version").orEmpty(),
+            userDecisions = obj.strings("user_decisions"),
+            ocrQuality = obj["ocr_quality"]?.jsonPrimitive?.doubleOrNull?.toFloat(),
             fieldEvidence = FieldProvenanceCodec.decode(obj["field_evidence"]),
             parserVersion = obj.string("parser_version").orEmpty(),
             degradedStages = obj.strings("degraded_stages"),

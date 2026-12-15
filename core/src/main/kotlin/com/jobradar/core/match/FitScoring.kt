@@ -28,6 +28,7 @@ data class RequirementMatch(
 /** The candidate facts the score needs. A missing fact is never assumed. */
 data class CandidateFitProfile(
     val skills: List<String> = emptyList(),
+    val inferredSkills: List<String> = emptyList(),
     val yearsOfExperience: Int? = null,
     val seniorityRank: Int? = null,
 )
@@ -69,7 +70,10 @@ data class FitResult(
     /** Requirements covered only by a related or transferable skill. */
     val partialSkills: List<String>
         get() = matches
-            .filter { it.link == SkillLink.RELATED || it.link == SkillLink.TRANSFERABLE }
+            .filter {
+                it.link == SkillLink.RELATED || it.link == SkillLink.TRANSFERABLE ||
+                    it.link == SkillLink.INFERRED
+            }
             .map { it.requirement.skill }
 
     /** Requirements with no candidate skill at all. */
@@ -275,8 +279,9 @@ object FitScorer {
         jobSeniorityRank: Int? = null,
     ): FitResult {
         val candidateSkills = candidate.skills.filter { it.isNotBlank() }
+        val inferredSet = candidate.inferredSkills.map { it.trim().lowercase() }.toSet()
         val matches = requirements.map { requirement ->
-            val best = bestMatch(requirement.skill, candidateSkills)
+            val best = bestMatch(requirement.skill, candidateSkills, inferredSet)
             RequirementMatch(requirement, best?.candidate, best?.link ?: SkillLink.NONE)
         }
 
@@ -357,14 +362,15 @@ object FitScorer {
         )
     }
 
-    private fun bestMatch(requirement: String, candidates: List<String>): SkillMatch? {
+    private fun bestMatch(requirement: String, candidates: List<String>, inferred: Set<String>): SkillMatch? {
         var best: SkillMatch? = null
         for (candidate in candidates) {
             val link = SkillTaxonomy.link(requirement, candidate)
             if (link == SkillLink.NONE) continue
-            if (best == null || link.weight > best.link.weight) {
-                best = SkillMatch(requirement, candidate, link)
-                if (link == SkillLink.EXACT) break
+            val effective = if (candidate.trim().lowercase() in inferred) SkillLink.INFERRED else link
+            if (best == null || effective.weight > best.link.weight) {
+                best = SkillMatch(requirement, candidate, effective)
+                if (effective == SkillLink.EXACT) break
             }
         }
         return best

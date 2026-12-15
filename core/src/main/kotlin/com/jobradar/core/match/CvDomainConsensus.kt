@@ -74,6 +74,82 @@ object CvDomainConsensus {
             Regex("""(?i)\b(electrician|plumber|welder|hvac technician|cnc operator|machinist|fitter|pipefitter|carpenter|maintenance technician)\b""") to 3.4,
             Regex("""(?i)\b(hvac|welding|cnc machining|electrical wiring|plumbing|preventive maintenance|mechanical fitting|blueprint reading)\b""") to 2.2,
         ),
+        JobDomain.AI_RESEARCH_COMPUTING to listOf(
+            Regex("""(?i)\b(machine learning|deep learning|nlp|natural language processing|computer vision|pytorch|tensorflow|research computing|mlops)\b""") to 3.2,
+            Regex("""(?i)\b(ai|artificial intelligence|neural network|model training|data science research)\b""") to 2.0,
+        ),
+        JobDomain.ELECTRICAL_ELECTRONICS to listOf(
+            Regex("""(?i)\b(electrical engineer|electronics engineer|embedded systems|firmware|pcb|circuit design)\b""") to 3.2,
+            Regex("""(?i)\b(electrical|electronics|microcontroller|fpga|power electronics|signal processing)\b""") to 2.0,
+        ),
+        JobDomain.MECHANICAL_INDUSTRIAL to listOf(
+            Regex("""(?i)\b(mechanical engineer|industrial engineer|thermodynamics|cad/cam|manufacturing engineer)\b""") to 3.2,
+            Regex("""(?i)\b(mechanical|industrial|solidworks|autocad|lean manufacturing|six sigma)\b""") to 2.0,
+        ),
+        JobDomain.CIVIL_CONSTRUCTION to listOf(
+            Regex("""(?i)\b(civil engineer|structural engineer|construction manager|geotechnical|surveyor)\b""") to 3.2,
+            Regex("""(?i)\b(civil|construction|structural|geotechnical|quantity surveying|bim)\b""") to 2.0,
+        ),
+        JobDomain.CHEMICAL_ENGINEERING to listOf(
+            Regex("""(?i)\b(chemical engineer|process engineer|reactor design|process safety)\b""") to 3.2,
+            Regex("""(?i)\b(chemical engineering|process design|thermodynamics|fluid mechanics|mass transfer)\b""") to 2.0,
+        ),
+        JobDomain.ENERGY_RENEWABLE to listOf(
+            Regex("""(?i)\b(renewable energy|solar engineer|wind turbine|energy storage|power systems engineer)\b""") to 3.2,
+            Regex("""(?i)\b(solar|wind|renewable|energy storage|grid|photovoltaic)\b""") to 2.0,
+        ),
+        JobDomain.PHARMACEUTICAL_BIOTECH to listOf(
+            Regex("""(?i)\b(pharmaceutical|biotech|clinical research associate|gmp|regulatory affairs)\b""") to 3.2,
+            Regex("""(?i)\b(drug discovery|clinical trial|pharmacovigilance|biologics|biosimilar)\b""") to 2.0,
+        ),
+        JobDomain.BANKING_INSURANCE to listOf(
+            Regex("""(?i)\b(banking|insurance|actuary|underwriter|risk analyst|credit analyst)\b""") to 3.2,
+            Regex("""(?i)\b(bank|insurance|actuarial|risk management|underwriting|claims)\b""") to 2.0,
+        ),
+        JobDomain.MARKETING_COMMUNICATIONS to listOf(
+            Regex("""(?i)\b(marketing manager|communications manager|brand manager|content strategist|seo specialist)\b""") to 3.2,
+            Regex("""(?i)\b(marketing|communications|seo|content marketing|brand|campaign)\b""") to 2.0,
+        ),
+        JobDomain.HUMAN_RESOURCES to listOf(
+            Regex("""(?i)\b(human resources|hr manager|talent acquisition|recruiter|people partner)\b""") to 3.2,
+            Regex("""(?i)\b(hr|recruitment|talent|employee relations|hris|payroll)\b""") to 2.0,
+        ),
+        JobDomain.ADMINISTRATION_OPERATIONS to listOf(
+            Regex("""(?i)\b(administrator|office manager|operations coordinator|administrative assistant)\b""") to 3.2,
+            Regex("""(?i)\b(administration|office management|operations|facilities|scheduling)\b""") to 2.0,
+        ),
+        JobDomain.SUPPLY_CHAIN_PROCUREMENT to listOf(
+            Regex("""(?i)\b(supply chain manager|procurement manager|sourcing specialist|purchasing)\b""") to 3.2,
+            Regex("""(?i)\b(supply chain|procurement|sourcing|vendor management|inventory planning)\b""") to 2.0,
+        ),
+        JobDomain.LOGISTICS_TRANSPORTATION to listOf(
+            Regex("""(?i)\b(logistics manager|transport planner|freight|warehouse manager|distribution)\b""") to 3.2,
+            Regex("""(?i)\b(logistics|transportation|freight|warehouse|distribution|shipping)\b""") to 2.0,
+        ),
+        JobDomain.MANUFACTURING_QUALITY to listOf(
+            Regex("""(?i)\b(manufacturing engineer|quality engineer|quality manager|production supervisor)\b""") to 3.2,
+            Regex("""(?i)\b(manufacturing|quality assurance|quality control|iso 9001|lean|six sigma)\b""") to 2.0,
+        ),
+        JobDomain.AGRICULTURE_FOOD_SCIENCE to listOf(
+            Regex("""(?i)\b(agronomist|food scientist|agricultural scientist|crop scientist)\b""") to 3.2,
+            Regex("""(?i)\b(agriculture|agronomy|food science|crop|livestock|horticulture)\b""") to 2.0,
+        ),
+        JobDomain.HOSPITALITY_TOURISM to listOf(
+            Regex("""(?i)\b(hotel manager|hospitality manager|tour guide|travel consultant)\b""") to 3.2,
+            Regex("""(?i)\b(hospitality|tourism|hotel|travel|guest services)\b""") to 2.0,
+        ),
+        JobDomain.LEGAL_COMPLIANCE to listOf(
+            Regex("""(?i)\b(lawyer|attorney|legal counsel|compliance officer|paralegal)\b""") to 3.2,
+            Regex("""(?i)\b(legal|compliance|regulatory|contract law|gdpr|litigation)\b""") to 2.0,
+        ),
+        JobDomain.GOVERNMENT_PUBLIC_ADMIN to listOf(
+            Regex("""(?i)\b(civil servant|public administrator|policy analyst|government officer)\b""") to 3.2,
+            Regex("""(?i)\b(government|public administration|policy|civil service|public sector)\b""") to 2.0,
+        ),
+        JobDomain.NONPROFIT_DEVELOPMENT to listOf(
+            Regex("""(?i)\b(nonprofit|ngo|development worker|humanitarian|charity manager)\b""") to 3.2,
+            Regex("""(?i)\b(nonprofit|ngo|development|humanitarian|fundraising|community development)\b""") to 2.0,
+        ),
         JobDomain.SALES_MARKETING to listOf(
             Regex("""(?i)\b(account executive|business development|sales manager|growth marketing)\b""") to 3.0,
             Regex("""(?i)\b(quota|b2b sales|crm|hubspot|salesforce|pipeline|seo)\b""") to 1.8,
@@ -223,6 +299,25 @@ object CvDomainConsensus {
         CareerFamily.EDUCATION_TEACHING -> JobDomain.EDUCATION_TEACHING
         CareerFamily.LAB_TECHNICAL -> JobDomain.LAB_TECHNICAL
         CareerFamily.SKILLED_TRADES -> JobDomain.SKILLED_TRADES
+        CareerFamily.AI_RESEARCH_COMPUTING -> JobDomain.AI_RESEARCH_COMPUTING
+        CareerFamily.ELECTRICAL_ELECTRONICS -> JobDomain.ELECTRICAL_ELECTRONICS
+        CareerFamily.MECHANICAL_INDUSTRIAL -> JobDomain.MECHANICAL_INDUSTRIAL
+        CareerFamily.CIVIL_CONSTRUCTION -> JobDomain.CIVIL_CONSTRUCTION
+        CareerFamily.CHEMICAL_ENGINEERING -> JobDomain.CHEMICAL_ENGINEERING
+        CareerFamily.ENERGY_RENEWABLE -> JobDomain.ENERGY_RENEWABLE
+        CareerFamily.PHARMACEUTICAL_BIOTECH -> JobDomain.PHARMACEUTICAL_BIOTECH
+        CareerFamily.BANKING_INSURANCE -> JobDomain.BANKING_INSURANCE
+        CareerFamily.MARKETING_COMMUNICATIONS -> JobDomain.MARKETING_COMMUNICATIONS
+        CareerFamily.HUMAN_RESOURCES -> JobDomain.HUMAN_RESOURCES
+        CareerFamily.ADMINISTRATION_OPERATIONS -> JobDomain.ADMINISTRATION_OPERATIONS
+        CareerFamily.SUPPLY_CHAIN_PROCUREMENT -> JobDomain.SUPPLY_CHAIN_PROCUREMENT
+        CareerFamily.LOGISTICS_TRANSPORTATION -> JobDomain.LOGISTICS_TRANSPORTATION
+        CareerFamily.MANUFACTURING_QUALITY -> JobDomain.MANUFACTURING_QUALITY
+        CareerFamily.AGRICULTURE_FOOD_SCIENCE -> JobDomain.AGRICULTURE_FOOD_SCIENCE
+        CareerFamily.HOSPITALITY_TOURISM -> JobDomain.HOSPITALITY_TOURISM
+        CareerFamily.LEGAL_COMPLIANCE -> JobDomain.LEGAL_COMPLIANCE
+        CareerFamily.GOVERNMENT_PUBLIC_ADMIN -> JobDomain.GOVERNMENT_PUBLIC_ADMIN
+        CareerFamily.NONPROFIT_DEVELOPMENT -> JobDomain.NONPROFIT_DEVELOPMENT
         // IT and data skills are already separated by the weighted rules.
         CareerFamily.IT_DATA_SOFTWARE, CareerFamily.OTHER -> null
     }

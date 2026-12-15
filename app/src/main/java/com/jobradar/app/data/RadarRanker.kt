@@ -144,6 +144,7 @@ object RadarRanker {
                 ),
                 candidate = CandidateFitProfile(
                     skills = confirmedSkills,
+                    inferredSkills = profile.inferredSkills,
                     yearsOfExperience = profileYears,
                     seniorityRank = candidateSeniorityRank,
                 ),

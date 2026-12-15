@@ -132,10 +132,20 @@ data class Profile(
     val verifiedSkills: List<String> = emptyList(),
     /** Related or inferred skills kept for advice only; never treated as confirmed. */
     val inferredSkills: List<String> = emptyList(),
+    /** Skills that could not be verified from the CV. */
+    val uncertainSkills: List<String> = emptyList(),
     /** Reconciled career domain id, for example ENVIRONMENTAL_HSE. */
     val careerDomain: String = "",
     /** Field-level evidence from the reconciled CV profile. */
     val fieldEvidence: List<FieldProvenance> = emptyList(),
+    /** NER model version used for this profile. */
+    val nerModelVersion: String = "",
+    /** Reconciliation engine version used for this profile. */
+    val reconciliationVersion: String = "",
+    /** User confirmation or rejection decisions for reviewed fields. */
+    val userDecisions: List<String> = emptyList(),
+    /** OCR quality score, when OCR was used. */
+    val ocrQuality: Float? = null,
     /** Parser version that produced the confirmed profile. */
     val parserVersion: String = "",
     /** Stages that did not complete when the profile was confirmed. */
@@ -144,6 +154,16 @@ data class Profile(
 
 /** Whether a field was printed in the CV or derived by the parser. */
 enum class FieldOrigin { EXPLICIT, INFERRED }
+
+/** Reconciliation decision for one field. */
+enum class ReconciliationStatus {
+    AGREED,
+    FAST_ONLY,
+    NER_ONLY,
+    EVIDENCE_RESOLVED,
+    UNRESOLVED,
+    INSUFFICIENT_EVIDENCE,
+}
 
 /** Explicit state of one reconciled field. */
 enum class FieldValidationStatus {
@@ -178,6 +198,8 @@ data class FieldProvenance(
     val conflictingValues: List<String> = emptyList(),
     /** Plain-language reason for a review, conflict or missing state. */
     val issue: String = "",
+    /** Reconciliation decision for this field. */
+    val reconciliationStatus: ReconciliationStatus = ReconciliationStatus.UNRESOLVED,
 )
 
 /**
@@ -207,8 +229,14 @@ data class StructuredCvProfile(
     val headline: String = "",
     /** Per-field evidence: page, section, parser pass, explicit or inferred. */
     val provenance: List<FieldProvenance> = emptyList(),
+    val verifiedSkills: List<String> = emptyList(),
+    val inferredSkills: List<String> = emptyList(),
+    val uncertainSkills: List<String> = emptyList(),
     /** Reconciled career domain id, for example ENVIRONMENTAL_HSE. */
     val careerDomain: String = "",
+    val nerModelVersion: String = "",
+    val reconciliationVersion: String = "",
+    val ocrQuality: Float? = null,
     /** Pages whose text came from OCR. Empty when the file had selectable text. */
     val ocrPages: List<Int> = emptyList(),
     /** OCR lines below the 0.70 confidence threshold. */

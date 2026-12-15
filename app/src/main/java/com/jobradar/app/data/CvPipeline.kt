@@ -148,7 +148,12 @@ object CvPipeline {
             addAll(profile.diagnostics)
             consensus.conflictWarning?.let { add(it) }
         }.distinct()
-        profile = profile.copy(diagnostics = diagnostics, careerDomain = consensus.primaryDomain.name)
+        profile = profile.copy(
+            diagnostics = diagnostics,
+            careerDomain = consensus.primaryDomain.name,
+            nerModelVersion = if (ner.completed) ner.modelVersion else "",
+            reconciliationVersion = CvReconciler.PARSER_VERSION,
+        )
 
         onStage(CvPipelineStage.COMPLETE)
         PipelineResult(

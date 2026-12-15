@@ -14,6 +14,7 @@ enum class SkillLink(val weight: Double) {
     SYNONYM(1.0),
     RELATED(0.5),
     TRANSFERABLE(0.3),
+    INFERRED(0.5),
     NONE(0.0),
     ;
 
@@ -21,6 +22,9 @@ enum class SkillLink(val weight: Double) {
     val satisfiesMandatory: Boolean get() = weight >= 1.0
 
     val isMatch: Boolean get() = weight > 0.0
+
+    // INFERRED never closes a mandatory requirement.
+    // (satisfiesMandatory already false because weight 0.5 < 1.0)
 }
 
 /** One requirement matched against the best candidate skill. */

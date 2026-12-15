@@ -213,9 +213,13 @@ data class OnboardingDraft(
     val provenance: List<FieldProvenance> = emptyList(),
     val verifiedSkills: List<String> = emptyList(),
     val inferredSkills: List<String> = emptyList(),
+    val uncertainSkills: List<String> = emptyList(),
     val careerDomain: String = "",
     val fieldEvidence: List<FieldProvenance> = emptyList(),
     val parserVersion: String = "",
+    val nerModelVersion: String = "",
+    val reconciliationVersion: String = "",
+    val ocrQuality: Float? = null,
     val degradedStages: List<String> = emptyList(),
     /** Pages whose text came from OCR, and how many lines are low confidence. */
     val ocrPages: List<Int> = emptyList(),
@@ -275,9 +279,13 @@ private object OnboardingStore {
             put("provenance", FieldProvenanceCodec.encode(draft.provenance))
             put("verifiedSkills", JsonArray(draft.verifiedSkills.map { JsonPrimitive(it) }))
             put("inferredSkills", JsonArray(draft.inferredSkills.map { JsonPrimitive(it) }))
+            put("uncertainSkills", JsonArray(draft.uncertainSkills.map { JsonPrimitive(it) }))
             put("careerDomain", draft.careerDomain)
             put("fieldEvidence", FieldProvenanceCodec.encode(draft.fieldEvidence))
             put("parserVersion", draft.parserVersion)
+            put("nerModelVersion", draft.nerModelVersion)
+            put("reconciliationVersion", draft.reconciliationVersion)
+            draft.ocrQuality?.let { put("ocrQuality", it.toDouble()) }
             put("degradedStages", JsonArray(draft.degradedStages.map { JsonPrimitive(it) }))
             put("currency", draft.currency)
             put("currencyAssumed", draft.currencyAssumed)
@@ -318,9 +326,13 @@ private object OnboardingStore {
             provenance = FieldProvenanceCodec.decode(Json.parseToJsonElement(obj.string("provenance") ?: "[]")),
             verifiedSkills = obj.strings("verifiedSkills"),
             inferredSkills = obj.strings("inferredSkills"),
+            uncertainSkills = obj.strings("uncertainSkills"),
             careerDomain = obj.string("careerDomain").orEmpty(),
             fieldEvidence = FieldProvenanceCodec.decode(Json.parseToJsonElement(obj.string("fieldEvidence") ?: "[]")),
             parserVersion = obj.string("parserVersion").orEmpty(),
+            nerModelVersion = obj.string("nerModelVersion").orEmpty(),
+            reconciliationVersion = obj.string("reconciliationVersion").orEmpty(),
+            ocrQuality = obj["ocrQuality"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toFloat(),
             degradedStages = obj.strings("degradedStages"),
             currency = obj.string("currency").orEmpty().ifBlank { "USD" },
             currencyAssumed = obj.bool("currencyAssumed"),
@@ -943,9 +955,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             backendStage = backendStage,
             diagnostics = diagnostics,
             provenance = cv.provenance,
-            verifiedSkills = cv.skills,
-            inferredSkills = emptyList(),
+            verifiedSkills = cv.verifiedSkills.ifEmpty { cv.skills },
+            inferredSkills = cv.inferredSkills,
+            uncertainSkills = cv.uncertainSkills,
             careerDomain = cv.careerDomain,
+            nerModelVersion = cv.nerModelVersion,
+            reconciliationVersion = cv.reconciliationVersion,
+            ocrQuality = cv.ocrQuality,
             fieldEvidence = cv.provenance,
             parserVersion = cv.parserVersion,
             degradedStages = cv.degradedStages,
@@ -1263,7 +1279,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             skills = derivedSkills(review, persona),
             verifiedSkills = derivedSkills(review, persona),
             inferredSkills = draft.inferredSkills,
+            uncertainSkills = draft.uncertainSkills,
             careerDomain = draft.careerDomain,
+            nerModelVersion = draft.nerModelVersion,
+            reconciliationVersion = draft.reconciliationVersion,
+            ocrQuality = draft.ocrQuality,
             fieldEvidence = draft.fieldEvidence.ifEmpty { draft.provenance },
             parserVersion = draft.parserVersion,
             degradedStages = draft.degradedStages,

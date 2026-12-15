@@ -186,13 +186,17 @@ object CvReconciler {
             evidence,
             conflicts,
         )
-        val skills = reconcileSkills(
+        val skillLists = reconcileSkills(
             fast.profile,
             usableNer,
             lines,
             sourceText,
             evidence,
         )
+        val skills = skillLists.all
+        val verifiedSkills = skillLists.verified
+        val inferredSkills = skillLists.inferred
+        val uncertainSkills = skillLists.uncertain
         val certifications = reconcileSimpleList(
             "certifications",
             fast.profile.certifications,
@@ -237,6 +241,9 @@ object CvReconciler {
             experiences = experiences,
             education = education,
             skills = skills,
+            verifiedSkills = verifiedSkills,
+            inferredSkills = inferredSkills,
+            uncertainSkills = uncertainSkills,
             certifications = certifications,
             languages = languages,
             memberships = memberships,
@@ -368,6 +375,16 @@ object CvReconciler {
             evidence = choice.evidence?.excerpt.orEmpty(),
             conflictingValues = choice.conflictValues,
             issue = choice.issue,
+            reconciliationStatus = when {
+                choice.conflictValues.isNotEmpty() -> ReconciliationStatus.UNRESOLVED
+                choice.parsers.size > 1 -> ReconciliationStatus.AGREED
+                choice.parsers == listOf("fast") -> ReconciliationStatus.FAST_ONLY
+                choice.parsers == listOf("ner") -> ReconciliationStatus.NER_ONLY
+                choice.status == FieldValidationStatus.NEEDS_REVIEW ||
+                    choice.status == FieldValidationStatus.NOT_FOUND ->
+                    ReconciliationStatus.INSUFFICIENT_EVIDENCE
+                else -> ReconciliationStatus.EVIDENCE_RESOLVED
+            },
         )
     }
 
@@ -626,13 +643,24 @@ object CvReconciler {
         }
     }
 
+    private data class SkillLists(
+        val all: List<String>,
+        val verified: List<String>,
+        val inferred: List<String>,
+        val uncertain: List<String>,
+    )
+
     private fun reconcileSkills(
         fastProfile: StructuredCvProfile,
         usableNer: List<NerEntity>,
         lines: List<StyledLine>,
         sourceText: String,
         evidence: MutableList<FieldProvenance>,
-    ): List<String> {
+    ): SkillLists {
+        val allOut = mutableListOf<String>()
+        val verifiedOut = mutableListOf<String>()
+        val inferredOut = mutableListOf<String>()
+        val uncertainOut = mutableListOf<String>()
         val fastSkills = fastProfile.skills
         data class Acc(
             val canonical: String,
@@ -700,7 +728,6 @@ object CvReconciler {
             }
         }
 
-        val out = mutableListOf<String>()
         acc.values.forEachIndexed { index, item ->
             val parsers = item.parsers.toList()
             val supported = item.source != null
@@ -727,6 +754,12 @@ object CvReconciler {
                 confidence = confidence,
                 validationStatus = status,
                 parsers = parsers,
+                reconciliationStatus = when {
+                    "fast" in parsers && "ner" in parsers -> ReconciliationStatus.AGREED
+                    "fast" in parsers -> ReconciliationStatus.FAST_ONLY
+                    "ner" in parsers -> ReconciliationStatus.NER_ONLY
+                    else -> ReconciliationStatus.INSUFFICIENT_EVIDENCE
+                },
                 evidence = item.source?.excerpt.orEmpty().ifBlank { item.raw },
                 issue = when {
                     !supported && "ner" in parsers -> "No source evidence was found; not added to the profile."
@@ -735,9 +768,22 @@ object CvReconciler {
                 },
             )
             // NER-only skills without source evidence are not accepted.
-            if (supported || "fast" in parsers) out += item.canonical
+            if (supported || "fast" in parsers) {
+                allOut += item.canonical
+                when {
+                    "fast" in parsers -> verifiedOut += item.canonical
+                    supported -> inferredOut += item.canonical
+                    else -> uncertainOut += item.canonical
+                }
+                if (!supported) uncertainOut += item.canonical
+            }
         }
-        return out.distinctBy { it.lowercase(Locale.ROOT) }
+        return SkillLists(
+            all = allOut.distinctBy { it.lowercase(Locale.ROOT) },
+            verified = verifiedOut.distinctBy { it.lowercase(Locale.ROOT) },
+            inferred = inferredOut.distinctBy { it.lowercase(Locale.ROOT) },
+            uncertain = uncertainOut.distinctBy { it.lowercase(Locale.ROOT) },
+        )
     }
 
     private fun reconcileSimpleList(
@@ -840,6 +886,14 @@ object CvReconciler {
             confidence = confidence,
             validationStatus = status,
             parsers = parsers,
+            reconciliationStatus = when {
+                tidy.isBlank() -> ReconciliationStatus.INSUFFICIENT_EVIDENCE
+                parsers.size > 1 && source != null -> ReconciliationStatus.AGREED
+                parsers == listOf("fast") -> ReconciliationStatus.FAST_ONLY
+                parsers == listOf("ner") -> ReconciliationStatus.NER_ONLY
+                source == null -> ReconciliationStatus.INSUFFICIENT_EVIDENCE
+                else -> ReconciliationStatus.EVIDENCE_RESOLVED
+            },
             evidence = source?.excerpt.orEmpty(),
             issue = issue.ifBlank {
                 when {
