@@ -1,15 +1,10 @@
 name: Discover ATS Boards
 
 on:
-  workflow_dispatch:
   workflow_call:
-
-permissions:
-  contents: write
 
 jobs:
   discover:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
       - run: echo ok
