@@ -49,7 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.jobradar.app.RadarUiState
+import com.jobradar.app.data.PhaseIntelligenceClient
+import com.jobradar.app.data.PhaseOutcome
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
@@ -94,6 +97,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     var themeExpanded by remember { mutableStateOf(false) }
     var devExpanded by remember { mutableStateOf(false) }
     var trustGate by remember { mutableStateOf(state.plausibleOptIn) }
+    var phaseSourceCount by remember { mutableStateOf<Int?>(null) }
     var anonymousDiscovery by remember { mutableStateOf(false) }
     var residence by remember(state.profile) { mutableStateOf(state.profile?.location ?: "") }
     var needsSponsorship by remember(state.profile) { mutableStateOf(state.profile?.needsSponsorship ?: false) }
@@ -106,6 +110,14 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
     val onboarding = state.onboarding
     val activity = LocalContext.current as? android.app.Activity
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("radar", android.content.Context.MODE_PRIVATE)
+        val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(context)
+        when (val r = PhaseIntelligenceClient.sourceRegistry(prefs, allowHttp)) {
+            is PhaseOutcome.Ok -> phaseSourceCount = r.value
+            is PhaseOutcome.Error -> Unit
+        }
+    }
     val cvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val resolver = context.contentResolver
@@ -131,6 +143,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
                 }
                 Text("Settings", style = MaterialTheme.typography.titleMedium)
+                phaseSourceCount?.let { Text("Source registry: $it", style = MaterialTheme.typography.bodySmall) }
             }
 
             Column(

@@ -73,3 +73,29 @@ def deduplicate_canonical_jobs(jobs: list[dict[str, Any]]) -> tuple[list[dict[st
 
     unique_records = [v for k, v in canonical_by_key.items() if "::" not in k]
     return unique_records, occurrences
+
+
+def main() -> int:
+    import argparse, json
+    from pathlib import Path
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", required=True)
+    ap.add_argument("--output", required=True)
+    ap.add_argument("--occurrences", default=None)
+    args = ap.parse_args()
+    raw = Path(args.input).read_text(encoding="utf-8")
+    jobs = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        jobs.append(json.loads(line))
+    unique, occurrences = deduplicate_canonical_jobs(jobs)
+    Path(args.output).write_text("\n".join(json.dumps(j, ensure_ascii=False) for j in unique) + ("\n" if unique else ""), encoding="utf-8")
+    if args.occurrences:
+        Path(args.occurrences).write_text("\n".join(json.dumps(o, ensure_ascii=False) for o in occurrences) + ("\n" if occurrences else ""), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -443,7 +443,7 @@ object DiscoveryClient {
             val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
             val key = urlStr.hashCode().toString()
             val etagKey = "edge_etag_$key"
-            val cacheFile = shardDir?.let { java.io.File(it, "$key.json.gz") }
+            val cacheFile = ShardStorage.shardFile(shardDir, key)
             val savedEtag = if (cacheFile?.exists() == true) {
                 preferences.getString(etagKey, null)
             } else {
@@ -462,9 +462,15 @@ object DiscoveryClient {
                     }
                 }
                 val code = connection.responseCode
-                if (code == 304 && cacheFile?.exists() == true) {
-                    val items = acceptForStage(parseGzipShard(cacheFile.readBytes()), stage)
-                    if (items.isNotEmpty()) collected += items
+                if (code == 304 && cacheFile != null) {
+                    val bytes = ShardStorage.readVerified(cacheFile)
+                    if (bytes != null) {
+                        val parsed = runCatching { parseGzipShard(bytes) }.getOrNull()
+                        if (parsed != null) {
+                            val items = acceptForStage(parsed, stage)
+                            if (items.isNotEmpty()) collected += items
+                        }
+                    }
                     continue
                 }
                 if (code !in 200..299) continue
@@ -472,7 +478,7 @@ object DiscoveryClient {
                 val gzBytes = connection.inputStream.use { it.readBytes() }
                 val items = parseGzipShard(gzBytes)
                 if (items.isNotEmpty()) {
-                    cacheFile?.writeBytes(gzBytes)
+                    cacheFile?.let { ShardStorage.save(it, gzBytes) }
                     connection.getHeaderField("ETag")?.let { etag ->
                         preferences.edit().putString(etagKey, etag).apply()
                     }
@@ -480,9 +486,12 @@ object DiscoveryClient {
                     if (accepted.isNotEmpty()) collected += accepted
                 }
             } catch (_: Exception) {
-                if (cacheFile?.exists() == true) {
-                    val items = runCatching { acceptForStage(parseGzipShard(cacheFile.readBytes()), stage) }.getOrDefault(emptyList())
-                    if (items.isNotEmpty()) collected += items
+                if (cacheFile != null) {
+                    val bytes = ShardStorage.readVerified(cacheFile)
+                    if (bytes != null) {
+                        val items = runCatching { acceptForStage(parseGzipShard(bytes), stage) }.getOrDefault(emptyList())
+                        if (items.isNotEmpty()) collected += items
+                    }
                 }
             } finally {
                 connection?.disconnect()

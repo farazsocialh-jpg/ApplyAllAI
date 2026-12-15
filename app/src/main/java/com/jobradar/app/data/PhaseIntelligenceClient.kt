@@ -81,6 +81,46 @@ object PhaseIntelligenceClient {
     private const val COVER_LETTER = "/api/v1/cover-letter/generate"
     private const val SOURCES = "/api/v1/sources/registry"
 
+    suspend fun sourceRegistry(
+        preferences: SharedPreferences,
+        allowHttp: Boolean,
+    ): PhaseOutcome<Int> = withContext(Dispatchers.IO) {
+        val token = CvImportClient.authToken(preferences)
+        if (token.isBlank()) return@withContext PhaseOutcome.Error("Not signed in.")
+        val base = CvImportClient.baseUrl(preferences)
+        val url = runCatching { URL(base + SOURCES) }.getOrNull() ?: return@withContext PhaseOutcome.Error("Invalid backend URL.")
+        if (!CvImportClient.isAllowedUrl(url, allowHttp)) return@withContext PhaseOutcome.Error("Backend URL not allowed.")
+        var connection: HttpURLConnection? = null
+        return@withContext try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 30_000
+                doInput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 phase")
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            if (code !in 200..299) PhaseOutcome.Error("Request failed (HTTP $code).")
+            else {
+                val o = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+                val count = o?.get("sources")?.jsonArray?.size
+                    ?: o?.get("count")?.jsonPrimitive?.content?.toIntOrNull()
+                    ?: 0
+                PhaseOutcome.Ok(count)
+            }
+        } catch (e: Exception) {
+            PhaseOutcome.Error(e.message ?: "Network error.")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
     suspend fun matchScore(
         preferences: SharedPreferences,
         profileSkills: Map<String, String>,
