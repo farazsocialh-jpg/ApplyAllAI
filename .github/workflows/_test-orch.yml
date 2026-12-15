@@ -3,6 +3,9 @@ name: Test Orch
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   discover:
     uses: ./.github/workflows/_reusable-disc.yml
