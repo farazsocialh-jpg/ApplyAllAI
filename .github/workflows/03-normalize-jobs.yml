@@ -1,48 +1,45 @@
-name: Verify ATS Boards
+name: "03 - Normalize Jobs"
 
 on:
   workflow_dispatch:
     inputs:
-      limit_per_ats:
-        description: 'Max boards to probe per ATS (0 = all)'
+      input_path:
+        description: 'Input raw jobs file'
         required: false
-        default: '0'
+        default: 'data/raw_jobs.jsonl'
         type: string
-  workflow_call:
-    inputs:
-      limit_per_ats:
-        description: 'Max boards to probe per ATS (0 = all)'
+      output_path:
+        description: 'Output normalized jobs file'
         required: false
-        default: '0'
+        default: 'data/normalized_jobs.jsonl'
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: verify-ats-boards
+  group: normalize-jobs
   cancel-in-progress: false
 
 jobs:
-  verify:
+  normalize:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install HTTP client
-        run: python -m pip install --quiet httpx
-      - name: Verify boards
-        run: python scripts/verify_boards.py
-      - name: Commit verified boards
+      - name: Normalize jobs
+        run: |
+          python scripts/fetch_sources.py --region global_snapshot --output "${{ inputs.output_path }}"
+      - name: Commit normalized jobs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/verified_boards.json
+          git add "${{ inputs.output_path }}"
           if git diff --cached --quiet; then
             echo "No changes."
           else
-            git commit -m "chore: refresh verified ATS boards"
+            git commit -m "chore: refresh normalized jobs"
             git push
           fi

@@ -1,19 +1,7 @@
-name: Coverage Report
+name: "05 - Coverage Report"
 
 on:
   workflow_dispatch:
-    inputs:
-      manifest_path:
-        description: 'Path to manifest.json (optional)'
-        required: false
-        default: ''
-        type: string
-      output_path:
-        description: 'Output report path'
-        required: false
-        default: 'data/coverage_report.json'
-        type: string
-  workflow_call:
     inputs:
       manifest_path:
         description: 'Path to manifest.json (optional)'

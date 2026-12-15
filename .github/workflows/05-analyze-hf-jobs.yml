@@ -1,8 +1,7 @@
-name: Analyze HF Jobs
+name: "05 - Analyze HF Jobs"
 
 on:
   workflow_dispatch:
-  workflow_call:
   schedule:
     - cron: '0 0 * * *'
 

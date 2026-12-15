@@ -1,4 +1,4 @@
-name: Upload Resume-NER Model to Hugging Face
+name: "03 - Upload Resume-NER Model"
 
 on:
   workflow_dispatch:
@@ -7,13 +7,6 @@ on:
         description: "Target Hugging Face model repo"
         required: true
         default: "Ferax12/applyallai-models"
-  workflow_call:
-    inputs:
-      hf_repo_id:
-        description: "Target Hugging Face model repo"
-        required: true
-        default: "Ferax12/applyallai-models"
-        type: string
 
 jobs:
   mirror-resume-ner:

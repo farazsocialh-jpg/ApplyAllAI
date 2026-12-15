@@ -1,50 +1,38 @@
-name: Normalize Jobs
+name: "04 - Deduplicate Jobs"
 
 on:
   workflow_dispatch:
     inputs:
       input_path:
-        description: 'Input raw jobs file'
-        required: false
-        default: 'data/raw_jobs.jsonl'
-        type: string
-      output_path:
-        description: 'Output normalized jobs file'
+        description: 'Input normalized jobs JSONL'
         required: false
         default: 'data/normalized_jobs.jsonl'
         type: string
-  workflow_call:
-    inputs:
-      input_path:
-        description: 'Input raw jobs file'
-        required: false
-        default: 'data/raw_jobs.jsonl'
-        type: string
       output_path:
-        description: 'Output normalized jobs file'
+        description: 'Output deduplicated jobs JSONL'
         required: false
-        default: 'data/normalized_jobs.jsonl'
+        default: 'data/deduplicated_jobs.jsonl'
         type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: normalize-jobs
+  group: deduplicate-jobs
   cancel-in-progress: false
 
 jobs:
-  normalize:
+  dedup:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Normalize jobs
+      - name: Deduplicate jobs
         run: |
-          python scripts/fetch_sources.py --region global_snapshot --output "${{ inputs.output_path }}"
-      - name: Commit normalized jobs
+          python scripts/deduplicate_jobs.py --input "${{ inputs.input_path }}" --output "${{ inputs.output_path }}"
+      - name: Commit deduplicated jobs
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -52,6 +40,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "No changes."
           else
-            git commit -m "chore: refresh normalized jobs"
+            git commit -m "chore: refresh deduplicated jobs"
             git push
           fi
