@@ -4,6 +4,5 @@ on:
   workflow_dispatch:
 
 jobs:
-  discover:
-    uses: ./.github/workflows/discover_boards.yml
-    secrets: inherit
+  hello:
+    uses: ./.github/workflows/_reusable-simple.yml
