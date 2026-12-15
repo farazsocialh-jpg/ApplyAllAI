@@ -5,5 +5,5 @@ on:
 
 jobs:
   discover:
-    uses: ./.github/workflows/discover_boards.yml
+    uses: ./.github/workflows/_reusable-disc.yml
     secrets: inherit
