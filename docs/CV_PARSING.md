@@ -100,7 +100,32 @@ domain confidence below 0.60 adds `domain_review` to the quality report.
   stage providers; they do not measure model accuracy on a physical device.
 - The Qwen3-0.6B Deep refinement is removed and is not part of the product.
 
-## 6. Benchmark
+## 6. Domain intelligence
+
+`:core` holds `CvSkillTaxonomy`. It is a list of canonical skill concepts with
+a career family, true synonyms and separate related concepts. Current coverage:
+
+- academic and research roles;
+- scientific research;
+- environmental sciences and chemistry, including FTIR, XRD, SEM-EDX, GC-MS,
+  HPLC, AAS, environmental remediation, wastewater treatment and biofuel
+  research;
+- healthcare and life sciences;
+- engineering;
+- finance and accounting;
+- business and management;
+- education and teaching;
+- laboratory and technical work;
+- IT, data and software;
+- skilled trades.
+
+`CvDomainConsensus` uses the same taxonomy and adds domain buckets for life
+sciences, laboratory work, business management, education and skilled trades.
+Related concepts stay in `SkillTerm.related`; they are never treated as the
+same skill. Reconciliation uses the taxonomy to collapse true synonyms and
+deduplicate skills across Fast and NER.
+
+## 7. Benchmark
 
 See `docs/CV_PARSING_BENCHMARK.md` for the labelled dataset, metric definitions
 and measured results.

@@ -26,12 +26,20 @@ object CvDomainConsensus {
 
     private val WEIGHTED_RULES: Map<JobDomain, List<Pair<Regex, Double>>> = mapOf(
         JobDomain.ACADEMIC_RESEARCH to listOf(
-            Regex("""(?i)\b(lecturer|professor|postdoc|research fellow|faculty|curriculum|supervised)\b""") to 3.0,
-            Regex("""(?i)\b(phd|m\.?phil|publications|citations|h-index|university|journal)\b""") to 1.5,
+            Regex("""(?i)\b(lecturer|professor|postdoc|postdoctoral|research fellow|faculty|principal investigator|curriculum|supervised|supervision)\b""") to 3.0,
+            Regex("""(?i)\b(phd|m\.?phil|publications|citations|h-index|university|journal|conference|peer review|dissertation|thesis|grant writing|research grant)\b""") to 1.8,
         ),
         JobDomain.ENVIRONMENTAL_HSE to listOf(
-            Regex("""(?i)\b(environmental chemist|wastewater|microplastic|remediation|ohsms|whmis|toxicology)\b""") to 3.5,
-            Regex("""(?i)\b(environmental|sustainability|climate|hse|biosafety|ftir|hplc|gc-ms|arcgis|chemistry)\b""") to 2.0,
+            Regex("""(?i)\b(environmental chemist|analytical chemist|wastewater|microplastic|remediation|biofuel|ohsms|whmis|toxicology|water quality|environmental monitoring)\b""") to 3.8,
+            Regex("""(?i)\b(environmental|sustainability|climate|hse|biosafety|ftir|xrd|sem-edx|gc-ms|hplc|aas|spectroscopy|arcgis|chemistry|effluent|biomass)\b""") to 2.2,
+        ),
+        JobDomain.LIFE_SCIENCES to listOf(
+            Regex("""(?i)\b(molecular biology|cell culture|pcr|genomics|genetics|microbiology|biotechnology|biochemistry|drug discovery|pharmacology|bioinformatics)\b""") to 3.2,
+            Regex("""(?i)\b(life sciences?|laboratory research|assay|protein|sequencing|biomarker)\b""") to 1.8,
+        ),
+        JobDomain.LAB_TECHNICAL to listOf(
+            Regex("""(?i)\b(laboratory technician|lab technician|laboratory analyst|lab analyst|sample preparation|calibration|lims|glp|iso 17025|titration|laboratory safety)\b""") to 3.4,
+            Regex("""(?i)\b(laboratory|lab|quality control|qc|instrumentation|analytical techniques)\b""") to 1.8,
         ),
         JobDomain.DATA_BI to listOf(
             Regex("""(?i)\b(data analyst|business intelligence|bi engineer|power bi|tableau|snowflake|bigquery)\b""") to 3.0,
@@ -42,16 +50,28 @@ object CvDomainConsensus {
             Regex("""(?i)\b(kotlin|java|typescript|react|kubernetes|docker|microservices|aws|gcp)\b""") to 1.8,
         ),
         JobDomain.ENGINEERING_INDUSTRIAL to listOf(
-            Regex("""(?i)\b(mechanical engineer|electrical engineer|civil engineer|process engineer)\b""") to 3.0,
-            Regex("""(?i)\b(autocad|solidworks|plc|scada|manufacturing|qa/qc)\b""") to 1.8,
+            Regex("""(?i)\b(mechanical engineer|electrical engineer|civil engineer|process engineer|project engineer|design engineer)\b""") to 3.2,
+            Regex("""(?i)\b(autocad|solidworks|plc|scada|manufacturing|qa/qc|finite element|lean manufacturing|six sigma)\b""") to 1.9,
         ),
         JobDomain.HEALTHCARE_CLINICAL to listOf(
-            Regex("""(?i)\b(physician|mbbs|registered nurse|pharmacist|radiologist|clinician)\b""") to 3.0,
-            Regex("""(?i)\b(patient care|clinical|hospital|diagnosis|triage)\b""") to 1.8,
+            Regex("""(?i)\b(physician|mbbs|registered nurse|pharmacist|radiologist|clinician|surgeon|dentist|physiotherapist|midwife)\b""") to 3.4,
+            Regex("""(?i)\b(patient care|clinical|hospital|diagnosis|triage|electronic health records|ehr|emr)\b""") to 2.0,
         ),
         JobDomain.FINANCE_ACCOUNTING to listOf(
-            Regex("""(?i)\b(chartered accountant|acca|cpa|cfa|financial analyst|auditor)\b""") to 3.0,
-            Regex("""(?i)\b(ifrs|taxation|audit|bookkeeping|financial modeling)\b""") to 1.8,
+            Regex("""(?i)\b(chartered accountant|acca|cpa|cfa|financial analyst|auditor|finance manager|accountant)\b""") to 3.2,
+            Regex("""(?i)\b(ifrs|gaap|taxation|audit|bookkeeping|financial model(l)?ing|financial reporting|accounts payable|accounts receivable|payroll)\b""") to 2.0,
+        ),
+        JobDomain.BUSINESS_MANAGEMENT to listOf(
+            Regex("""(?i)\b(project manager|programme manager|program manager|operations manager|business manager|general manager|management consultant|strategy manager)\b""") to 3.2,
+            Regex("""(?i)\b(project management|pmp|stakeholder management|budget management|p&l|business strategy|supply chain|procurement|change management)\b""") to 2.0,
+        ),
+        JobDomain.EDUCATION_TEACHING to listOf(
+            Regex("""(?i)\b(teacher|tutor|instructor|school principal|head of department|education specialist|curriculum developer)\b""") to 3.2,
+            Regex("""(?i)\b(teaching|curriculum development|pedagogy|lesson planning|classroom|student assessment|assessment design)\b""") to 2.0,
+        ),
+        JobDomain.SKILLED_TRADES to listOf(
+            Regex("""(?i)\b(electrician|plumber|welder|hvac technician|cnc operator|machinist|fitter|pipefitter|carpenter|maintenance technician)\b""") to 3.4,
+            Regex("""(?i)\b(hvac|welding|cnc machining|electrical wiring|plumbing|preventive maintenance|mechanical fitting|blueprint reading)\b""") to 2.2,
         ),
         JobDomain.SALES_MARKETING to listOf(
             Regex("""(?i)\b(account executive|business development|sales manager|growth marketing)\b""") to 3.0,
@@ -149,25 +169,39 @@ object CvDomainConsensus {
 
     private fun scoreChunks(source: String, chunks: List<Pair<String, Double>>): DomainOpinion {
         val rawScores = mutableMapOf<JobDomain, Double>()
-        val hitsMap = mutableMapOf<JobDomain, Int>()
+        val regexHits = mutableMapOf<JobDomain, MutableSet<String>>()
+        val taxonomyHits = mutableMapOf<JobDomain, MutableSet<String>>()
 
         for ((domain, rules) in WEIGHTED_RULES) {
-            var total = 0.0
-            val uniqueHits = mutableSetOf<String>()
             for ((chunkText, chunkWeight) in chunks) {
                 if (chunkText.isBlank()) continue
                 for ((regex, ruleWeight) in rules) {
                     val matches = regex.findAll(chunkText).map { it.value.lowercase() }.distinct().toList()
                     if (matches.isNotEmpty()) {
-                        uniqueHits += matches
-                        total += matches.size * ruleWeight * chunkWeight
+                        regexHits.getOrPut(domain) { mutableSetOf() } += matches
+                        rawScores[domain] = (rawScores[domain] ?: 0.0) + matches.size * ruleWeight * chunkWeight
                     }
                 }
             }
-            if (total > 0.0) {
-                rawScores[domain] = total
-                hitsMap[domain] = uniqueHits.size
+        }
+
+        // The shared taxonomy keeps non-IT families visible even when a CV uses
+        // abbreviations or synonyms that the regex rules do not name.
+        for ((chunkText, chunkWeight) in chunks) {
+            if (chunkText.isBlank()) continue
+            for (concept in CvSkillTaxonomy.conceptsIn(chunkText)) {
+                val domain = domainForFamily(concept.family) ?: continue
+                taxonomyHits.getOrPut(domain) { mutableSetOf() } += concept.canonical.lowercase()
+                rawScores[domain] = (rawScores[domain] ?: 0.0) + 1.25 * chunkWeight
             }
+        }
+
+        val hitsMap = mutableMapOf<JobDomain, Int>()
+        val allDomains = rawScores.keys.toSet()
+        for (domain in allDomains) {
+            val regexCount = regexHits[domain].orEmpty().size
+            val taxonomyCount = taxonomyHits[domain].orEmpty().size
+            hitsMap[domain] = regexCount + taxonomyCount
         }
 
         val maxScore = rawScores.values.maxOrNull()?.takeIf { it > 0.0 } ?: 1.0
@@ -176,5 +210,19 @@ object CvDomainConsensus {
             .sortedByDescending { it.second }
 
         return DomainOpinion(source = source, rankedDomains = normalized, evidenceHits = hitsMap)
+    }
+
+    private fun domainForFamily(family: CareerFamily): JobDomain? = when (family) {
+        CareerFamily.ACADEMIC, CareerFamily.SCIENCE -> JobDomain.ACADEMIC_RESEARCH
+        CareerFamily.ENVIRONMENTAL_CHEMISTRY -> JobDomain.ENVIRONMENTAL_HSE
+        CareerFamily.HEALTHCARE_LIFE_SCIENCES -> JobDomain.HEALTHCARE_CLINICAL
+        CareerFamily.ENGINEERING -> JobDomain.ENGINEERING_INDUSTRIAL
+        CareerFamily.FINANCE_ACCOUNTING -> JobDomain.FINANCE_ACCOUNTING
+        CareerFamily.BUSINESS_MANAGEMENT -> JobDomain.BUSINESS_MANAGEMENT
+        CareerFamily.EDUCATION_TEACHING -> JobDomain.EDUCATION_TEACHING
+        CareerFamily.LAB_TECHNICAL -> JobDomain.LAB_TECHNICAL
+        CareerFamily.SKILLED_TRADES -> JobDomain.SKILLED_TRADES
+        // IT and data skills are already separated by the weighted rules.
+        CareerFamily.IT_DATA_SOFTWARE, CareerFamily.OTHER -> null
     }
 }
