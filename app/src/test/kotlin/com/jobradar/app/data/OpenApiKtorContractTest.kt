@@ -17,6 +17,7 @@ class OpenApiKtorContractTest {
         "GET /api/v1/radar/feed",
         "POST /api/v1/discovery/scan",
         "POST /api/v1/profiles/import",
+        "POST /api/v1/cv/parse",
         "POST /api/v1/billing/verify-play",
     )
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
+import os
 import re
 import socket
 import threading
@@ -195,6 +197,105 @@ class IdempotencyStore:
             self._inflight.discard(key)
 
 
+class RedisIdempotencyStore:
+    """Idempotency store shared by every worker through Redis.
+
+    Falls back to the in-process :class:`IdempotencyStore` when Redis is not
+    configured, which is correct for a single worker.  ``reserve`` claims the
+    key atomically (``SET NX``) so two workers cannot replay the same request.
+    """
+
+    INFLIGHT = "__INFLIGHT__"
+
+    def __init__(self, client: Any | None = None, ttl_seconds: int = 24 * 3600) -> None:
+        self._client = client
+        self._ttl = ttl_seconds
+        self._local = IdempotencyStore(ttl_seconds=float(ttl_seconds))
+        self.degraded = False
+
+    @property
+    def backend(self) -> str:
+        """`redis` only while shared storage is actually usable."""
+        return "redis" if self._client is not None and not self.degraded else "memory"
+
+    def _mark_degraded(self) -> None:
+        self.degraded = True
+        self._client = None
+
+    @staticmethod
+    def _rkey(scope: str, idempotency_key: str) -> str:
+        scope_key, key = IdempotencyStore.key(scope, idempotency_key)
+        return f"idem:{scope_key}:{key}"
+
+    def get(self, scope: str, idempotency_key: str) -> IdempotencyRecord | None:
+        if self._client is None:
+            return self._local.get(scope, idempotency_key)
+        try:
+            raw = self._client.get(self._rkey(scope, idempotency_key))
+        except Exception:  # noqa: BLE001 - outage falls back to per-process state
+            self._mark_degraded()
+            return self._local.get(scope, idempotency_key)
+        if not raw or raw == self.INFLIGHT:
+            return None
+        data = json.loads(raw)
+        return IdempotencyRecord(
+            etag=data["etag"],
+            status_code=int(data["status_code"]),
+            body=data["body"],
+        )
+
+    def reserve(self, scope: str, idempotency_key: str) -> bool:
+        if self._client is None:
+            return self._local.reserve(scope, idempotency_key)
+        try:
+            return bool(
+                self._client.set(self._rkey(scope, idempotency_key), self.INFLIGHT, nx=True, ex=60)
+            )
+        except Exception:  # noqa: BLE001
+            self._mark_degraded()
+            return self._local.reserve(scope, idempotency_key)
+
+    def put(
+        self,
+        scope: str,
+        idempotency_key: str,
+        *,
+        etag: str,
+        status_code: int,
+        body: Any,
+    ) -> IdempotencyRecord:
+        if self._client is None:
+            return self._local.put(
+                scope, idempotency_key, etag=etag, status_code=status_code, body=body
+            )
+        payload = json.dumps({"etag": etag, "status_code": status_code, "body": body})
+        try:
+            self._client.set(self._rkey(scope, idempotency_key), payload, ex=self._ttl)
+        except Exception:  # noqa: BLE001
+            self._mark_degraded()
+            return self._local.put(
+                scope, idempotency_key, etag=etag, status_code=status_code, body=body
+            )
+        return IdempotencyRecord(etag=etag, status_code=status_code, body=body)
+
+    def release(self, scope: str, idempotency_key: str) -> None:
+        if self._client is None:
+            self._local.release(scope, idempotency_key)
+            return
+        rkey = self._rkey(scope, idempotency_key)
+        try:
+            if self._client.get(rkey) == self.INFLIGHT:
+                self._client.delete(rkey)
+        except Exception:  # noqa: BLE001
+            self._mark_degraded()
+            self._local.release(scope, idempotency_key)
+
+
+def build_idempotency_store() -> RedisIdempotencyStore:
+    """Idempotency store backed by Redis when ``REDIS_URL`` is set."""
+    return RedisIdempotencyStore(_redis_from_env())
+
+
 # ---------------------------------------------------------------------------
 # In-memory sliding-window rate limiter
 # ---------------------------------------------------------------------------
@@ -229,6 +330,112 @@ class SlidingWindowRateLimiter:
     def reset(self) -> None:
         with self._lock:
             self._events.clear()
+
+
+def _redis_from_env() -> Any | None:
+    """A Redis client when ``REDIS_URL`` is set and importable, else None."""
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return None
+    try:
+        import redis  # type: ignore[import-not-found]  # lazy, optional
+
+        return redis.Redis.from_url(url, decode_responses=True)
+    except Exception:  # noqa: BLE001 - Redis is optional
+        return None
+
+
+class RedisSlidingWindowRateLimiter:
+    """Per-key fixed-window limiter shared by every worker through Redis.
+
+    ``check`` keeps the ``(allowed, retry_after_seconds)`` contract of
+    :class:`SlidingWindowRateLimiter`.  Each window is its own key, so no
+    cleanup step is needed.  When Redis is unset, unreachable or errors the
+    call falls back to the in-process limiter (correct for a single worker).
+    """
+
+    def __init__(self, client: Any | None = None) -> None:
+        self._client = client
+        self._local = SlidingWindowRateLimiter()
+        self.degraded = False
+
+    @property
+    def backend(self) -> str:
+        return "redis" if self._client is not None and not self.degraded else "memory"
+
+    def check(self, key: str, *, limit: int, window_seconds: float) -> tuple[bool, float]:
+        if limit <= 0:
+            return True, 0.0
+        if self._client is None:
+            return self._local.check(key, limit=limit, window_seconds=window_seconds)
+        try:
+            window = max(1, int(window_seconds))
+            now = time.time()
+            index = int(now // window)
+            bucket = f"rl:{key}:{index}"
+            count = int(self._client.incr(bucket))
+            if count == 1:
+                self._client.expire(bucket, window + 1)
+            if count <= limit:
+                return True, 0.0
+            return False, max(0.0, (index + 1) * window - now)
+        except Exception:  # noqa: BLE001 - never fail open on a Redis hiccup
+            self.degraded = True
+            return self._local.check(key, limit=limit, window_seconds=window_seconds)
+
+    def reset(self) -> None:
+        self._local.reset()
+
+
+def build_rate_limiter() -> RedisSlidingWindowRateLimiter:
+    """Limiter backed by Redis when ``REDIS_URL`` is set."""
+    return RedisSlidingWindowRateLimiter(_redis_from_env())
+
+
+class SharedKeyValue:
+    """Small JSON key/value store on Redis with an in-process fallback.
+
+    Replaces per-process dicts (profile ETags, deletion progress) so every
+    worker sees the same value.  A Redis error degrades to the local dict
+    instead of failing the request.
+    """
+
+    def __init__(self, prefix: str, client: Any | None = None) -> None:
+        self._prefix = prefix
+        self._client = client
+        self._local: dict[str, str] = {}
+
+    def get(self, key: str) -> Any | None:
+        storage_key = self._prefix + key
+        raw: str | None = None
+        if self._client is not None:
+            try:
+                raw = self._client.get(storage_key)
+            except Exception:  # noqa: BLE001 - fall back to local state
+                raw = None
+        if raw is None:
+            raw = self._local.get(storage_key)
+        if raw is None:
+            return None
+        try:
+            return json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+
+    def set(self, key: str, value: Any) -> None:
+        storage_key = self._prefix + key
+        raw = json.dumps(value)
+        self._local[storage_key] = raw
+        if self._client is not None:
+            try:
+                self._client.set(storage_key, raw)
+            except Exception:  # noqa: BLE001 - local copy still answers
+                pass
+
+
+def build_shared_kv(prefix: str) -> SharedKeyValue:
+    """Shared store backed by Redis when ``REDIS_URL`` is set."""
+    return SharedKeyValue(prefix, _redis_from_env())
 
 
 # ---------------------------------------------------------------------------

@@ -45,20 +45,31 @@ import com.jobradar.core.intel.SkillRoiResult
 import com.jobradar.core.warroom.ApplicationStage
 
 @Composable
-fun IntelScreen(state: RadarUiState, vm: RadarViewModel) {
+fun IntelScreen(
+    state: RadarUiState,
+    vm: RadarViewModel,
+    /** True when a parent screen already scrolls and pads this content. */
+    embedded: Boolean = false,
+) {
     val salaries = state.feed.mapNotNull { it.listing.salaryMax ?: it.listing.salaryMin }
     val quantiles = IntelEngine.quantiles(salaries)
     val funnel = funnelCounts(state)
     var candidateSkill by remember { mutableStateOf("") }
     var roi by remember { mutableStateOf<SkillRoiResult?>(null) }
 
-    Column(
+    val containerModifier = if (embedded) {
+        Modifier.fillMaxWidth()
+    } else {
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(16.dp)
+    }
+
+    Column(
+        containerModifier,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(

@@ -397,6 +397,43 @@ def _passes_query_and_role_gate(job, query, wanted_roles, mode="matched"):
     return True
 
 
+def seniority_label(title: str) -> str:
+    """Display label for the seniority implied by a job title (or 'Unspecified').
+
+    Mirrors ``com.jobradar.app.data.seniorityLabel`` in the Android client.
+    """
+    lower = (title or "").lower()
+    options = [
+        ("intern", "Intern"),
+        ("graduate", "Graduate"),
+        ("junior", "Junior"),
+        ("mid", "Mid"),
+        ("intermediate", "Mid"),
+        ("senior", "Senior"),
+        ("staff", "Staff"),
+        ("lead", "Lead"),
+        ("principal", "Principal"),
+        ("head", "Head"),
+        ("director", "Director"),
+        ("chief", "Chief"),
+        ("vp", "VP"),
+    ]
+    ranks = {
+        "intern": 0, "graduate": 1, "junior": 1, "mid": 2, "intermediate": 2,
+        "senior": 3, "staff": 4, "lead": 4, "principal": 5, "head": 6,
+        "director": 6, "chief": 7, "vp": 7,
+    }
+    best_label = "Unspecified"
+    best_rank = -1
+    for word, label in options:
+        if re.search(r"\b" + re.escape(word) + r"\b", lower):
+            rank = ranks.get(word, 0)
+            if rank > best_rank:
+                best_rank = rank
+                best_label = label
+    return best_label
+
+
 def rank_search_results(
     *,
     query: str,
@@ -405,12 +442,16 @@ def rank_search_results(
     jobs: Sequence[Mapping[str, Any]],
     work_modes: Sequence[str] = (),
     employment_types: Sequence[str] = (),
+    remote_scopes: Sequence[str] = (),
+    seniorities: Sequence[str] = (),
+    posted_within_days: int = 0,
     country: str | None = None,
     city: str | None = None,
     location: str | None = None,
     closing_soon: bool = False,
     now: Any | None = None,
     limit: int | None = None,
+    mode: str = "matched",
 ) -> list[dict[str, Any]]:
     """Rank catalog jobs with the hybrid search score used by ``/jobs/search``.
 
@@ -424,6 +465,14 @@ def rank_search_results(
     current = now or datetime.now(timezone.utc)
     wanted_modes = {str(mode).lower() for mode in work_modes if str(mode).strip()}
     wanted_types = {str(emp).lower() for emp in employment_types if str(emp).strip()}
+    wanted_remote_scopes = {str(s).strip().upper() for s in remote_scopes if str(s).strip()}
+    wanted_seniorities = {str(s).strip() for s in seniorities if str(s).strip()}
+    try:
+        posted_days = int(posted_within_days or 0)
+    except (TypeError, ValueError):
+        posted_days = 0
+    if posted_days < 0:
+        posted_days = 0
     wanted_country = (country or "").strip().upper()
     wanted_city = (city or "").strip().lower()
     location_terms = [term for term in tokenize(location or "") if len(term) > 1]
@@ -444,17 +493,105 @@ def rank_search_results(
             continue
         if wanted_types and employment_type not in wanted_types and employment_type != "unknown":
             continue
-        if wanted_country and job_country and job_country != wanted_country:
-            continue
+        if wanted_remote_scopes:
+            from .. import contracts as _contracts
+            from . import remote_scope as _remote_scope
+
+            supplied_scope = str(job.get("remote_scope") or "").strip().upper()
+            if supplied_scope:
+                job_scope = _contracts.remote_scope(supplied_scope).value
+            else:
+                reach = _remote_scope.remote_scope_from_text(
+                    location_text=str(job.get("location_text") or ""),
+                    description=str(job.get("description") or ""),
+                    work_mode=str(job.get("work_mode") or ""),
+                    remote=bool(job.get("remote")) or str(job.get("work_mode") or "").lower() == "remote",
+                )
+                job_scope = reach["scope"]
+            if job_scope not in wanted_remote_scopes:
+                continue
+        if wanted_seniorities:
+            if seniority_label(str(job.get("title") or "")) not in wanted_seniorities:
+                continue
+        if posted_days > 0:
+            hours_ago = 24.0
+            posted_at_val = job.get("posted_at")
+            if isinstance(posted_at_val, str):
+                try:
+                    dt = datetime.fromisoformat(posted_at_val.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    hours_ago = max(0.0, (current - dt).total_seconds() / 3600.0)
+                except ValueError:
+                    hours_ago = 24.0
+            elif isinstance(posted_at_val, datetime):
+                dt = posted_at_val
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                hours_ago = max(0.0, (current - dt).total_seconds() / 3600.0)
+            if hours_ago > posted_days * 24:
+                continue
+        if wanted_country:
+            from . import remote_scope
+            from .job_index import country_name_for
+
+            wanted_cname = country_name_for(wanted_country).strip().lower()
+            job_cname = str(job.get("country_name") or "").strip().lower()
+            job_loc_low = str(job.get("location_text") or "").lower()
+            is_global_remote = job_country in {"", "GLOBAL_REMOTE", "WORLDWIDE"}
+            if job_country and not is_global_remote:
+                if job_country != wanted_country:
+                    continue
+            else:
+                # A remote row with no country can still cover the filter:
+                # "Worldwide" covers every country, an explicit region or
+                # country list covers only its members. Unknown reach stays
+                # visible as unknown only when no country filter applies.
+                supplied_scope = str(job.get("remote_scope") or "").strip().upper()
+                if supplied_scope in {"WORLDWIDE", "REGION", "COUNTRY"}:
+                    reach_scope = supplied_scope
+                    reach_countries = job.get("remote_countries") or []
+                else:
+                    reach = remote_scope.remote_scope_from_text(
+                        location_text=str(job.get("location_text") or ""),
+                        description=str(job.get("description") or ""),
+                        work_mode=str(job.get("work_mode") or ""),
+                        remote=bool(job.get("remote")) or work_mode == "remote",
+                    )
+                    reach_scope = reach["scope"]
+                    reach_countries = reach["countries"]
+                covered = remote_scope.covers_country(
+                    reach_scope, reach_countries, wanted_country
+                )
+                if covered is True:
+                    pass
+                elif covered is False:
+                    continue
+                elif not (wanted_cname and (job_cname == wanted_cname or wanted_cname in job_loc_low)):
+                    continue
         job_city = str(job.get("city_name") or "").strip().lower()
         job_location_text = str(job.get("location_text") or "").lower()
-        if wanted_city:
+        if wanted_city and mode != "matched":
             # Strict city filter when the user picked one; remote rows stay
             # visible only when the location text names the same city.
+            # Matched mode keeps nearby and remote rows visible for ranking.
             if job_city:
                 if job_city != wanted_city:
                     continue
             elif wanted_city not in job_location_text:
+                continue
+        # Expired postings never belong in results, even without a filter.
+        closing_raw = job.get("closing_at") or job.get("expires_at")
+        closing_dt = closing_raw
+        if isinstance(closing_raw, str) and closing_raw.strip():
+            try:
+                closing_dt = datetime.fromisoformat(closing_raw.replace("Z", "+00:00"))
+            except ValueError:
+                closing_dt = None
+        if isinstance(closing_dt, datetime):
+            if closing_dt.tzinfo is None:
+                closing_dt = closing_dt.replace(tzinfo=timezone.utc)
+            if (closing_dt - current).total_seconds() < 0:
                 continue
         if closing_soon:
             closing = job.get("closing_at") or job.get("expires_at")
@@ -515,6 +652,10 @@ def rank_search_results(
             meta += 0.25
         if wanted_country and str(job.get("country") or "").upper() == wanted_country:
             meta += 0.25
+        if wanted_city and (
+            job_city == wanted_city or wanted_city in job_location_text
+        ):
+            meta += 0.25
         meta = min(meta, 1.0)
 
         recency = 0.0
@@ -569,7 +710,11 @@ def rank_search_results(
 
     results.sort(key=lambda item: (-item["match_score"], str(item["id"])))
     if (query or "").strip() or wanted_roles:
-        results = [r for r in results if (r.get("match_score") or 0) / 100.0 >= 0.18]
+        filtered = [r for r in results if (r.get("match_score") or 0) / 100.0 >= 0.18]
+        # Never return an empty feed solely because of the score cutoff: fall
+        # back to the top-scored candidates instead.
+        if filtered:
+            results = filtered
     return results[:limit] if limit else results
 
 

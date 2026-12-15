@@ -31,14 +31,84 @@ class MatchScoringTest {
 
     @Test
     fun `multiple blockers are named in the blocked badge`() {
-        val gates = HardGates(visaRequirementMet = false, languageRequirementMet = false)
+        val gates = HardGates(
+            eligibilityMet = false,
+            eligibilityBlockers = listOf("sponsorship_not_provided"),
+            languageRequirementMet = false,
+        )
         val result = MatchScorer.score(gates, signals())
         assertFalse(result.eligible)
         assertEquals(
-            "Blocked: Work authorisation / visa requirement not met, Language requirement not met",
+            "Blocked: No visa sponsorship, Language requirement not met",
             result.blockedBadge,
         )
         assertTrue(result.score > 0.0)
+    }
+
+    @Test
+    fun `eligibility badge shows the backend reason code`() {
+        val gates = HardGates(
+            eligibilityMet = false,
+            eligibilityBlockers = listOf("existing_work_authorisation_required"),
+        )
+        val result = MatchScorer.score(gates, signals())
+        assertEquals(
+            listOf("Existing work authorisation required"),
+            result.blockers,
+        )
+        assertEquals("Blocked: Existing work authorisation required", result.blockedBadge)
+    }
+
+    @Test
+    fun `eligibility badge joins several reason codes without duplicates`() {
+        val gates = HardGates(
+            eligibilityMet = false,
+            eligibilityBlockers = listOf(
+                "sponsorship_not_provided",
+                "location_not_authorised",
+                "sponsorship_not_provided",
+            ),
+        )
+        assertEquals(
+            listOf("No visa sponsorship, Location not authorised for you"),
+            MatchScorer.score(gates, signals()).blockers,
+        )
+    }
+
+    @Test
+    fun `eligibility badge does not claim work authorisation when the reason differs`() {
+        val gates = HardGates(
+            eligibilityMet = false,
+            eligibilityBlockers = listOf("below_salary_floor"),
+        )
+        val badge = MatchScorer.score(gates, signals()).blockedBadge
+        assertEquals("Blocked: Salary below your floor", badge)
+        assertFalse("badge must not mention work authorisation", badge!!.contains("authorisation"))
+    }
+
+    @Test
+    fun `eligibility badge falls back when no reason code is stored`() {
+        val result = MatchScorer.score(HardGates(eligibilityMet = false), signals())
+        assertEquals(listOf("Eligibility rule not met"), result.blockers)
+    }
+
+    @Test
+    fun `unknown reason code is shown readably and exclusion keeps its text`() {
+        assertEquals("New rule", eligibilityReasonText("new_rule"))
+        assertEquals("Excluded: php", eligibilityReasonText("excluded:php"))
+        assertEquals("No visa sponsorship", eligibilityReasonText("SPONSORSHIP_NOT_PROVIDED"))
+    }
+
+    @Test
+    fun `unclear eligibility is not blocked`() {
+        val gates = HardGates(
+            eligibilityMet = true,
+            eligibilityBlockers = listOf("work_authorisation_unknown"),
+        )
+        val result = MatchScorer.score(gates, signals())
+        assertTrue(result.eligible)
+        assertTrue(result.blockers.isEmpty())
+        assertEquals(null, result.blockedBadge)
     }
 
     @Test

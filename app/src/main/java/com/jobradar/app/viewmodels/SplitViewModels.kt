@@ -62,6 +62,7 @@ interface RadarHost {
     fun refreshFeedPublic(current: com.jobradar.app.RadarUiState): com.jobradar.app.RadarUiState
     fun refreshLiveFeedPublic()
     fun checkFirstMoverAlertsPublic()
+    fun renderCvPreviewPublic(templateId: String)
     fun transitionApplication(applicationId: String, nextStage: com.jobradar.core.warroom.ApplicationStage, note: String?)
 }
 
@@ -115,6 +116,24 @@ class RadarFeedViewModel(
         it.copy(personas = updated)
     }
 
+    fun setSalaryCurrency(currency: String) = update {
+        val updated = it.personas.map { p ->
+            if (p.id == it.activePersonaId) p.copy(salaryCurrency = currency.trim().ifBlank { null }) else p
+        }
+        it.copy(personas = updated)
+    }
+
+    fun setPreferredCountries(countries: List<String>) = update {
+        val cleaned = countries
+            .map { it.trim().uppercase() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val updated = it.personas.map { p ->
+            if (p.id == it.activePersonaId) p.copy(preferredCountries = cleaned) else p
+        }
+        it.copy(personas = updated)
+    }
+
     // The debounced refresh lives in RadarViewModel; keep the reset here.
     fun setSearch(query: String) = update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
 
@@ -160,7 +179,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.DISMISS, id, reason)
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -177,7 +196,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.UNDO_DISMISS, undo.jobId, undo.reason)
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -193,7 +212,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.REPORT, id, reason)
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -275,7 +294,7 @@ class RadarFeedViewModel(
                 o.triggerFollowUpNudgeNotificationPublic()
             }
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -321,7 +340,7 @@ class RadarFeedViewModel(
             o.outbox.append(com.jobradar.app.data.OutboxTypes.BROKEN_LINK, jobId, "Broken link")
             o.scheduleOutboxSyncPublic()
             val pending = o.outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
         }
     }
 
@@ -333,8 +352,8 @@ class RadarFeedViewModel(
             return
         }
         val listing = com.jobradar.app.data.Listing(
-            id = "pasted-${trimmed.hashCode()}",
-            title = "Pasted role",
+            id = "url-${trimmed.hashCode()}",
+            title = "Saved Job Link",
             employer = "Pasted URL",
             location = "Unknown",
             remote = false,
@@ -354,15 +373,28 @@ class RadarFeedViewModel(
                 evidence = listOf("User pasted URL (Tier 3)"),
             ),
         )
+        // Keep the link even when the backend is asleep: the stub goes into Room
+        // so the pasted URL survives a cold restart and a later scrape.
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { o.store.saveCachedListings(listOf(listing)) } }
+        }
         update {
             val merged = (listOf(listing) + it.liveListings).distinctBy { l -> l.id }
-            o.refreshFeedPublic(it.copy(liveListings = merged, message = "Added pasted job URL to Radar"))
+            o.refreshFeedPublic(
+                it.copy(
+                    liveListings = merged,
+                    message = "Saved link locally (backend offline for full scrape)",
+                ),
+            )
         }
     }
 }
 
 class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarScreenViewModel(shared, host) {
-    fun selectTemplate(templateId: String) = update { it.copy(selectedTemplate = templateId) }
+    fun selectTemplate(templateId: String) {
+        update { it.copy(selectedTemplate = templateId) }
+        host?.renderCvPreviewPublic(templateId)
+    }
 
     fun startFix(issueId: String) = update {
         val card = it.fixStates[issueId] ?: com.jobradar.app.data.FixCardState()
@@ -519,6 +551,7 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
                 message = "Accepted · ${proposal.changeSummary}",
             )
         }
+        host?.renderCvPreviewPublic(state.selectedTemplate)
         val parentVersionId = current.masterVersionId ?: current.currentVersionId
         val bulletIndex = issue.bulletIndex
         val proposedText = proposal.text
@@ -1638,7 +1671,10 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
 
     fun setTheme(theme: com.jobradar.app.ThemeChoice) {
         val o = host ?: return
-        o.preferences.edit().putBoolean("oled", theme == com.jobradar.app.ThemeChoice.OLED_DARK).apply()
+        o.preferences.edit()
+            .putBoolean("oled", theme == com.jobradar.app.ThemeChoice.OLED_DARK)
+            .putString("theme_choice", theme.name)
+            .apply()
         update { it.copy(theme = theme) }
     }
 
@@ -1691,7 +1727,12 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
     fun setApiAuthToken(token: String) {
         val o = host ?: return
         val clean = token.trim()
-        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, clean).apply()
+        val stored = runCatching { com.jobradar.app.data.AuthTokenCrypto.encrypt(clean) }.getOrNull()
+        if (clean.isNotBlank() && stored == null) {
+            update { it.copy(message = "Could not store the token securely on this device") }
+            return
+        }
+        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, stored.orEmpty()).apply()
         update {
             it.copy(
                 apiAuthToken = clean,
@@ -1709,7 +1750,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, true, email, password, fullName, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Account created") }
+                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Account created", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
                     o.refreshLiveFeedPublic()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
@@ -1725,7 +1766,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, false, email, password, "", allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Signed in") }
+                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Signed in", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
                     o.refreshLiveFeedPublic()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
@@ -1739,6 +1780,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             .remove(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY)
             .remove(com.jobradar.app.data.AuthClient.REFRESH_TOKEN_PREFS_KEY)
             .apply()
+        runCatching { com.jobradar.app.data.AuthTokenCrypto.delete(o.getApplication()) }
         update { it.copy(apiAuthToken = "", authLoading = false, message = "Signed out") }
         o.refreshLiveFeedPublic()
     }
@@ -1775,7 +1817,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             when (val result = com.jobradar.app.data.AuthClient.google(o.preferences, idToken, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
                     o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google") }
+                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
                     o.refreshLiveFeedPublic()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = result.error) }

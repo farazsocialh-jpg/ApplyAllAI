@@ -15,22 +15,25 @@ adds live multi-engine discovery.
 - **3-step onboarding** — (1) add your CV, (2) quick review of everything that
   was extracted with a CV score and feedback, (3) job preferences. Every field
   is user-editable before the Master Profile is frozen.
-- **On-device 3-pass CV parser** — pass 1 extracts layout with
+- **One automatic on-device CV pipeline** — layout extraction with
   PDFBox-Android (`LayoutCvExtractor`, reading `yDirAdj`/`xDirAdj` so pages are
   never upside down and only genuine two-column layouts are reordered), DOCX
   through its OOXML `word/document.xml`, and scanned PDFs through `PdfRenderer`
-  plus ML Kit text recognition. Pass 2 runs a layout parse and a deterministic
-  ATS pattern parse in parallel and audits the merge. Pass 3 reparses only the
-  sections the audit flagged (truncated bullets, missing employer or dates,
-  mangled education years, mixed certifications/achievements).
+  plus ML Kit text recognition. Every upload and pasted CV then runs Fast
+  parsing, on-device NER analysis and profile reconciliation in order. There
+  are no parser modes to choose. A missing or failed NER stage is reported as
+  degraded, not as a verified profile.
 - **3-tab UI** — `Jobs` (search, filter chips, compact list or focus deck),
   `Tailor CV` (CV Lab, Fix Queue, templates, PDF export), and `Tracker`
   (War Room pipeline, follow-ups, outreach, offers). A `Tools` sheet in the
   Tracker opens exports, appearance and data controls.
 - **Multi-engine job discovery (`backend/`)** — direct ATS boards, Schema.org
-  JSON-LD on career pages, public feeds (Remotive, Arbeitnow), JobSpy scrapers,
-  and an optional paid API used only to fill gaps. The Android app falls back to
-  the public feeds and to pasted job links when the backend is unreachable.
+  JSON-LD on career pages, free public/national feeds (Remotive, Arbeitnow and
+  others), best-effort board connectors, and the free Hugging Face catalog.
+  Paid third-party job APIs (JSearch, SerpAPI, Jooble, Adzuna, Reed) are
+  disabled for zero-paid-API compliance; see `docs/ZERO_PAID_COMPLIANCE.md`.
+  The Android app falls back to free public feeds and pasted job links when the
+  backend is unreachable.
 - **Trust and ranking** — hard eligibility gates, trust dimensions, calibrated
   match scoring, MinHash duplicate collapsing.
 - **Local-first persistence** — Room encrypted with SQLCipher; the passphrase is
@@ -116,8 +119,10 @@ python3 -m pytest -q
 
 ## Remaining production items
 
-1. Server-side scheduling and rate limits for the discovery engines.
-2. Tenant authentication and Postgres row-level security for the hosted API.
+1. Server-side scheduling and rate limits for the discovery engines (client
+   connectors already use bounded concurrency, caching and circuit breakers).
+2. Tenant authentication and Postgres row-level security for the hosted API
+   (optional; Postgres is not required and is not provisioned by CI).
 3. WorkManager outbox replay and the First-Mover alert engine against a live
    feed.
 4. Additional ATS connectors and richer salary normalization.

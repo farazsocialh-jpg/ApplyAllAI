@@ -1,5 +1,11 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
+import com.jobradar.core.contracts.SponsorshipState
+import com.jobradar.core.match.FitResult
+import com.jobradar.core.match.FitTier
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScore
 import com.jobradar.core.trust.TrustAssessment
@@ -16,6 +22,10 @@ data class Persona(
     val salaryFloor: Int?,
     val demandSkills: List<String>,
     val exclusions: List<String> = emptyList(),
+    /** ISO 4217 code for [salaryFloor]; null means the currency is unstated. */
+    val salaryCurrency: String? = null,
+    /** Default ISO country codes for the location filter, most preferred first. */
+    val preferredCountries: List<String> = emptyList(),
 )
 
 data class Listing(
@@ -38,7 +48,6 @@ data class Listing(
     val sourceLabel: String,
     val applyUrl: String,
     val trust: TrustDraft,
-    val visaSponsorship: Boolean = true,
     val requiresLicense: Boolean = false,
     val requiresClearance: Boolean = false,
     val languageRequirement: String? = null,
@@ -46,6 +55,28 @@ data class Listing(
     val postedAt: String? = null,
     /** ISO-8601 close date from Schema.org ``validThrough``. */
     val closingAt: String? = null,
+    /** ISO 4217 code for the salary band; null when the source stated none. */
+    val salaryCurrency: String? = null,
+    /**
+     * Canonical sponsorship state decided by the backend from the posting text
+     * and evidence. Silence stays [SponsorshipState.UNKNOWN]; there is no
+     * default `true` anywhere.
+     */
+    val sponsorship: SponsorshipState = SponsorshipState.UNKNOWN,
+    /** Employer-level register hit, separate from this vacancy's statement. */
+    val sponsorLicence: SponsorLicence = SponsorLicence.UNKNOWN,
+    /** Canonical remote reach and the ISO country codes it covers. */
+    val remoteScope: RemoteScope = RemoteScope.UNCLEAR,
+    val remoteCountries: List<String> = emptyList(),
+    /** Canonical eligibility state with the reasons shown to the user. */
+    val eligibility: EligibilityState = EligibilityState.UNCLEAR,
+    val eligibilityEvidence: List<String> = emptyList(),
+    /** Machine-readable reasons behind the state, for example sponsorship. */
+    val eligibilityBlockers: List<String> = emptyList(),
+    /** ISO-8601 instant when this client first stored the job. */
+    val firstSeenAt: String? = null,
+    /** ISO-8601 instant of the last successful re-check; null means never checked. */
+    val lastVerifiedAt: String? = null,
 )
 
 /** One structured employment entry (spec 1.1 step 6: employer, title, dated interval). */
@@ -97,6 +128,78 @@ data class Profile(
     val linkedinUrl: String = "",
     val location: String = "",
     val summary: String = "",
+    /** Skills confirmed by the user or backed by source evidence. Match scoring uses these. */
+    val verifiedSkills: List<String> = emptyList(),
+    /** Related or inferred skills kept for advice only; never treated as confirmed. */
+    val inferredSkills: List<String> = emptyList(),
+    /** Skills that could not be verified from the CV. */
+    val uncertainSkills: List<String> = emptyList(),
+    /** Reconciled career domain id, for example ENVIRONMENTAL_HSE. */
+    val careerDomain: String = "",
+    /** Field-level evidence from the reconciled CV profile. */
+    val fieldEvidence: List<FieldProvenance> = emptyList(),
+    /** NER model version used for this profile. */
+    val nerModelVersion: String = "",
+    /** Reconciliation engine version used for this profile. */
+    val reconciliationVersion: String = "",
+    /** User confirmation or rejection decisions for reviewed fields. */
+    val userDecisions: List<String> = emptyList(),
+    /** OCR quality score, when OCR was used. */
+    val ocrQuality: Float? = null,
+    /** Parser version that produced the confirmed profile. */
+    val parserVersion: String = "",
+    /** Stages that did not complete when the profile was confirmed. */
+    val degradedStages: List<String> = emptyList(),
+)
+
+/** Whether a field was printed in the CV or derived by the parser. */
+enum class FieldOrigin { EXPLICIT, INFERRED }
+
+/** Reconciliation decision for one field. */
+enum class ReconciliationStatus {
+    AGREED,
+    FAST_ONLY,
+    NER_ONLY,
+    EVIDENCE_RESOLVED,
+    UNRESOLVED,
+    INSUFFICIENT_EVIDENCE,
+}
+
+/** Explicit state of one reconciled field. */
+enum class FieldValidationStatus {
+    VERIFIED,
+    HIGH_CONFIDENCE,
+    NEEDS_REVIEW,
+    CONFLICT,
+    NOT_FOUND,
+}
+
+/**
+ * Where one extracted field came from. The review screen shows this so a user
+ * can judge a value instead of trusting it blindly.
+ */
+data class FieldProvenance(
+    val field: String,
+    /** PDF/DOCX page the source line is on; null when no source line was found. */
+    val page: Int? = null,
+    val section: String = "",
+    val pass: String = "",
+    val origin: FieldOrigin = FieldOrigin.EXPLICIT,
+    /** Normalised value kept by the reconciled profile. */
+    val value: String = "",
+    /** 0..1 field confidence from reconciliation. */
+    val confidence: Float? = null,
+    val validationStatus: FieldValidationStatus = FieldValidationStatus.HIGH_CONFIDENCE,
+    /** Parser names that proposed this field, for example fast and ner. */
+    val parsers: List<String> = emptyList(),
+    /** Short source excerpt that supports the value. Empty when unsupported. */
+    val evidence: String = "",
+    /** Values that disagreed and were not combined. */
+    val conflictingValues: List<String> = emptyList(),
+    /** Plain-language reason for a review, conflict or missing state. */
+    val issue: String = "",
+    /** Reconciliation decision for this field. */
+    val reconciliationStatus: ReconciliationStatus = ReconciliationStatus.UNRESOLVED,
 )
 
 /**
@@ -124,6 +227,31 @@ data class StructuredCvProfile(
     val achievements: List<String> = emptyList(),
     /** Target role / tagline printed under the name in the header. */
     val headline: String = "",
+    /** Per-field evidence: page, section, parser pass, explicit or inferred. */
+    val provenance: List<FieldProvenance> = emptyList(),
+    val verifiedSkills: List<String> = emptyList(),
+    val inferredSkills: List<String> = emptyList(),
+    val uncertainSkills: List<String> = emptyList(),
+    /** Reconciled career domain id, for example ENVIRONMENTAL_HSE. */
+    val careerDomain: String = "",
+    val nerModelVersion: String = "",
+    val reconciliationVersion: String = "",
+    val ocrQuality: Float? = null,
+    /** Pages whose text came from OCR. Empty when the file had selectable text. */
+    val ocrPages: List<Int> = emptyList(),
+    /** OCR lines below the 0.70 confidence threshold. */
+    val ocrLowConfidenceLines: Int = 0,
+    val languages: List<String> = emptyList(),
+    val memberships: List<String> = emptyList(),
+    val publications: List<String> = emptyList(),
+    val teaching: List<String> = emptyList(),
+    val research: List<String> = emptyList(),
+    val funding: List<String> = emptyList(),
+    /** Stages that were unavailable or failed, for example "ner". */
+    val degradedStages: List<String> = emptyList(),
+    /** Measured wall-clock time for each completed stage, in milliseconds. */
+    val stageTimingsMs: Map<String, Long> = emptyMap(),
+    val parserVersion: String = "",
 )
 
 /** The review-screen self-check counts, persisted so restarts keep the fix queue. */
@@ -167,21 +295,56 @@ data class RankedListing(
     val skillHits: List<String>,
     /** Near-identical listings collapsed by the MinHash dedupe before ranking. */
     val nearDuplicates: Int = 0,
+    /**
+     * One deterministic fit score with its tier and reasons (Phase 3).
+     * This value is both what the user sees and the feed order key.
+     */
+    val fit: FitResult = FitResult(score = 0.0, tier = FitTier.POSSIBLE_FIT, scored = false),
 ) {
-    val percent: Int get() = score.percent
+    /** The fit percent only. An unscored fit shows 0%, never a blend of other signals. */
+    val percent: Int get() = fit.percent
 }
 
 enum class FeedFilter(val label: String) {
     ALL("All"),
     FULL_TIME("Full-Time"),
     FRACTIONAL("Fractional"),
-    HIGH_MATCH("85%+"),
+    HIGH_MATCH("Strong fit"),
 }
 
 /** Whether the Jobs feed browses profile-matched postings or the whole catalog. */
 enum class JobBrowseMode(val label: String) {
     FOR_YOU("For You"),
     ALL_JOBS("All Jobs"),
+}
+
+/** Display label for the seniority implied by a job title (or "Unspecified"). */
+fun seniorityLabel(title: String): String {
+    val lower = title.lowercase()
+    val options = listOf(
+        "intern" to "Intern",
+        "graduate" to "Graduate",
+        "junior" to "Junior",
+        "mid" to "Mid",
+        "intermediate" to "Mid",
+        "senior" to "Senior",
+        "staff" to "Staff",
+        "lead" to "Lead",
+        "principal" to "Principal",
+        "head" to "Head",
+        "director" to "Director",
+        "chief" to "Chief",
+        "vp" to "VP",
+    )
+    val ranks = mapOf(
+        "intern" to 0, "graduate" to 1, "junior" to 1, "mid" to 2, "intermediate" to 2,
+        "senior" to 3, "staff" to 4, "lead" to 4, "principal" to 5, "head" to 6,
+        "director" to 6, "chief" to 7, "vp" to 7,
+    )
+    val best = options.filter { (word, _) ->
+        Regex("""\b${Regex.escape(word)}\b""").containsMatchIn(lower)
+    }.maxByOrNull { (word, _) -> ranks[word] ?: 0 }
+    return best?.second ?: "Unspecified"
 }
 
 // Compatibility aliases for callers/tests that use shorter names.

@@ -1,6 +1,10 @@
 package com.jobradar.app.data
 
 import android.content.SharedPreferences
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
+import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
@@ -18,6 +22,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.GZIPInputStream
 import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
@@ -152,11 +157,17 @@ object DiscoveryClient {
         city: String? = null,
         workModes: List<String> = emptyList(),
         employmentTypes: List<String> = emptyList(),
+        remoteScopes: List<String> = emptyList(),
+        seniorities: List<String> = emptyList(),
+        postedWithinDays: Int = 0,
         query: String? = null,
         closingSoon: Boolean = false,
         tier: String = "free",
         limit: Int = 25,
         offset: Int = 0,
+        allJobs: Boolean = false,
+        mode: String = "matched",
+        needsSponsorship: Boolean = false,
         allowHttp: Boolean,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)
@@ -171,58 +182,514 @@ object DiscoveryClient {
             put("skills", buildJsonArray { skills.forEach { add(it) } })
             put("work_modes", buildJsonArray { workModes.forEach { add(it) } })
             put("employment_types", buildJsonArray { employmentTypes.forEach { add(it) } })
+            put("remote_scopes", buildJsonArray { remoteScopes.forEach { add(it) } })
+            put("seniorities", buildJsonArray { seniorities.forEach { add(it) } })
+            put("posted_within_days", postedWithinDays)
             put("tier", tier)
             put("limit", limit)
             put("offset", offset)
+            put("all_jobs", allJobs)
+            put("mode", mode)
+            // Eligibility facts: the backend decides, the client only states them.
+            put("needs_sponsorship", needsSponsorship)
             location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
             country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
             city?.trim()?.takeIf { it.isNotEmpty() }?.let { put("city", it) }
             if (closingSoon) put("closing_soon", true)
             query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("query", it) }
         }
+        val backoffs = longArrayOf(4_000L, 8_000L, 12_000L)
+        var lastError = "Could not reach the job search service."
+        for (attempt in 0..3) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 10_000
+                    readTimeout = 45_000
+                    doInput = true
+                    doOutput = true
+                    useCaches = false
+                    instanceFollowRedirects = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 jobs-search")
+                    val token = CvImportClient.authToken(preferences)
+                    if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+                }
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+                    val root = Json.parseToJsonElement(body).jsonObject
+                    val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+                        val obj = el as? JsonObject ?: return@mapNotNull null
+                        parseSearchListing(obj)
+                    }
+                    val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull()
+                        ?: (root["total_count"] as? JsonPrimitive)?.content?.toIntOrNull()
+                        ?: items.size
+                    val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
+                    val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
+                    val crawlInProgress = (root["crawl_in_progress"] as? JsonPrimitive)
+                        ?.content?.toBooleanStrictOrNull() ?: false
+                    return@withContext DiscoveryResult.Success(
+                        items,
+                        total = total,
+                        hasMore = hasMore,
+                        nextCursor = nextCursor,
+                        crawlInProgress = crawlInProgress,
+                    )
+                }
+                if (code in setOf(502, 503, 504) && attempt < 3) {
+                    lastError = "Job search failed (HTTP $code)."
+                    Thread.sleep(backoffs[attempt])
+                    continue
+                }
+                return@withContext DiscoveryResult.Failure("Job search failed (HTTP $code).")
+            } catch (e: Exception) {
+                val retryable = e is java.net.SocketTimeoutException
+                lastError = e.message ?: "Could not reach the job search service."
+                if (retryable && attempt < 3) {
+                    Thread.sleep(backoffs[attempt])
+                    continue
+                }
+                return@withContext DiscoveryResult.Failure("Could not reach the job search service.")
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        return@withContext DiscoveryResult.Failure(lastError)
+    }
+
+    sealed interface EdgeShardResult {
+        data class Updated(val listings: List<Listing>) : EdgeShardResult
+        data object NotModified : EdgeShardResult
+        data class Failure(val error: String) : EdgeShardResult
+    }
+
+    /** Region bucket for the geo-ring shard fallback. */
+    private fun regionForCountry(cc: String): String? = when (cc.uppercase()) {
+        "PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "AU", "NZ", "JP", "KR" -> "apac"
+        "AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR" -> "mena"
+        "NG", "KE", "ZA", "GH", "RW", "UG", "ET", "TZ", "MU", "SN" -> "africa_remote"
+        "BR", "MX", "CO", "AR", "CL", "PE", "CR", "PA", "EC", "UY" -> "americas"
+        "GB", "IE", "FR", "DE", "ES", "IT", "PT", "NL", "BE", "CH", "AT", "SE", "NO", "DK", "FI", "PL", "CZ", "RO", "GR", "HU" -> "europe"
+        else -> null
+    }
+
+    private val REGION_COUNTRIES: Map<String, List<String>> = mapOf(
+        "apac" to listOf("PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "AU", "NZ", "JP", "KR"),
+        "mena" to listOf("AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR"),
+        "africa_remote" to listOf("NG", "KE", "ZA", "GH", "RW", "UG", "ET", "TZ", "MU", "SN"),
+        "americas" to listOf("BR", "MX", "CO", "AR", "CL", "PE", "CR", "PA", "EC", "UY"),
+        "europe" to listOf("GB", "IE", "FR", "DE", "ES", "IT", "PT", "NL", "BE", "CH", "AT", "SE", "NO", "DK", "FI", "PL", "CZ", "RO", "GR", "HU"),
+    )
+
+    private fun regionCodesForSlug(slug: String?): List<String> =
+        REGION_COUNTRIES[slug.orEmpty()].orEmpty()
+
+    private fun normalizeCountryCode(raw: String?): String? {
+        val v = raw?.trim().orEmpty()
+        if (v.isEmpty()) return null
+        if (v.length == 2 && v.all { it.isLetter() } && !v.equals("uk", ignoreCase = true)) {
+            return v.uppercase()
+        }
+        return when (v.lowercase()) {
+            "uk", "united kingdom" -> "GB"
+            "germany" -> "DE"
+            "qatar" -> "QA"
+            "pakistan" -> "PK"
+            "united states", "usa" -> "US"
+            "united arab emirates", "uae" -> "AE"
+            "saudi arabia" -> "SA"
+            "india" -> "IN"
+            "canada" -> "CA"
+            "australia" -> "AU"
+            "singapore" -> "SG"
+            else -> null
+        }
+    }
+
+    private fun regionCodesInText(text: String): List<String>? {
+        val lower = text.lowercase()
+        return when {
+            Regex("\\b(europe|eu|eea|emea)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("europe")
+            Regex("\\b(apac|asia[ -]pacific|asia)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("apac")
+            Regex("\\b(middle east|mena)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("mena")
+            Regex("\\b(north america|latam|latin america)\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("americas")
+            Regex("\\bafrica\\b").containsMatchIn(lower) -> REGION_COUNTRIES.getValue("africa_remote")
+            else -> null
+        }
+    }
+
+    private fun scopeForRemoteRow(
+        rowCountry: String,
+        location: String,
+        explicit: RemoteScope,
+    ): Pair<RemoteScope, List<String>> {
+        val lower = location.lowercase()
+        val worldwide = Regex("\\b(worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere)\\b")
+            .containsMatchIn(lower)
+        if (explicit != RemoteScope.UNCLEAR) {
+            return explicit to emptyList()
+        }
+        if (rowCountry == "GLOBAL_REMOTE" || worldwide) return RemoteScope.WORLDWIDE to emptyList()
+        val regionCodes = regionCodesInText(location)
+        if (regionCodes != null) return RemoteScope.REGION to regionCodes
+        if (rowCountry.length == 2) return RemoteScope.COUNTRY to listOf(rowCountry)
+        return RemoteScope.UNCLEAR to emptyList()
+    }
+
+    suspend fun fetchEdgeShard(
+        preferences: SharedPreferences,
+        country: String?,
+        roleText: String,
+        allJobs: Boolean = false,
+        cacheDir: java.io.File? = null,
+        page: Int = 0,
+    ): EdgeShardResult = withContext(Dispatchers.IO) {
+        val rawCountry = country?.trim().orEmpty()
+        val cc = when {
+            rawCountry.isEmpty() || rawCountry.equals("GLOBAL_REMOTE", ignoreCase = true) -> "GLOBAL_REMOTE"
+            rawCountry.length == 2 && rawCountry.all { it.isLetter() } -> rawCountry.uppercase()
+            else -> when (rawCountry.lowercase()) {
+                "qatar", "doha" -> "QA"
+                "united arab emirates", "uae", "dubai", "abu dhabi" -> "AE"
+                "saudi arabia", "ksa", "riyadh" -> "SA"
+                "bahrain" -> "BH"
+                "kuwait" -> "KW"
+                "oman" -> "OM"
+                "united states", "usa" -> "US"
+                "united kingdom", "uk" -> "GB"
+                "germany" -> "DE"
+                "canada" -> "CA"
+                "india" -> "IN"
+                "pakistan" -> "PK"
+                "singapore" -> "SG"
+                "australia" -> "AU"
+                else -> rawCountry.uppercase()
+            }
+        }
+        val lower = roleText.lowercase()
+        val category = when {
+            allJobs -> "all"
+            Regex("\\b(data|analytics|bi|ml|machine learning|sql|warehouse|etl)\\b").containsMatchIn(lower) -> "data_ai"
+            Regex("\\b(nurse|doctor|physician|medical|clinical|healthcare|hospital|pharmacist)\\b").containsMatchIn(lower) -> "healthcare"
+            Regex("\\b(accountant|finance|financial|banker|auditor|tax|payroll|treasury)\\b").containsMatchIn(lower) -> "finance"
+            Regex("\\b(designer|ux|ui|graphic|product design|illustrator)\\b").containsMatchIn(lower) -> "design"
+            Regex("\\b(sales|marketing|growth|account executive|business development|seo|brand)\\b").containsMatchIn(lower) -> "sales_marketing"
+            Regex("\\b(electrician|plumber|carpenter|mechanic|welder|technician|maintenance)\\b").containsMatchIn(lower) -> "trades_manual"
+            Regex("\\b(operations|project coordinator|logistics|supply chain|humanitarian|ngo|program officer)\\b").containsMatchIn(lower) -> "operations_ngo"
+            Regex("\\b(software|developer|programmer|devops|backend|frontend|fullstack|sre|cloud|cyber|systems? admin)\\b").containsMatchIn(lower) -> "it_software"
+            else -> "all"
+        }
+
+        fun pageFile(cat: String) = if (page <= 0) "$cat.json.gz" else "${cat}_p${page}.json.gz"
+        val base = "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards"
+        val regionSlug = regionForCountry(cc)
+        val regionCodes = regionCodesForSlug(regionSlug)
+        // Explicit country -> region -> worldwide rings.  Region/worldwide
+        // rows are remote roles with an explicit scope label; they never
+        // replace the country constraint silently.
+        val candidates = buildList<Pair<String, String>> {
+            if (cc != "GLOBAL_REMOTE") {
+                add("$base/countries/$cc/${pageFile(category)}" to "country")
+                if (category != "all") {
+                    add("$base/countries/$cc/${pageFile("all")}" to "country")
+                }
+            }
+            if (regionSlug != null) {
+                add("$base/regions/$regionSlug/${pageFile(category)}" to "region")
+                add("$base/regions/$regionSlug/${pageFile("all")}" to "region")
+            }
+            add("$base/GLOBAL_REMOTE/${pageFile(category)}" to "worldwide")
+            add("$base/GLOBAL_REMOTE/${pageFile("all")}" to "worldwide")
+        }
+
+        fun acceptForStage(items: List<Listing>, stage: String): List<Listing> = items.mapNotNull { item ->
+            when (stage) {
+                "country" -> {
+                    if (item.remote && item.remoteScope == RemoteScope.UNCLEAR) {
+                        item.copy(remoteScope = RemoteScope.COUNTRY, remoteCountries = listOf(cc))
+                    } else {
+                        item
+                    }
+                }
+                "region" -> {
+                    if (!item.remote) {
+                        null
+                    } else if (item.remoteScope == RemoteScope.WORLDWIDE) {
+                        item
+                    } else if (item.remoteScope == RemoteScope.COUNTRY && item.remoteCountries.isNotEmpty() && cc !in item.remoteCountries) {
+                        null
+                    } else if (item.remoteScope == RemoteScope.COUNTRY) {
+                        item
+                    } else {
+                        item.copy(remoteScope = RemoteScope.REGION, remoteCountries = regionCodes)
+                    }
+                }
+                else -> if (!item.remote) null else item.copy(remoteScope = RemoteScope.WORLDWIDE, remoteCountries = emptyList())
+            }
+        }
+
+        // Keep the last downloaded shard on disk so a 304 Not Modified (or a
+        // network failure) still fills the feed after a country/mode switch.
+        val shardDir = cacheDir?.let { java.io.File(it, "edge_shards").apply { mkdirs() } }
+
+        val collected = mutableListOf<Listing>()
+        for ((urlStr, stage) in candidates) {
+            if (collected.size >= 20) break
+            val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
+            val key = urlStr.hashCode().toString()
+            val etagKey = "edge_etag_$key"
+            val cacheFile = shardDir?.let { java.io.File(it, "$key.json.gz") }
+            val savedEtag = if (cacheFile?.exists() == true) {
+                preferences.getString(etagKey, null)
+            } else {
+                null
+            }
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5_000
+                    readTimeout = 10_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 edge-shard")
+                    if (!savedEtag.isNullOrBlank()) {
+                        setRequestProperty("If-None-Match", savedEtag)
+                    }
+                }
+                val code = connection.responseCode
+                if (code == 304 && cacheFile?.exists() == true) {
+                    val items = acceptForStage(parseGzipShard(cacheFile.readBytes()), stage)
+                    if (items.isNotEmpty()) collected += items
+                    continue
+                }
+                if (code !in 200..299) continue
+
+                val gzBytes = connection.inputStream.use { it.readBytes() }
+                val items = parseGzipShard(gzBytes)
+                if (items.isNotEmpty()) {
+                    cacheFile?.writeBytes(gzBytes)
+                    connection.getHeaderField("ETag")?.let { etag ->
+                        preferences.edit().putString(etagKey, etag).apply()
+                    }
+                    val accepted = acceptForStage(items, stage)
+                    if (accepted.isNotEmpty()) collected += accepted
+                }
+            } catch (_: Exception) {
+                if (cacheFile?.exists() == true) {
+                    val items = runCatching { acceptForStage(parseGzipShard(cacheFile.readBytes()), stage) }.getOrDefault(emptyList())
+                    if (items.isNotEmpty()) collected += items
+                }
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        val deduped = collected.distinctBy { it.id }.take(120)
+        if (deduped.isNotEmpty()) {
+            EdgeShardResult.Updated(deduped)
+        } else {
+            EdgeShardResult.Failure("No edge shard available.")
+        }
+    }
+
+    /**
+     * Zero-backend deep search over the full Hugging Face Parquet catalog using
+     * the free hosted datasets-server. The `.json.gz` shards only hold the
+     * newest rows, so a typed query goes here to reach every indexed job.
+     */
+    suspend fun searchHuggingFaceCatalog(
+        query: String,
+        country: String? = null,
+        limit: Int = 50,
+        offset: Int = 0,
+    ): DiscoveryResult = withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext DiscoveryResult.Success(emptyList(), hasMore = false, total = 0)
+        val encodedQ = URLEncoder.encode(q, "UTF-8")
+        val ccFilter = normalizeCountryCode(country)
+        val queryTokens = Regex("[a-z0-9+#.]+").findAll(q.lowercase())
+            .map { it.value }
+            .filter { it.length > 1 }
+            .toList()
+        val endpoint = buildString {
+            if (ccFilter != null) {
+                append("https://datasets-server.huggingface.co/filter")
+                append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
+                append("&where=").append(URLEncoder.encode("country='$ccFilter'", "UTF-8"))
+            } else {
+                append("https://datasets-server.huggingface.co/search")
+                append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
+                append("&query=").append(encodedQ)
+            }
+            append("&offset=").append(offset.coerceAtLeast(0))
+            append("&length=").append(limit.coerceIn(1, 100))
+        }
         var connection: HttpURLConnection? = null
         try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 25_000
-                doInput = true
-                doOutput = true
-                useCaches = false
-                instanceFollowRedirects = false
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6_000
+                readTimeout = 15_000
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 hf-search")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 jobs-search")
-                val token = CvImportClient.authToken(preferences)
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
             }
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext DiscoveryResult.Failure("Job search failed (HTTP $code).")
+            if (connection.responseCode !in 200..299) {
+                return@withContext DiscoveryResult.Failure("HF catalog search returned ${connection.responseCode}")
             }
             val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
             val root = Json.parseToJsonElement(body).jsonObject
-            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                parseSearchListing(obj)
+            val rows = (root["rows"] as? JsonArray).orEmpty()
+            val items = rows.mapNotNull { element ->
+                val row = ((element as? JsonObject)?.get("row") as? JsonObject) ?: return@mapNotNull null
+                val rowCountry = row.str("country").orEmpty().uppercase()
+                // Country restriction is strict: never accept another country
+                // or a blank country row under a country filter.
+                if (ccFilter != null && rowCountry != ccFilter) {
+                    return@mapNotNull null
+                }
+                val title = row.str("title") ?: return@mapNotNull null
+                val applyUrl = row.str("apply_url")
+                    ?: row.str("job_url")
+                    ?: row.str("canonical_url")
+                    ?: row.str("url")
+                    ?: return@mapNotNull null
+                val employer = row.str("company") ?: row.str("employer") ?: "Company"
+                val location = row.str("location")
+                    ?: row.str("location_text")
+                    ?: rowCountry.takeIf { it.isNotBlank() }
+                    ?: "Remote"
+                val description = row.str("description_text") ?: row.str("description")
+                    ?: "$title at $employer"
+                // Keyword constraint is enforced on the /filter path too.
+                if (queryTokens.isNotEmpty()) {
+                    val haystack = "$title $employer $location $description".lowercase()
+                    if (queryTokens.none { haystack.contains(it) }) {
+                        return@mapNotNull null
+                    }
+                }
+                val postedAt = row.str("posted_at")
+                val rawWorkMode = row.str("work_mode")?.lowercase()
+                val explicitRemote = row.bool("remote")
+                val locationRemote = location.contains("remote", ignoreCase = true) ||
+                    rowCountry == "GLOBAL_REMOTE"
+                val remote = when {
+                    rawWorkMode == "remote" -> true
+                    rawWorkMode == "hybrid" || rawWorkMode == "onsite" || rawWorkMode == "on-site" -> false
+                    else -> explicitRemote ?: locationRemote
+                }
+                val workMode = when {
+                    rawWorkMode == "hybrid" -> "hybrid"
+                    rawWorkMode == "onsite" || rawWorkMode == "on-site" -> "onsite"
+                    remote -> "remote"
+                    explicitRemote == false -> "onsite"
+                    location.contains("hybrid", ignoreCase = true) -> "hybrid"
+                    else -> "unknown"
+                }
+                val (scope, remoteCountries) = if (workMode == "remote") {
+                    scopeForRemoteRow(
+                        rowCountry,
+                        location,
+                        RemoteScope.fromWire(row.str("remote_scope")),
+                    )
+                } else {
+                    RemoteScope.UNCLEAR to emptyList()
+                }
+                Listing(
+                    id = row.str("job_id") ?: row.str("id") ?: applyUrl,
+                    title = title,
+                    employer = employer,
+                    location = location,
+                    remote = workMode == "remote",
+                    workMode = workMode,
+                    employmentType = row.str("employment_type")
+                        ?.let(::displayEmploymentType) ?: "Full-Time",
+                    salaryMin = row.num("salary_min")?.toInt(),
+                    salaryMax = row.num("salary_max")?.toInt(),
+                    description = description,
+                    skills = emptyList(),
+                    postedHoursAgo = hoursSince(postedAt) ?: 24.0,
+                    sourceTier = 2,
+                    sourceLabel = "hf_catalog",
+                    applyUrl = applyUrl,
+                    trust = TrustDraft(
+                        employer = EmployerLegitimacy.PROBABLE,
+                        listing = ListingAuthenticity.PLAUSIBLE,
+                        activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
+                        evidence = listOf("Full-catalog search via Hugging Face datasets-server"),
+                    ),
+                    postedAt = postedAt,
+                    closingAt = row.str("closing_date") ?: row.str("closing_at"),
+                    remoteScope = scope,
+                    remoteCountries = remoteCountries,
+                )
             }
-            val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull()
-                ?: (root["total_count"] as? JsonPrimitive)?.content?.toIntOrNull()
-                ?: items.size
-            val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-            val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
-            val crawlInProgress = (root["crawl_in_progress"] as? JsonPrimitive)
-                ?.content?.toBooleanStrictOrNull() ?: false
+            // Never fall back to an unfiltered search: when a country filter
+            // returns no matches, the correct result is an empty page.
+            val total = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: rows.size
             DiscoveryResult.Success(
                 items,
+                hasMore = offset + rows.size < total,
                 total = total,
-                hasMore = hasMore,
-                nextCursor = nextCursor,
-                crawlInProgress = crawlInProgress,
             )
+        } catch (e: Exception) {
+            DiscoveryResult.Failure(e.message ?: "HF catalog search failed")
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun parseGzipShard(gzBytes: ByteArray): List<Listing> {
+        val body = GZIPInputStream(gzBytes.inputStream()).use { gz ->
+            String(gz.readBytes(), Charsets.UTF_8)
+        }
+        val root = Json.parseToJsonElement(body).jsonObject
+        return (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+            (el as? JsonObject)?.let(::parseSearchListing)
+        }
+    }
+
+    /**
+     * Pre-warm the search service for the startup gate. A cold Render instance
+     * often times out on the first request, so one retry is allowed here.
+     */
+    suspend fun wakeService(
+        preferences: SharedPreferences,
+        allowHttp: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val base = CvImportClient.baseUrl(preferences)
+        val parsedUrl = runCatching { URL("$base/api/v1/health") }.getOrNull()
+            ?: return@withContext false
+        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext false
+        val token = CvImportClient.authToken(preferences)
+        if (probeHealth(parsedUrl, token)) return@withContext true
+        Thread.sleep(2_000L)
+        if (probeHealth(parsedUrl, token)) return@withContext true
+        Thread.sleep(3_000L)
+        probeHealth(parsedUrl, token)
+    }
+
+    /** One HEAD-style liveness probe against `/api/v1/health`. */
+    private fun probeHealth(url: URL, token: String): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 20_000
+                doInput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 startup")
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+            }
+            connection.responseCode in 200..299
         } catch (_: Exception) {
-            DiscoveryResult.Failure("Could not reach the job search service.")
+            false
         } finally {
             connection?.disconnect()
         }
@@ -272,26 +739,47 @@ object DiscoveryClient {
         } ?: emptyList()
     }
 
-    private fun getJson(url: URL, preferences: SharedPreferences): JsonObject? = runCatching {
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 12_000
-            useCaches = false
-            instanceFollowRedirects = false
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "APPLYALLAI/0.3 geo")
-            val token = CvImportClient.authToken(preferences)
-            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+    private suspend fun getJson(url: URL, preferences: SharedPreferences): JsonObject? {
+        val token = CvImportClient.authToken(preferences)
+        var attempt = 0
+        while (true) {
+            attempt++
+            val connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 25_000
+                useCaches = false
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 geo")
+                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                val code = connection.responseCode
+                if (code in 200..299) {
+                    val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+                    return Json.parseToJsonElement(body).jsonObject
+                }
+                if (code in listOf(502, 503, 504) && attempt == 1) {
+                    connection.disconnect()
+                    kotlinx.coroutines.delay(2_000L)
+                    continue
+                }
+                return null
+            } catch (e: java.net.SocketTimeoutException) {
+                if (attempt == 1) {
+                    connection.disconnect()
+                    kotlinx.coroutines.delay(2_000L)
+                    continue
+                }
+                return null
+            } catch (_: Exception) {
+                return null
+            } finally {
+                connection.disconnect()
+            }
         }
-        try {
-            if (connection.responseCode !in 200..299) return@runCatching null
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            Json.parseToJsonElement(body).jsonObject
-        } finally {
-            connection.disconnect()
-        }
-    }.getOrNull()
+    }
 
     /**
      * On-device fallback used when the backend is unreachable: the zero-key
@@ -435,6 +923,7 @@ object DiscoveryClient {
             employmentType = displayEmploymentType(obj.str("employment_type")),
             salaryMin = obj.num("salary_min")?.toInt(),
             salaryMax = obj.num("salary_max")?.toInt(),
+            salaryCurrency = obj.str("salary_currency")?.uppercase(),
             description = description,
             skills = (obj["skills"] as? JsonArray)
                 ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
@@ -442,6 +931,35 @@ object DiscoveryClient {
             postedHoursAgo = hoursSince(obj.str("posted_at")) ?: 24.0,
             postedAt = obj.str("posted_at"),
             closingAt = obj.str("closing_at") ?: obj.str("expires_at"),
+            // Canonical contract fields; absent values stay neutral (never positive).
+            sponsorship = SponsorshipState.fromWire(obj.str("sponsorship")),
+            sponsorLicence = SponsorLicence.fromWire(obj.str("sponsor_licence")),
+            remoteScope = RemoteScope.fromWire(obj.str("remote_scope")),
+            remoteCountries = (obj["remote_countries"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                ?.map { it.trim().uppercase() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty(),
+            eligibility = EligibilityState.fromWire(obj.str("eligibility")),
+            eligibilityEvidence = (obj["eligibility_evidence"] as? JsonArray)
+                ?.mapNotNull { item ->
+                    val evidence = item as? JsonObject
+                    evidence?.str("source")?.let { source ->
+                        val quote = evidence.str("quote")
+                        val where = evidence.str("location")
+                        when {
+                            quote != null && where != null -> "$source · $where: \"$quote\""
+                            quote != null -> "$source: \"$quote\""
+                            else -> evidence.str("observed_at")?.let { "$source ($it)" } ?: source
+                        }
+                    }
+                }
+                .orEmpty(),
+            eligibilityBlockers = (obj["eligibility_blockers"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                .orEmpty(),
+            firstSeenAt = obj.str("first_seen_at"),
+            lastVerifiedAt = obj.str("last_verified_at"),
             sourceTier = if (direct) 1 else 2,
             sourceLabel = source,
             applyUrl = url,
@@ -526,26 +1044,34 @@ object DiscoveryClient {
         val url = obj.str("url") ?: return null
         val location = obj.str("location") ?: "Unspecified"
         val isRemote = location.contains("remote", ignoreCase = true)
+        val employer = obj.str("employer") ?: obj.str("company") ?: board.replaceFirstChar { it.uppercase() }
+        val description = obj.str("description") ?: "$title at $employer ($location)"
+        val employmentType = displayEmploymentType(obj.str("employment_type"))
+        val sourceUrl = obj.str("source_url") ?: url
+        val skills = (obj["skills"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+            .orEmpty()
         return Listing(
             id = "live-$connector-$board-$extId",
             title = title,
-            employer = board.replaceFirstChar { it.uppercase() },
+            employer = employer,
             location = location,
             remote = isRemote,
             workMode = if (isRemote) "remote" else "unknown",
-            employmentType = "Full-Time",
-            salaryMin = null,
-            salaryMax = null,
-            description = "$title at $board ($location)",
-            skills = emptyList(),
+            employmentType = employmentType,
+            salaryMin = obj.num("salary_min")?.toInt(),
+            salaryMax = obj.num("salary_max")?.toInt(),
+            salaryCurrency = obj.str("salary_currency")?.uppercase(),
+            description = description,
+            skills = skills,
             postedHoursAgo = 1.0,
             sourceTier = 1,
             sourceLabel = "$connector · $board",
-            applyUrl = url,
+            applyUrl = sourceUrl,
             trust = TrustDraft(
                 employer = EmployerLegitimacy.PROBABLE,
                 listing = ListingAuthenticity.OFFICIAL_DIRECT,
-                activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
+                activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
                 evidence = listOf("Scanned live from $connector ($board)"),
             ),
         )
@@ -553,4 +1079,17 @@ object DiscoveryClient {
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.bool(key: String): Boolean? =
+        (this[key] as? JsonPrimitive)?.let { primitive ->
+            if (primitive.isString) {
+                when (primitive.content.trim().lowercase()) {
+                    "true", "1", "yes" -> true
+                    "false", "0", "no" -> false
+                    else -> null
+                }
+            } else {
+                primitive.content.trim().toBooleanStrictOrNull()
+            }
+        }
 }

@@ -1,14 +1,19 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.audit.ExperienceMath
+import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.discovery.DuplicateDetector
 import com.jobradar.core.discovery.JobDocument
 import com.jobradar.core.discovery.MinHash
+import com.jobradar.core.match.CandidateFitProfile
+import com.jobradar.core.match.FitRanking
+import com.jobradar.core.match.FitScorer
+import com.jobradar.core.match.FitTier
 import com.jobradar.core.match.HardGates
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.match.MatchScorer
 import com.jobradar.core.match.MatchSignals
-import com.jobradar.core.match.ReciprocalRankFusion
-import com.jobradar.core.match.WeightedRanking
+import com.jobradar.core.match.RequirementExtractor
 import com.jobradar.core.trust.FeedVisibility
 import com.jobradar.core.trust.TrustEngine
 
@@ -25,23 +30,29 @@ object RadarRanker {
         search: String,
         filter: FeedFilter,
         showPlausible: Boolean,
+        preferredCity: String = "",
+        exploreMode: Boolean = false,
     ): List<RankedListing> {
         val query = search.trim().lowercase()
 
         val duplicateOf: Map<String, String>
         val duplicateCounts: Map<String, Int>
         run {
-            val clusters = DuplicateDetector.clusters(
-                listings.map { listing ->
-                    JobDocument(
-                        id = listing.id,
-                        title = listing.title,
-                        employer = listing.employer,
-                        location = listing.location,
-                        description = listing.description,
-                    )
-                },
-            )
+            val clusters = if (listings.size <= 120) {
+                DuplicateDetector.clusters(
+                    listings.map { listing ->
+                        JobDocument(
+                            id = listing.id,
+                            title = listing.title,
+                            employer = listing.employer,
+                            location = listing.location,
+                            description = listing.description.take(800),
+                        )
+                    },
+                )
+            } else {
+                emptyList()
+            }
             duplicateOf = clusters
                 .flatMap { cluster ->
                     cluster.memberIds
@@ -52,12 +63,19 @@ object RadarRanker {
             duplicateCounts = duplicateOf.values.groupingBy { it }.eachCount()
         }
 
+        // Only skills backed by CV evidence are used for matching. Inferred
+        // skills stay out of the score; they are advice only.
+        val confirmedSkills = profile.verifiedSkills.ifEmpty { profile.skills }
         val profileTokens = MinHash.tokens(
-            profile.bullets.joinToString(" ") + " " + persona.demandSkills.joinToString(" "),
+            profile.bullets.joinToString(" ") + " " + confirmedSkills.joinToString(" ") + " " +
+                profile.careerDomain + " " + persona.demandSkills.joinToString(" "),
         ).toSet()
         val targetTitleTokens = persona.targetTitles
             .flatMap { MinHash.tokens(it) }
             .toSet()
+
+        val profileYears = yearsOfExperience(profile)
+        val candidateSeniorityRank = RequirementExtractor.seniorityRank(persona.seniority)
 
         return listings.mapNotNull { listing ->
             if (listing.id in duplicateOf) return@mapNotNull null
@@ -98,18 +116,51 @@ object RadarRanker {
             // Hard gates mark the listing; they never remove it from the ranked feed.
             // MatchScoring keeps the blended suitability score and exposes blockers +
             // blockedBadge so the card can render blocked roles separately.
+            //
+            // Eligibility is the backend's decision (Phase 1 authority rule).
+            // The client never re-derives it from a defaulted boolean, and an
+            // UNCLEAR state is not a rejection: only NOT_ELIGIBLE blocks.
             val gates = HardGates(
-                visaRequirementMet = listing.visaSponsorship || !profile.needsSponsorship,
+                eligibilityMet = listing.eligibility != EligibilityState.NOT_ELIGIBLE,
+                // The backend sends the reason codes; the badge shows them
+                // instead of a fixed work-authorisation message.
+                eligibilityBlockers = listing.eligibilityBlockers,
                 mandatoryLicenseMet = !listing.requiresLicense || profile.holdsLicense,
                 languageRequirementMet = listing.languageRequirement == null ||
                     profile.languages.any { it.equals(listing.languageRequirement, ignoreCase = true) },
                 clearanceRequirementMet = !listing.requiresClearance || profile.holdsClearance,
             )
 
-            val hits = listing.skills.filter { skill -> profile.skills.any { it.equals(skill, true) } }
+            val hits = listing.skills.filter { skill -> confirmedSkills.any { it.equals(skill, true) } }
             val skillScore = if (listing.skills.isEmpty()) 0.5 else hits.size.toDouble() / listing.skills.size
 
-            val jobTokens = MinHash.tokens("${listing.title} ${listing.description}").toSet()
+            // Phase 3: one fit score, tier and reasons from the posting text.
+            // This value is both displayed and used for the feed order.
+            val fit = FitScorer.score(
+                requirements = RequirementExtractor.fromText(
+                    title = listing.title,
+                    description = listing.description.take(800),
+                    listingSkills = listing.skills,
+                ),
+                candidate = CandidateFitProfile(
+                    skills = confirmedSkills,
+                    inferredSkills = profile.inferredSkills,
+                    yearsOfExperience = profileYears,
+                    seniorityRank = candidateSeniorityRank,
+                ),
+                requiredYears = RequirementExtractor.requiredYears(listing.description.take(800)),
+                jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
+            )
+
+            // Explore widens geography, not relevance: drop postings with no
+            // overlap at all when the user is not searching by text.
+            if (exploreMode && query.isEmpty() &&
+                !(fit.score > 0 || fit.matchedSkills.isNotEmpty() || listing.skills.isEmpty())
+            ) {
+                return@mapNotNull null
+            }
+
+            val jobTokens = MinHash.tokens("${listing.title} ${listing.description.take(800)}").toSet()
             val rerank = MatchScorer.localRerankProxy(
                 targetTitles = persona.targetTitles,
                 jobTitle = listing.title,
@@ -131,8 +182,10 @@ object RadarRanker {
                 targetTitleTokens.count { it in jobTokens }.toDouble() / targetTitleTokens.size
 
             val why = buildString {
-                if (hits.isNotEmpty()) append("Matches ").append(hits.take(3).joinToString(", "))
-                else append("Adjacent to your persona")
+                append(fit.label)
+                if (fit.mandatoryGaps.isNotEmpty()) {
+                    append(" · missing ").append(fit.mandatoryGaps.take(3).joinToString(", "))
+                }
                 append(" · ")
                 append(trust.status.label)
                 score.blockedBadge?.let { append(" · ").append(it) }
@@ -146,29 +199,67 @@ object RadarRanker {
                 whyMatch = why,
                 skillHits = hits,
                 nearDuplicates = duplicateCounts[listing.id] ?: 0,
+                fit = fit,
             )
 
             val matchesFilter = when (filter) {
                 FeedFilter.ALL -> true
                 FeedFilter.FULL_TIME -> listing.employmentType == "Full-Time"
                 FeedFilter.FRACTIONAL -> listing.employmentType == "Fractional"
-                FeedFilter.HIGH_MATCH -> ranked.percent >= 85
+                FeedFilter.HIGH_MATCH -> ranked.fit.tier == FitTier.STRONG_FIT
             }
             if (matchesFilter) ranked else null
-        }.let { ranked ->
-            val lexicalOrder = ranked.sortedByDescending { it.score.breakdown.rerank }.map { it.listing.id }
-            val skillOrder = ranked.sortedByDescending { r ->
-                if (r.listing.skills.isEmpty()) 0.0 else r.skillHits.size.toDouble() / r.listing.skills.size
-            }.map { it.listing.id }
-            val fused = ReciprocalRankFusion.fuse(
-                listOf(
-                    WeightedRanking(1.2, lexicalOrder),
-                    WeightedRanking(1.0, skillOrder),
-                ),
-            )
-            val rank = fused.mapIndexed { index, (id, _) -> id to index }.toMap()
-            ranked.sortedBy { rank[it.listing.id] ?: Int.MAX_VALUE }
+        }.sortedWith(
+            if (exploreMode) {
+                compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
+                    .then(FitRanking.byScore<RankedListing> { it.fit })
+                    .thenBy { it.listing.id }
+            } else {
+                FitRanking.byScore<RankedListing> { it.fit }
+                    .thenBy { cityDistanceKm(preferredCity, it.listing.location) }
+                    .thenBy { it.listing.id }
+            },
+        )
+    }
+
+    private val CITY_COORDS: Map<String, Pair<Double, Double>> = mapOf(
+        "doha" to (25.2854 to 51.5310), "al wakrah" to (25.1715 to 51.6034), "lusail" to (25.4195 to 51.4906),
+        "dubai" to (25.2048 to 55.2708), "abu dhabi" to (24.4539 to 54.3773), "sharjah" to (25.3463 to 55.4209),
+        "riyadh" to (24.7136 to 46.6753), "jeddah" to (21.4858 to 39.1925), "manama" to (26.2285 to 50.5860),
+        "kuwait city" to (29.3759 to 47.9774), "muscat" to (23.5880 to 58.3829),
+        "rawalpindi" to (33.5651 to 73.0169), "islamabad" to (33.6844 to 73.0479),
+        "lahore" to (31.5204 to 74.3587), "karachi" to (24.8607 to 67.0011),
+        "bangalore" to (12.9716 to 77.5946), "mumbai" to (19.0760 to 72.8777), "delhi" to (28.7041 to 77.1025),
+        "london" to (51.5072 to -0.1276), "manchester" to (53.4808 to -2.2426),
+        "berlin" to (52.5200 to 13.4050), "munich" to (48.1351 to 11.5820), "frankfurt" to (50.1109 to 8.6821),
+        "amsterdam" to (52.3676 to 4.9041), "paris" to (48.8566 to 2.3522), "dublin" to (53.3498 to -6.2603),
+        "new york" to (40.7128 to -74.0060), "san francisco" to (37.7749 to -122.4194),
+        "toronto" to (43.6532 to -79.3832), "singapore" to (1.3521 to 103.8198), "sydney" to (-33.8688 to 151.2093),
+    )
+
+    private fun cityDistanceKm(preferredCity: String, jobLocation: String): Double {
+        val target = preferredCity.trim().lowercase()
+        if (target.isEmpty()) return 0.0
+        val jobLoc = jobLocation.trim().lowercase()
+        if (jobLoc.contains(target)) return 0.0
+        val (lat1, lon1) = CITY_COORDS[target] ?: return 100_000.0
+        val matched = CITY_COORDS.entries.firstOrNull { (name, _) -> jobLoc.contains(name) }?.value
+            ?: return 50_000.0
+        val (lat2, lon2) = matched
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+            kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+            kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+        return 6371.0 * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
+    }
+
+    private fun yearsOfExperience(profile: Profile): Int? {
+        val intervals = profile.experiences.mapNotNull { entry ->
+            ExperienceMath.parseInterval(entry.startYm, entry.endYm)
         }
+        if (intervals.isEmpty()) return null
+        return ExperienceMath.totalMonths(intervals) / 12
     }
 
     private fun preferenceScore(listing: Listing, persona: Persona): Double {

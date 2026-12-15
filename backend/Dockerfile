@@ -24,8 +24,15 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
 
 WORKDIR /app
 COPY pyproject.toml ./
-RUN pip install --no-cache-dir --break-system-packages ".[prod,embeddings]" \
+# Render Free has 512 MB RAM; fastembed/onnxruntime do not fit, so the image
+# installs only the production extra.  ranking.py falls back to hashed vectors.
+RUN pip install --no-cache-dir --break-system-packages ".[prod]" \
     && rm -rf /root/.cache/pip
+
+# Cache the httpfs extension in /app/.duckdb_extensions, the directory
+# job_search.py prefers.  /tmp can be shadowed by an empty runtime mount.
+COPY scripts/prefetch_httpfs.py ./scripts/
+RUN python3 scripts/prefetch_httpfs.py /app/.duckdb_extensions
 
 COPY app/ ./app/
 EXPOSE 8000

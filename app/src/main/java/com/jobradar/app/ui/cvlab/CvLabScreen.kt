@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,6 +71,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     val profile = state.profile
     val extras = LocalRadarColors.current
     val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(profile, state.selectedTemplate) {
+        if (state.previewPdfPath == null) vm.renderCvPreview(state.selectedTemplate)
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val resolver = context.contentResolver
@@ -126,6 +130,58 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                     Icons.Filled.Settings,
                     contentDescription = "Profile & settings",
                 )
+            }
+        }
+
+        val onboarding = state.onboarding
+        if (onboarding.ocrPages.isNotEmpty() || onboarding.provenance.isNotEmpty()) {
+            Surface(
+                color = com.jobradar.app.ui.theme.LocalRadarColors.current.warningBg,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (onboarding.ocrPages.isNotEmpty()) {
+                        Text("Some text came from OCR", style = MaterialTheme.typography.titleSmall, color = com.jobradar.app.ui.theme.LocalRadarColors.current.warning)
+                        Text(
+                            "Page(s) ${onboarding.ocrPages.joinToString(", ")}. " +
+                                "${onboarding.ocrLowConfidenceLines} line(s) below 70% recognition confidence.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                        )
+                    }
+                    if (onboarding.provenance.isNotEmpty()) {
+                        var showEvidence by remember(onboarding.provenance) { mutableStateOf(false) }
+                        TextButton(onClick = { showEvidence = !showEvidence }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                            Text(if (showEvidence) "Hide parse evidence" else "Show parse evidence")
+                        }
+                        if (showEvidence) {
+                            onboarding.provenance.take(16).forEach { entry ->
+                                val page = entry.page?.let { " · p$it" }.orEmpty()
+                                Text(
+                                    "${entry.field}$page · ${entry.section.ifBlank { "unknown section" }} · ${entry.pass.ifBlank { "parser" }} · ${entry.origin.name.lowercase()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                                )
+                            }
+                        }
+                    }
+                    if (profile.careerDomain.isNotBlank()) {
+                        Text(
+                            "Career domain: ${profile.careerDomain}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                        )
+                    }
+                    val fieldStatusCounts = profile.fieldEvidence.groupingBy { it.validationStatus.name }.eachCount()
+                    if (fieldStatusCounts.isNotEmpty()) {
+                        Text(
+                            "Field status: " + fieldStatusCounts.entries.joinToString(", ") { "${it.key} ${it.value}" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                        )
+                    }
+                }
             }
         }
 
@@ -268,7 +324,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
         validation.findings.forEach { finding ->
             Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
         }
-        PdfPagePreview(path = state.lastExportedPdfPath)
+        PdfPagePreview(path = state.previewPdfPath ?: state.lastExportedPdfPath)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { vm.exportCv(template.id) }, modifier = Modifier.weight(1f)) {
                 Text("Download PDF")
@@ -370,7 +426,7 @@ private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
     validation.findings.forEach { finding ->
         Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
     }
-    PdfPagePreview(path = state.lastExportedPdfPath)
+    PdfPagePreview(path = state.previewPdfPath ?: state.lastExportedPdfPath)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { vm.exportCv(template.id) }, modifier = Modifier.weight(1f)) {
             Text("Download PDF")

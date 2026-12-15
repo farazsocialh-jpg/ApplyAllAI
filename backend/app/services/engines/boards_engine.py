@@ -17,6 +17,11 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
 from .common import DEFAULT_SEARCH_TTL, get_search_cache, stable_key
+try:
+    from ..connector_registry import get_connector_registry
+except Exception:  # pragma: no cover
+    def get_connector_registry():  # type: ignore[misc]
+        return None
 from ..html_text import html_to_markdown
 from ..job_index import (
     NormalizedJob,
@@ -282,11 +287,23 @@ def search_boards(
     sleeper: Callable[[float], None] = time.sleep,
     jobspy_runner: Callable[..., list[NormalizedJob]] | None = None,
     linkedin_fetch: Callable[[str], str] | None = None,
+    registry: Any = None,
 ) -> list[NormalizedJob]:
     """Search major boards, honouring cache, rate limits and the breaker."""
+    if registry is None:
+        try:
+            registry = get_connector_registry()
+        except Exception:  # noqa: BLE001
+            registry = None
     breaker = breaker or BREAKER
     cache = cache if cache is not None else get_search_cache()
     active = [board for board in boards if not breaker.is_open(board)]
+    if registry is not None and hasattr(registry, "get"):
+        active = [
+            board
+            for board in active
+            if not (registry.get(board) is not None and getattr(registry.get(board), "enabled", True) is False)
+        ]
     if not active:
         return []
 
@@ -314,12 +331,30 @@ def search_boards(
             )
             for board in jobspy_boards:
                 breaker.record_success(board)
+            if registry is not None and hasattr(registry, "record_success"):
+                for board in jobspy_boards:
+                    try:
+                        registry.record_success(board)
+                    except Exception:  # noqa: BLE001
+                        pass
         except BlockedBoard as exc:  # pragma: no cover - jobspy reports its own errors
             for board in jobspy_boards:
                 breaker.record_failure(board, blocked=exc.status_code in (403, 429))
+            if registry is not None and hasattr(registry, "record_failure"):
+                for board in jobspy_boards:
+                    try:
+                        registry.record_failure(board)
+                    except Exception:  # noqa: BLE001
+                        pass
         except Exception as exc:  # noqa: BLE001 - missing jobspy, transport error, bad payload
             for board in jobspy_boards:
                 breaker.record_failure(board)
+            if registry is not None and hasattr(registry, "record_failure"):
+                for board in jobspy_boards:
+                    try:
+                        registry.record_failure(board)
+                    except Exception:  # noqa: BLE001
+                        pass
             logger.debug("jobspy_failed error=%s", type(exc).__name__)
 
     # 2) LinkedIn's public guest endpoint, with jitter and a breaker.
@@ -339,11 +374,26 @@ def search_boards(
                 )
             )
             breaker.record_success("linkedin")
+            if registry is not None and hasattr(registry, "record_success"):
+                try:
+                    registry.record_success("linkedin")
+                except Exception:  # noqa: BLE001
+                    pass
         except BlockedBoard as exc:
             breaker.record_failure("linkedin", blocked=True)
+            if registry is not None and hasattr(registry, "record_failure"):
+                try:
+                    registry.record_failure("linkedin")
+                except Exception:  # noqa: BLE001
+                    pass
             logger.warning("board_blocked board=linkedin status=%s", exc.status_code)
         except Exception as exc:  # noqa: BLE001 - never let one board crash search
             breaker.record_failure("linkedin")
+            if registry is not None and hasattr(registry, "record_failure"):
+                try:
+                    registry.record_failure("linkedin")
+                except Exception:  # noqa: BLE001
+                    pass
             logger.debug("board_failed board=linkedin error=%s", type(exc).__name__)
 
     if jobs:

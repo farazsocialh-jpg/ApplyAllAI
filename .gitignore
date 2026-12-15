@@ -19,3 +19,8 @@ __pycache__/
 # Python environments / editable installs
 .venv/
 *.egg-info/
+
+# Cloudflare Worker
+cloudflare-api/node_modules/
+cloudflare-api/.wrangler/
+cloudflare-api/dist/

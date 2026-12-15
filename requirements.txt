@@ -1,0 +1,13 @@
+fastapi
+PyJWT
+cryptography
+psycopg[binary]
+duckdb
+upstash-redis
+huggingface_hub
+httpx
+beautifulsoup4
+scikit-learn
+python-jobspy
+python-dateutil
+pandas

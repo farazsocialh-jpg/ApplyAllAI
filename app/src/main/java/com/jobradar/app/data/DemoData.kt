@@ -176,7 +176,6 @@ object DemoData {
                 activity = RecruitmentActivity.RECENTLY_VERIFIED_OPEN,
                 evidence = listOf("Official careers domain", "Stable posting ID across two crawls"),
             ),
-            visaSponsorship = false,
         ),
         Listing(
             id = "job-orbit-principal-payments",

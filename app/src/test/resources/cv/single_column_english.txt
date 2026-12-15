@@ -1,0 +1,22 @@
+Jordan Lee
+Platform Engineer
+jordan.lee@example.com | +1 415 555 0134 | Austin, United States
+
+SUMMARY
+Platform engineer with seven years of experience in Kubernetes, Terraform and AWS.
+
+EXPERIENCE
+Senior Platform Engineer
+Northwind Cloud, Austin, United States | Feb 2020 - Present
+Operated Kubernetes clusters for 200 services and cut deploy time by half.
+Built Terraform modules for every production account.
+
+Platform Engineer
+Bluepeak Systems, Austin, United States | Jun 2017 - Jan 2020
+Automated CI/CD pipelines and incident runbooks.
+
+EDUCATION
+University of Texas | 2013 - 2017 | BSc Software Engineering
+
+SKILLS
+Kubernetes, Terraform, AWS, Docker, Python, CI/CD

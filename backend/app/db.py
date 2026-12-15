@@ -820,7 +820,8 @@ class TenantStore:
                 eid = str(ev.get("event_id", "")).strip()
                 if eid:
                     seen.add(eid)
-                    acked.append(eid)
+                    if eid not in acked:
+                        acked.append(eid)
         return acked
 
     def save_feed(self, user_id: str, listings: list[dict[str, Any]]) -> None:
@@ -1534,7 +1535,12 @@ class PostgresTenantStore:
 
         conn = psycopg.connect(self.dsn)
         normalized = _normalize_tenant_uuid(user_id)
-        conn.execute("SELECT set_config('app.current_user_id', %s, true)", (normalized,))
+        # Set the session-scoped tenant GUC outside any transaction so the
+        # caller's `with conn.transaction()` commits real work, not just a
+        # savepoint in an implicit transaction that rolls back on close.
+        conn.autocommit = True
+        conn.execute("SELECT set_config('app.current_user_id', %s, false)", (normalized,))
+        conn.autocommit = False
         return conn
 
     def replay_outbox(self, user_id: str, events: list[dict[str, Any]]) -> list[str]:
@@ -1559,7 +1565,8 @@ class PostgresTenantStore:
                             int(ev.get("created_at", time.time())),
                         ),
                     )
-                    acked.append(eid)
+                    if eid not in acked:
+                        acked.append(eid)
             return acked
         finally:
             conn.close()

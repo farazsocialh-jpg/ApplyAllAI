@@ -24,6 +24,9 @@ import java.net.URL
  */
 enum class OutboxSyncDecision { CONTINUE, RETRY, STOP }
 
+/** Maximum WorkManager attempts before a failing outbox replay stops retrying. */
+const val MAX_OUTBOX_RETRIES = 5
+
 /**
  * Maps an HTTP status to the worker's next step. 401 pauses and retries after a
  * silent token refresh; 409 keeps events queued for conflict resolution; 5xx
@@ -46,12 +49,22 @@ class OutboxSyncWorker(
         val prefs = applicationContext.getSharedPreferences("radar", Context.MODE_PRIVATE)
         val token = CvImportClient.authToken(prefs)
         if (token.isBlank()) {
-            // Nothing to authenticate with; treat as success so the work isn't
-            // retried forever. It will be re-scheduled after the next sign-in.
+            // Nothing to authenticate with; keep queued events and wait for sign-in.
+            setSyncState(prefs, SyncState.PAUSED_AUTH)
             return@withContext Result.success()
         }
+        // Cap retries so a permanently failing endpoint stops retrying forever;
+        // queued events stay intact and can be retried after a fresh schedule.
+        if (runAttemptCount >= MAX_OUTBOX_RETRIES) {
+            setSyncState(prefs, SyncState.PAUSED_AUTH)
+            return@withContext Result.failure()
+        }
         // 401 pause: do not drop queued events; resume after re-auth.
-        if (prefs.getBoolean("outbox_paused_auth", false)) return@withContext Result.success()
+        if (prefs.getBoolean("outbox_paused_auth", false)) {
+            setSyncState(prefs, SyncState.PAUSED_AUTH)
+            return@withContext Result.success()
+        }
+        setSyncState(prefs, SyncState.PENDING)
         val db = try {
             RadarDatabase.build(applicationContext)
         } catch (_: Exception) {
@@ -63,7 +76,10 @@ class OutboxSyncWorker(
         } catch (_: Exception) {
             return@withContext Result.retry()
         }
-        if (pending.isEmpty()) return@withContext Result.success()
+        if (pending.isEmpty()) {
+            setSyncState(prefs, SyncState.DONE)
+            return@withContext Result.success()
+        }
 
         val allowHttp = CvImportClient.isDebuggable(applicationContext)
         val base = CvImportClient.baseUrl(prefs)
@@ -95,26 +111,39 @@ class OutboxSyncWorker(
             if (code == 401) {
                 // Pause without dropping queued events, then try a silent refresh.
                 prefs.edit().putBoolean("outbox_paused_auth", true).apply()
+                setSyncState(prefs, SyncState.PAUSED_AUTH)
                 val refreshed = com.jobradar.app.data.AuthClient.refresh(prefs, allowHttp)
-                return@withContext if (refreshed is com.jobradar.app.data.AuthResult.Success) Result.retry() else Result.success()
+                if (refreshed is com.jobradar.app.data.AuthResult.Success) {
+                    prefs.edit().putBoolean("outbox_paused_auth", false).apply()
+                    setSyncState(prefs, SyncState.RETRYING)
+                    return@withContext Result.retry()
+                }
+                return@withContext Result.success()
             }
             if (code == 409) {
                 // ETag conflict: keep events queued and flag for side-by-side resolver.
                 prefs.edit().putBoolean("outbox_conflict", true).apply()
+                setSyncState(prefs, SyncState.CONFLICT)
                 return@withContext Result.success()
             }
             if (code !in 200..299) {
+                setSyncState(prefs, if (code in 500..599) SyncState.RETRYING else SyncState.PAUSED_AUTH)
                 return@withContext if (code in 500..599) Result.retry() else Result.failure()
             }
             val body = connection.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
             // Only the acked ids are marked synced; anything else stays pending
             // so the next run replays it. An unreadable ack is retried rather
             // than silently dropping events.
-            if (!applyAck(outbox, body)) return@withContext Result.retry()
+            if (!applyAck(outbox, body)) {
+                setSyncState(prefs, SyncState.RETRYING)
+                return@withContext Result.retry()
+            }
             connection.getHeaderField("ETag")?.let { prefs.edit().putString("outbox_etag", it).apply() }
             prefs.edit().putBoolean("outbox_paused_auth", false).putBoolean("outbox_conflict", false).apply()
+            setSyncState(prefs, if (outbox.pendingCount() > 0) SyncState.PENDING else SyncState.DONE)
             Result.success()
         } catch (_: Exception) {
+            setSyncState(prefs, SyncState.RETRYING)
             Result.retry()
         } finally {
             connection?.disconnect()
@@ -163,3 +192,36 @@ internal suspend fun applyAck(outbox: OutboxRepository, responseBody: String): B
     outbox.markSynced(acked)
     return true
 }
+
+/** Persist the observable sync state to shared preferences without PII. */
+internal fun setSyncState(prefs: android.content.SharedPreferences, state: SyncState) {
+    prefs.edit().putString("outbox_sync_state", state.name).apply()
+}
+
+/** Read the persisted sync state, defaulting to IDLE. */
+internal fun parseSyncState(value: String?): SyncState =
+    runCatching { SyncState.valueOf(value.orEmpty()) }.getOrDefault(SyncState.IDLE)
+
+/** Backwards-friendly aliases. */
+internal fun syncStateFromPrefs(prefs: android.content.SharedPreferences): SyncState =
+    parseSyncState(prefs.getString("outbox_sync_state", null))
+
+// Pause helpers (backwards-friendly aliases).
+internal fun isOutboxPaused(prefs: android.content.SharedPreferences): Boolean =
+    prefs.getBoolean("outbox_paused_auth", false)
+
+internal fun clearOutboxPause(prefs: android.content.SharedPreferences) {
+    prefs.edit().putBoolean("outbox_paused_auth", false).apply()
+}
+
+internal fun setOutboxPaused(prefs: android.content.SharedPreferences, paused: Boolean) {
+    prefs.edit().putBoolean("outbox_paused_auth", paused).apply()
+}
+
+internal fun outboxSyncState(prefs: android.content.SharedPreferences): SyncState =
+    syncStateFromPrefs(prefs)
+
+// Retry cap alias.
+const val MAX_RETRIES: Int = MAX_OUTBOX_RETRIES
+
+internal val SyncState.wire: String get() = name.lowercase().replace('_', '-')

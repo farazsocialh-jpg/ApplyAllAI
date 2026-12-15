@@ -19,7 +19,7 @@ extensions.configure<ApplicationExtension> {
         targetSdk = 35
         versionCode = 2
         versionName = "0.3.0-phase3"
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"${project.findProperty("APPLYALLAI_API_BASE_URL") ?: System.getenv("APPLYALLAI_API_BASE_URL") ?: "https://applyallai-83421.containers.snapdeploy.app"}\"")
+        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"${project.findProperty("APPLYALLAI_API_BASE_URL") ?: System.getenv("APPLYALLAI_API_BASE_URL") ?: "https://applyallai.onrender.com"}\"")
     }
 
     signingConfigs {
@@ -46,6 +46,17 @@ extensions.configure<ApplicationExtension> {
             if (!storePath.isNullOrBlank()) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+    }
+
+    androidResources {
+        // The ONNX session reads the model with an mmap; keep it uncompressed.
+        noCompress += listOf("onnx", "ort")
+    }
+
+    bundle {
+        abi {
+            enableSplit = true
         }
     }
 
@@ -125,6 +136,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     // On-device CV parsing (Apache-2.0 PDF engine + Google ML Kit OCR).
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation(libs.androidx.compose.ui.tooling.preview)
     testImplementation(libs.junit)
@@ -135,5 +147,9 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
+    // Framework SQLite driver for the Room migration test.
+    testImplementation("androidx.sqlite:sqlite-framework:2.4.0")
+    // JVM ONNX runtime lets unit tests run the same bundled NER model off-device.
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.20.0")
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

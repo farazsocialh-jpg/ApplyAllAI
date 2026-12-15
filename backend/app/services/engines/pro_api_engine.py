@@ -1,8 +1,9 @@
-"""Paid-tier API gap filler (JSearch or SerpAPI Google Jobs).
+"""Disabled paid job-API gap filler (JSearch / SerpAPI Google Jobs).
 
-Only used when the caller's tier is ``pro``, an API key is configured, the
-platform spend breaker allows metered traffic and the 12-hour cache misses.
-Free-tier users never reach this module.
+Commercial compliance (Phase 6): the product uses zero paid third-party job
+APIs. The paid provider gate is permanently closed, so no API key, network
+call or metered spend can occur even if legacy environment keys exist. Free
+zero-key sources and the Hugging Face catalog remain the discovery engines.
 """
 
 from __future__ import annotations
@@ -33,7 +34,14 @@ def _default_get_json(url: str, headers: Mapping[str, str]) -> Any:
     return http_get_json(url, headers=headers, timeout=30.0)
 
 
+#: Commercial gate: paid third-party job APIs are disabled by policy.
+PAID_JOB_APIS_ENABLED = False
+
+
 def configured_provider() -> str | None:
+    """Return the active paid provider; always ``None`` while disabled."""
+    if not PAID_JOB_APIS_ENABLED:
+        return None
     if os.environ.get("JSEARCH_API_KEY", "").strip():
         return "jsearch"
     if os.environ.get("SERPAPI_KEY", "").strip():
@@ -42,7 +50,9 @@ def configured_provider() -> str | None:
 
 
 def pro_allowed(tier: str, budget: Any | None = None) -> bool:
-    """Tier + key + platform-budget gate for the paid gap filler."""
+    """Paid gate is closed for zero-paid-API compliance."""
+    if not PAID_JOB_APIS_ENABLED:
+        return False
     if str(tier).lower() != "pro":
         return False
     if configured_provider() is None:
@@ -196,8 +206,8 @@ def search_pro(
     cache: Any | None = None,
     get_json: Getter | None = None,
 ) -> tuple[list[NormalizedJob], str]:
-    """Return ``(jobs, source)``; ``([], "")`` when the gate is closed."""
-    if not pro_allowed(tier, budget):
+    """Return ``(jobs, source)``; always ``([], "")`` when paid APIs are off."""
+    if not PAID_JOB_APIS_ENABLED or not pro_allowed(tier, budget):
         return [], ""
     provider = configured_provider()
     if provider is None:

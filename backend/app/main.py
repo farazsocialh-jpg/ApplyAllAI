@@ -29,10 +29,11 @@ from .auth import AuthStore, create_auth_store, decode_jwt, verify_google_id_tok
 from .db import TenantStore, create_tenant_store
 from .http_helpers import (
     FileValidationError,
-    IdempotencyStore,
-    SlidingWindowRateLimiter,
     SSRFError,
     assert_public_url,
+    build_idempotency_store,
+    build_rate_limiter,
+    build_shared_kv,
     check_optimistic_concurrency,
     compute_etag,
     etag_weak_match,
@@ -67,15 +68,15 @@ logger = logging.getLogger("applyallai.api")
 #: Correlation ID for the current request (never contains user data).
 correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")
 
-idempotency_store = IdempotencyStore()
+idempotency_store = build_idempotency_store()
 parser = CvEnsembleParser()
 auth_store = create_auth_store()
 tenant_store = create_tenant_store()
 
-# In-memory ETag bookkeeping for the single current profile version, scoped by
-# authenticated caller so concurrent tenants never collide on If-Match.  In a
-# multi-worker deployment back this with Redis / a version column in Postgres.
-_CURRENT_PROFILE_ETAG: dict[str, str] = {}
+# ETag bookkeeping for the single current profile version, scoped by
+# authenticated caller so concurrent tenants never collide on If-Match.  Backed
+# by Redis when REDIS_URL is set, so every worker agrees; local dict otherwise.
+_CURRENT_PROFILE_ETAG = build_shared_kv("applyall:profile_etag:")
 _PROFILE_SCOPE_PREFIX = "profile:current:"
 
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -102,7 +103,7 @@ def _v24_deps() -> api_v24.V24Deps:
     return _V24_DEPS
 
 
-rate_limiter = SlidingWindowRateLimiter()
+rate_limiter = build_rate_limiter()
 _RATE_LIMIT_REQUESTS = 30
 _RATE_LIMIT_WINDOW_SECONDS = 60.0
 _ETAG_JSON = dict(sort_keys=True, separators=(",", ":"))
@@ -127,9 +128,9 @@ _PREFERENCE_TYPES: dict[str, type] = {
     "timezone": str,
 }
 
-#: Privacy deletion progress, keyed by opaque caller scope.  In-memory for the
-#: single-process deployment; move to Redis/Postgres for multi-worker setups.
-_DELETION_STATUS: dict[str, dict[str, Any]] = {}
+#: Privacy deletion progress, keyed by opaque caller scope.  Redis-backed when
+#: REDIS_URL is set so a follow-up request can hit any worker.
+_DELETION_STATUS = build_shared_kv("applyall:deletion:")
 
 
 def _caller_user_id(caller: str) -> str | None:
@@ -257,16 +258,28 @@ def _require_auth(request: Request) -> str:
 
 
 def _optional_auth(request: Request) -> str | None:
-    """Resolve the caller when credentials are present, else return None.
+    """Resolve the caller when credentials are present, else None.
 
-    Used by public lookup endpoints (geo lists) so they stay usable before
-    sign-in while rate limiting still distinguishes known callers.
+    Used by endpoints that allow unauthenticated (free-tier) access.  A valid
+    access JWT or the static API token maps to a caller identity; anything else
+    (including the dev fallback) yields None so the caller can be treated as
+    anonymous.
     """
-    try:
-        return _require_auth(request)
-    except HTTPException:
+    authorization = str(request.headers.get("authorization", "")).strip()
+    scheme, separator, supplied = authorization.partition(" ")
+    token = supplied.strip() if separator and scheme.lower() == "bearer" else ""
+
+    if not token:
         return None
 
+    payload = decode_jwt(token, expected_type="access")
+    if payload and payload.get("sub"):
+        return f"user:{payload['sub']}"
+
+    expected = os.environ.get("API_AUTH_TOKEN", "").strip()
+    if expected and hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8")):
+        return "token:" + _caller_scope(token)
+    return None
 
 def _enforce_rate_limit(caller_id: str) -> None:
     """Reject a caller that exceeded the in-process sliding window."""
@@ -411,9 +424,13 @@ def create_app() -> Any:
     async def health() -> dict[str, Any]:
         return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
 
+    @app.get("/", include_in_schema=False)
+    async def root() -> dict[str, Any]:
+        return {"status": "ok"}
+
     @app.get("/health", include_in_schema=False)
     async def health_root() -> dict[str, Any]:
-        return {"status": "ok", "service": "applyallai-backend", "version": "0.1.0"}
+        return {"status": "ok"}
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, Any]:
@@ -458,12 +475,25 @@ def create_app() -> Any:
     @app.post("/api/v1/auth/login")
     async def auth_login(request: Request) -> dict[str, Any]:
         payload = await json_object(request)
-        result = auth_store.login(
-            str(payload.get("email") or ""),
-            str(payload.get("password") or ""),
-        )
+        email = str(payload.get("email") or "")
+        if getattr(auth_store, "is_login_locked", lambda _e: False)(email):
+            retry_after = getattr(auth_store, "login_retry_after", lambda _e: 0.0)(email)
+            raise HTTPException(
+                status_code=429,
+                detail="account temporarily locked",
+                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+            )
+        result = auth_store.login(email, str(payload.get("password") or ""))
         if result is None:
+            if getattr(auth_store, "is_login_locked", lambda _e: False)(email):
+                retry_after = getattr(auth_store, "login_retry_after", lambda _e: 0.0)(email)
+                raise HTTPException(
+                    status_code=429,
+                    detail="account temporarily locked",
+                    headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+                )
             raise HTTPException(status_code=401, detail="invalid credentials")
+        auth_store.record_login_success(email)
         user_id, access_token, refresh_token = result
         return {
             "user_id": user_id,
@@ -596,7 +626,7 @@ def create_app() -> Any:
             if_match = request.headers.get("if-match")
             if current and if_match and not check_optimistic_concurrency(if_match, current):
                 raise HTTPException(status_code=412, detail="profile version conflict")
-            _CURRENT_PROFILE_ETAG[profile_scope] = etag
+            _CURRENT_PROFILE_ETAG.set(profile_scope, etag)
 
         logger.info(
             "profile_import",
@@ -755,7 +785,7 @@ def create_app() -> Any:
             "account_deleted": account_deleted,
             "crypto_shredded": crypto_shredded,
         }
-        _DELETION_STATUS[scope] = status
+        _DELETION_STATUS.set(scope, status)
         return status
 
     @app.get("/api/v1/privacy/deletion-status")
@@ -899,19 +929,22 @@ def create_app() -> Any:
 
     @app.post("/api/v1/jobs/search")
     async def jobs_search(
-        request: Request, caller: str = Depends(_require_auth)
+        request: Request, caller: str | None = Depends(_optional_auth)
     ) -> dict[str, Any]:
         """Multi-engine catalog search: local FTS/ranking + feeds/boards + pro API."""
-        _enforce_rate_limit(caller)
         payload = await json_object(request)
-        return await _run_job_search(_job_search_request(payload), caller)
+        search_request = _job_search_request(payload)
+        if caller is None and search_request.tier == "pro":
+            raise HTTPException(status_code=401, detail="Authentication required for pro search")
+        caller_id = caller if caller is not None else "anonymous"
+        _enforce_rate_limit(caller_id)
+        return await _run_job_search(search_request, caller_id)
 
     @app.get("/api/v1/jobs/search")
     async def jobs_search_get(
-        request: Request, caller: str = Depends(_require_auth)
+        request: Request, caller: str | None = Depends(_optional_auth)
     ) -> dict[str, Any]:
         """Query-string form of the same search (roles=a,b&skills=c&tier=free)."""
-        _enforce_rate_limit(caller)
 
         def values(name: str) -> list[str]:
             collected: list[str] = []
@@ -940,6 +973,8 @@ def create_app() -> Any:
             "closing_soon": str(request.query_params.get("closing_soon") or "").lower() in {"1", "true", "yes"},
             "work_modes": values("work_modes"),
             "employment_types": values("employment_types"),
+            "remote_scopes": values("remote_scopes"),
+            "seniorities": values("seniorities"),
             "query": single("query"),
             "tier": single("tier") or "free",
             "limit": limit,
@@ -947,8 +982,36 @@ def create_app() -> Any:
             "mode": single("mode") or single("view") or "matched",
             "all_jobs": str(request.query_params.get("all_jobs") or "").lower() in {"1", "true", "yes"},
             "unfiltered": str(request.query_params.get("unfiltered") or "").lower() in {"1", "true", "yes"},
+            "posted_within_days": (lambda v: int(v) if v and v.strip().isdigit() else 0)(request.query_params.get("posted_within_days")),
         }
-        return await _run_job_search(_job_search_request(payload), caller)
+        search_request = _job_search_request(payload)
+        if caller is None and search_request.tier == "pro":
+            raise HTTPException(status_code=401, detail="Authentication required for pro search")
+        caller_id = caller if caller is not None else "anonymous"
+        _enforce_rate_limit(caller_id)
+        return await _run_job_search(search_request, caller_id)
+
+    @app.get("/api/v1/jobs/description")
+    async def job_description(
+        country: str,
+        category: str,
+        job_id: str,
+        caller: str | None = Depends(_optional_auth),
+    ) -> dict[str, Any]:
+        """Lazy-load a full Hugging Face posting description on demand."""
+        from .services.engines.common import get_search_cache as _gsc, stable_key as _sk
+        cache = _gsc()
+        key = _sk("hf_desc", country.upper(), category, job_id)
+        cached = cache.get(key)
+        if isinstance(cached, dict):
+            return cached
+        row = await asyncio.to_thread(
+            job_search.get_hf_job_description, country.upper(), category, job_id
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="Description not found")
+        cache.set(key, row, ttl=3600)
+        return row
 
     def _research_contact(job_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         domain = str(payload.get("company_domain") or "").strip()

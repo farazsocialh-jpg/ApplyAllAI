@@ -1,5 +1,12 @@
 package com.jobradar.app.ui.feed
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -58,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -65,6 +74,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.jobradar.app.FeedMode
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -72,11 +82,23 @@ import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.data.RankedListing
+import com.jobradar.app.data.seniorityLabel
 import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MatteInk
 import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.components.EligibilityBadge
+import com.jobradar.app.ui.components.SponsorshipBadge
+import com.jobradar.app.ui.components.SponsorLicenceBadge
+import com.jobradar.app.ui.components.RemoteScopeBadge
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
+import com.jobradar.core.contracts.SponsorshipState
+import com.jobradar.core.match.SkillLink
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -85,11 +107,29 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * True when the listing shares a skill or a target-role word with the profile.
+ * Used by the Matched tab so unrelated roles stay under Explore.
+ */
+private fun hasRoleTie(ranked: RankedListing, targetTitles: List<String>): Boolean {
+    if (ranked.skillHits.isNotEmpty() || ranked.fit.matches.any { it.link != SkillLink.NONE }) {
+        return true
+    }
+    val titleLower = ranked.listing.title.lowercase()
+    val stopWords = setOf("senior", "junior", "lead", "global", "manager", "associate", "remote", "usa", "pakistan")
+    val roleWords = targetTitles
+        .flatMap { it.lowercase().split(Regex("""[^a-z0-9]+""")) }
+        .filter { it.length >= 4 && it !in stopWords }
+        .toSet()
+    return roleWords.any { titleLower.contains(it) }
+}
+
 /** `Posted Dec 7 (2d ago)` from an ISO-8601 instant. */
 private fun postedLine(iso: String?, hoursAgo: Double): String {
     val instant = parseInstant(iso)
     return if (instant == null) {
-        "Posted ${postedLabel(hoursAgo)}"
+        // postedLabel already starts with "posted", so only its first letter changes.
+        postedLabel(hoursAgo).replaceFirstChar { it.uppercase() }
     } else {
         val date = DateTimeFormatter.ofPattern("MMM d", Locale.US).withZone(ZoneOffset.UTC).format(instant)
         "Posted $date (${agoLabel(instant)})"
@@ -144,6 +184,9 @@ fun RadarFeedScreen(
     // Draft filter values: applied to the ViewModel only on Apply.
     var workModes by remember { mutableStateOf(state.workModeFilter) }
     var employmentTypes by remember { mutableStateOf(state.employmentTypeFilter) }
+    var remoteScopes by remember { mutableStateOf(state.remoteScopeFilter) }
+    var seniorities by remember { mutableStateOf(state.seniorityFilter) }
+    var postedWithinDaysDraft by remember { mutableStateOf(state.postedWithinDays) }
     var minMatch by remember { mutableStateOf(state.minMatchPercent) }
     var closingSoonDraft by remember { mutableStateOf(state.closingSoonOnly) }
     var customCity by remember { mutableStateOf("") }
@@ -154,20 +197,67 @@ fun RadarFeedScreen(
         if (showFilters) {
             workModes = state.workModeFilter
             employmentTypes = state.employmentTypeFilter
+            remoteScopes = state.remoteScopeFilter
+            seniorities = state.seniorityFilter
+            postedWithinDaysDraft = state.postedWithinDays
             minMatch = state.minMatchPercent
             closingSoonDraft = state.closingSoonOnly
         }
     }
 
+    // Coarse location: only asked while the country is still unknown, and only
+    // fills fields the CV/persona did not already provide.
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun detectCoarseLocation() {
+        scope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                    val providers = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+                    val loc = providers
+                        .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+                        .firstOrNull()
+                    if (loc == null) return@runCatching null
+                    @Suppress("DEPRECATION")
+                    val address = Geocoder(context, Locale.getDefault())
+                        .getFromLocation(loc.latitude, loc.longitude, 1)
+                        ?.firstOrNull()
+                    if (address == null) null
+                    else address.countryCode.orEmpty() to (address.locality ?: address.subAdminArea).orEmpty()
+                }.getOrNull()
+            }
+            resolved?.let { (cc, city) -> vm.applyDetectedLocation(cc, city) }
+        }
+    }
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) detectCoarseLocation() }
+    LaunchedEffect(Unit) {
+        if (state.selectedCountry.isBlank()) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) detectCoarseLocation() else locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+
     val activeFilters = state.workModeFilter.size + state.employmentTypeFilter.size +
+        state.remoteScopeFilter.size + state.seniorityFilter.size +
+        (if (state.postedWithinDays > 0) 1 else 0) +
         (if (state.minMatchPercent > 0) 1 else 0) +
         (if (state.closingSoonOnly) 1 else 0)
     val isUrl = query.trim().startsWith("http://") || query.trim().startsWith("https://")
     val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
 
     Column(modifier.fillMaxSize()) {
+        // Edge-to-edge window: the header sits below the system status bar.
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp),
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 20.dp, end = 8.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Jobs", style = MaterialTheme.typography.displayMedium, modifier = Modifier.weight(1f))
@@ -276,10 +366,15 @@ fun RadarFeedScreen(
                     Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val isRemote = "remote" in state.workModeFilter
                     val place = when {
+                        state.selectedCity.isNotBlank() && state.selectedCountry.isNotBlank() && isRemote ->
+                            "Remote · ${state.selectedCity}, ${state.selectedCountry}"
                         state.selectedCity.isNotBlank() && state.selectedCountry.isNotBlank() ->
                             "${state.selectedCity}, ${state.selectedCountry}"
+                        state.selectedCountry.isNotBlank() && isRemote -> "Remote · ${state.selectedCountry}"
                         state.selectedCountry.isNotBlank() -> state.selectedCountry
+                        isRemote -> "Remote"
                         else -> "Worldwide"
                     }
                     Text(
@@ -322,7 +417,10 @@ fun RadarFeedScreen(
 
         val visibleFeed = state.feed.filter { ranked ->
             val mode = ranked.listing.workMode.trim().lowercase()
-            (state.workModeFilter.isEmpty() || mode in state.workModeFilter) &&
+            // Matched keeps only roles with a skill or target-title tie.
+            // Roles with no overlap stay under Explore.
+            (allJobs || hasRoleTie(ranked, state.activePersona.targetTitles)) &&
+                (state.workModeFilter.isEmpty() || mode in state.workModeFilter || mode == "unknown") &&
                 (
                     state.employmentTypeFilter.isEmpty() ||
                         state.employmentTypeFilter.any { it.equals(ranked.listing.employmentType, ignoreCase = true) }
@@ -439,6 +537,50 @@ fun RadarFeedScreen(
                         )
                     }
                 }
+                Text("Remote scope", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = remoteScopes.isEmpty(),
+                        onClick = { remoteScopes = emptySet() },
+                        label = { Text("Any") },
+                    )
+                    listOf("WORLDWIDE", "REGION", "COUNTRY", "UNCLEAR").forEach { value ->
+                        FilterChip(
+                            selected = value in remoteScopes,
+                            onClick = {
+                                remoteScopes = if (value in remoteScopes) remoteScopes - value else remoteScopes + value
+                            },
+                            label = { Text(value.lowercase().replaceFirstChar { it.uppercase() }) },
+                        )
+                    }
+                }
+                Text("Seniority", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = seniorities.isEmpty(),
+                        onClick = { seniorities = emptySet() },
+                        label = { Text("Any") },
+                    )
+                    listOf("Intern", "Graduate", "Junior", "Mid", "Senior", "Staff", "Lead", "Principal", "Head", "Director", "Chief", "VP", "Unspecified").forEach { value ->
+                        FilterChip(
+                            selected = value in seniorities,
+                            onClick = {
+                                seniorities = if (value in seniorities) seniorities - value else seniorities + value
+                            },
+                            label = { Text(value) },
+                        )
+                    }
+                }
+                Text("Posted", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "Any", 1 to "24h", 7 to "7d", 30 to "30d").forEach { (days, label) ->
+                        FilterChip(
+                            selected = postedWithinDaysDraft == days,
+                            onClick = { postedWithinDaysDraft = days },
+                            label = { Text(label) },
+                        )
+                    }
+                }
                 Text(
                     if (minMatch == 0) "Minimum match · Any" else "Minimum match · $minMatch%+",
                     style = MaterialTheme.typography.titleSmall,
@@ -468,13 +610,16 @@ fun RadarFeedScreen(
                     TextButton(onClick = {
                         workModes = emptySet()
                         employmentTypes = emptySet()
+                        remoteScopes = emptySet()
+                        seniorities = emptySet()
+                        postedWithinDaysDraft = 0
                         minMatch = 0
                         closingSoonDraft = false
                         vm.resetFilters()
                         showFilters = false
                     }) { Text("Reset") }
                     Button(onClick = {
-                        vm.applyFilters(workModes, employmentTypes, minMatch, closingSoonDraft)
+                        vm.applyFilters(workModes, employmentTypes, minMatch, closingSoonDraft, remoteScopes, seniorities, postedWithinDaysDraft)
                         showFilters = false
                     }) { Text("Apply") }
                 }
@@ -492,10 +637,9 @@ fun RadarFeedScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Location", style = MaterialTheme.typography.titleLarge)
-                LaunchedEffect(showLocation, countryQuery) {
-                    if (showLocation) {
-                        kotlinx.coroutines.delay(250L)
-                        vm.loadGeoCountries(countryQuery)
+                LaunchedEffect(showLocation) {
+                    if (showLocation && state.geoCountries.isEmpty()) {
+                        vm.loadGeoCountries("")
                     }
                 }
                 LaunchedEffect(showLocation, state.selectedCountry, cityQuery) {
@@ -506,12 +650,20 @@ fun RadarFeedScreen(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = state.selectedCountry.isBlank() && state.selectedCity.isBlank(),
+                        selected = state.selectedCountry.isBlank() && state.selectedCity.isBlank() && "remote" !in state.workModeFilter,
                         onClick = {
                             vm.clearLocationFilter()
                             showLocation = false
                         },
-                        label = { Text("Worldwide / Remote") },
+                        label = { Text("Worldwide") },
+                    )
+                    FilterChip(
+                        selected = "remote" in state.workModeFilter,
+                        onClick = {
+                            vm.setRemoteOnly("remote" !in state.workModeFilter)
+                            showLocation = false
+                        },
+                        label = { Text("Remote") },
                     )
                 }
                 Text("Country", style = MaterialTheme.typography.titleSmall)
@@ -685,7 +837,7 @@ private fun CompactJobCard(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        "${ranked.percent}% Match",
+                        ranked.fit.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MatteInk,
                         fontWeight = FontWeight.SemiBold,
@@ -699,6 +851,22 @@ private fun CompactJobCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            // Gates are shown, not hidden, and the reason comes from the
+            // backend decision.
+            blockedBadgeText(ranked)?.let { reason ->
+                BlockedPill(badge = reason, modifier = Modifier.fillMaxWidth())
+            }
+            // Only known facts are shown; an unclear or unknown state is not a pill.
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (listing.eligibility != EligibilityState.UNCLEAR) EligibilityBadge(listing.eligibility)
+                if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
+                if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
+                if (listing.remoteScope != RemoteScope.UNCLEAR) {
+                    RemoteScopeBadge(listing.remoteScope, region = null, countries = listing.remoteCountries)
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     postedLine(listing.postedAt, listing.postedHoursAgo),

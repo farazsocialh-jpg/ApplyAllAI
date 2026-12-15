@@ -1,6 +1,7 @@
 package com.jobradar.app.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -69,20 +70,43 @@ data class ListingCacheEntity(
     val employmentType: String,
     val salaryMin: Int? = null,
     val salaryMax: Int? = null,
+    val salaryCurrency: String? = null,
     val description: String,
     val skillsCsv: String = "",
     val postedHoursAgo: Double = 0.0,
     val sourceTier: Int = 1,
     val sourceLabel: String = "",
     val applyUrl: String,
-    val visaSponsorship: Boolean = true,
     val requiresLicense: Boolean = false,
     val requiresClearance: Boolean = false,
     val languageRequirement: String? = null,
+    @ColumnInfo(defaultValue = "UNKNOWN")
+    val sponsorshipState: String = "UNKNOWN",
+    @ColumnInfo(defaultValue = "UNKNOWN")
+    val sponsorLicence: String = "UNKNOWN",
+    @ColumnInfo(defaultValue = "UNCLEAR")
+    val remoteScope: String = "UNCLEAR",
+    @ColumnInfo(defaultValue = "")
+    val remoteCountriesCsv: String = "",
+    @ColumnInfo(defaultValue = "UNCLEAR")
+    val eligibilityState: String = "UNCLEAR",
+    @ColumnInfo(defaultValue = "")
+    val eligibilityEvidenceCsv: String = "",
+    @ColumnInfo(defaultValue = "")
+    val eligibilityBlockersCsv: String = "",
+    val firstSeenAt: String? = null,
+    val lastVerifiedAt: String? = null,
     val trustEmployer: String = "UNKNOWN",
     val trustListing: String = "UNVERIFIED",
     val trustActivity: String = "STALE",
     val cachedAt: Long = System.currentTimeMillis(),
+    /**
+     * Legacy v5 column. Nothing reads it and no code sets it to true; it stays
+     * only so v9 adds its columns instead of rebuilding the table and risking
+     * the user's cached rows. Sponsorship now comes from [sponsorshipState].
+     */
+    @ColumnInfo(defaultValue = "0")
+    val visaSponsorship: Boolean = false,
 ) {
     fun toListing(): Listing = Listing(
         id = id,
@@ -95,16 +119,28 @@ data class ListingCacheEntity(
         employmentType = employmentType,
         salaryMin = salaryMin,
         salaryMax = salaryMax,
+        salaryCurrency = salaryCurrency,
         description = description,
         skills = skillsCsv.split(",").map { it.trim() }.filter { it.isNotBlank() },
         postedHoursAgo = postedHoursAgo,
         sourceTier = sourceTier,
         sourceLabel = sourceLabel,
         applyUrl = applyUrl,
-        visaSponsorship = visaSponsorship,
         requiresLicense = requiresLicense,
         requiresClearance = requiresClearance,
         languageRequirement = languageRequirement,
+        sponsorship = com.jobradar.core.contracts.SponsorshipState.fromWire(sponsorshipState),
+        sponsorLicence = com.jobradar.core.contracts.SponsorLicence.fromWire(sponsorLicence),
+        remoteScope = com.jobradar.core.contracts.RemoteScope.fromWire(remoteScope),
+        remoteCountries = remoteCountriesCsv
+            .split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() },
+        eligibility = com.jobradar.core.contracts.EligibilityState.fromWire(eligibilityState),
+        eligibilityEvidence = eligibilityEvidenceCsv
+            .split("\u001f").map { it.trim() }.filter { it.isNotBlank() },
+        eligibilityBlockers = eligibilityBlockersCsv
+            .split("\u001f").map { it.trim() }.filter { it.isNotBlank() },
+        firstSeenAt = firstSeenAt,
+        lastVerifiedAt = lastVerifiedAt,
         trust = com.jobradar.core.trust.TrustDraft(
             employer = runCatching { com.jobradar.core.trust.EmployerLegitimacy.valueOf(trustEmployer) }.getOrDefault(com.jobradar.core.trust.EmployerLegitimacy.UNKNOWN),
             listing = runCatching { com.jobradar.core.trust.ListingAuthenticity.valueOf(trustListing) }.getOrDefault(com.jobradar.core.trust.ListingAuthenticity.UNVERIFIED),
@@ -125,16 +161,25 @@ data class ListingCacheEntity(
             employmentType = l.employmentType,
             salaryMin = l.salaryMin,
             salaryMax = l.salaryMax,
+            salaryCurrency = l.salaryCurrency,
             description = l.description,
             skillsCsv = l.skills.joinToString(","),
             postedHoursAgo = l.postedHoursAgo,
             sourceTier = l.sourceTier,
             sourceLabel = l.sourceLabel,
             applyUrl = l.applyUrl,
-            visaSponsorship = l.visaSponsorship,
             requiresLicense = l.requiresLicense,
             requiresClearance = l.requiresClearance,
             languageRequirement = l.languageRequirement,
+            sponsorshipState = l.sponsorship.wire,
+            sponsorLicence = l.sponsorLicence.wire,
+            remoteScope = l.remoteScope.wire,
+            remoteCountriesCsv = l.remoteCountries.joinToString(",") { it.uppercase() },
+            eligibilityState = l.eligibility.wire,
+            eligibilityEvidenceCsv = l.eligibilityEvidence.joinToString("\u001f"),
+            eligibilityBlockersCsv = l.eligibilityBlockers.joinToString("\u001f"),
+            firstSeenAt = l.firstSeenAt,
+            lastVerifiedAt = l.lastVerifiedAt,
             trustEmployer = l.trust.employer.name,
             trustListing = l.trust.listing.name,
             trustActivity = l.trust.activity.name,
@@ -170,7 +215,7 @@ interface ListingCacheDao {
         InboxSignalEntity::class,
         ListingCacheEntity::class,
     ],
-    version = 7,
+    version = 9,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -402,13 +447,64 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 adds the canonical contract columns (sponsorship, remote scope,
+         * eligibility, salary currency, provenance). Additive only: old rows
+         * keep neutral values and no data is dropped.
+         */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE listing_cache ADD COLUMN salaryCurrency TEXT")
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN sponsorshipState TEXT NOT NULL DEFAULT 'UNKNOWN'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN remoteScope TEXT NOT NULL DEFAULT 'UNCLEAR'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN remoteCountriesCsv TEXT NOT NULL DEFAULT ''"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN eligibilityState TEXT NOT NULL DEFAULT 'UNCLEAR'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN eligibilityEvidenceCsv TEXT NOT NULL DEFAULT ''"
+                )
+                database.execSQL("ALTER TABLE listing_cache ADD COLUMN firstSeenAt TEXT")
+                database.execSQL("ALTER TABLE listing_cache ADD COLUMN lastVerifiedAt TEXT")
+            }
+        }
+
+        /**
+         * v9 adds the Phase 2 fields (sponsor licence, eligibility blockers).
+         *
+         * Additive only: two `ALTER TABLE ADD COLUMN` statements. The legacy
+         * `visaSponsorship` column stays in the table and is never read. A
+         * rebuild would risk the user's cached rows for no gain, so no table is
+         * copied or dropped.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN sponsorLicence TEXT NOT NULL DEFAULT 'UNKNOWN'"
+                )
+                database.execSQL(
+                    "ALTER TABLE listing_cache ADD COLUMN eligibilityBlockersCsv TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         fun build(context: Context): RadarDatabase {
             val app = context.applicationContext
             System.loadLibrary("sqlcipher")
             val passphrase = DbKeyStore.passphrase(app)
             val encryptionReady = encryptLegacyPlaintextDatabase(app, passphrase)
             val builder = Room.databaseBuilder(app, RadarDatabase::class.java, "radar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
+                    MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                    MIGRATION_8_9,
+                )
             if (encryptionReady) {
                 builder.openHelperFactory(
                     SupportOpenHelperFactory(passphrase.toByteArray(Charsets.UTF_8)),
@@ -465,6 +561,19 @@ abstract class RadarDatabase : RoomDatabase() {
         }
     }
 }
+
+/** Observable state of the outbox sync pipeline. */
+enum class SyncState {
+    IDLE,
+    PENDING,
+    PAUSED_AUTH,
+    CONFLICT,
+    RETRYING,
+    DONE,
+}
+
+/** Backwards-friendly alias used by some callers. */
+typealias OutboxSyncState = SyncState
 
 object OutboxTypes {
     const val SAVE = "save"

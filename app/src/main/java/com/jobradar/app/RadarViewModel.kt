@@ -22,19 +22,20 @@ import com.jobradar.app.data.ApplicationEventEntity
 import com.jobradar.app.data.ApplySnapshotEntity
 import com.jobradar.app.data.CvDraftEntity
 import com.jobradar.app.data.CvDraftInfo
-import com.jobradar.app.data.CvFileParser
 import com.jobradar.app.data.CvImportClient
+import com.jobradar.app.data.AuthTokenCrypto
 import com.jobradar.app.data.DbKeyStore
 import com.jobradar.app.data.ContactVerification
-import com.jobradar.app.data.CvTextParser
 import com.jobradar.app.data.DemoData
-import com.jobradar.app.data.GoldStandardCvParser
+import com.jobradar.app.data.CvPipeline
 import com.jobradar.app.data.LayoutCvExtractor
 import com.jobradar.app.data.AuthClient
 import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.ExportSummary
 import com.jobradar.app.data.FeedFilter
+import com.jobradar.app.data.FieldProvenance
+import com.jobradar.app.data.FieldProvenanceCodec
 import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.FixCardState
 import com.jobradar.app.data.GoogleSignIn
@@ -50,6 +51,7 @@ import com.jobradar.app.data.ORIGIN_CV_LAB
 import com.jobradar.app.data.ORIGIN_FIX_QUEUE
 import com.jobradar.app.data.ORIGIN_MASTER
 import com.jobradar.app.data.OutboxRepository
+import com.jobradar.app.data.SyncState
 import com.jobradar.app.data.OutboxTypes
 import com.jobradar.app.data.OutreachDraftEntity
 import com.jobradar.app.data.PdfExport
@@ -67,6 +69,7 @@ import com.jobradar.app.data.ReviewCodec
 import com.jobradar.app.data.ReviewDecision
 import com.jobradar.app.data.ReviewDraft
 import com.jobradar.app.data.StructuredCvProfile
+import com.jobradar.app.data.StyledLine
 import com.jobradar.app.data.SniperBulletState
 import com.jobradar.app.data.SniperCodec
 import com.jobradar.app.data.SniperContent
@@ -200,11 +203,27 @@ data class OnboardingDraft(
     /** idle | parsing | done | error */
     val parseStatus: String = "idle",
     val parseStageLabel: String = "",
+    val parseProgress: Float? = null,
     val parseError: String = "",
     /** Verbatim stage/status reported by the import service, never simulated. */
     val backendStatus: String = "",
     val backendStage: String = "",
     val diagnostics: List<String> = emptyList(),
+    /** Per-field parse evidence shown in Quick Review; lost on restart is fine. */
+    val provenance: List<FieldProvenance> = emptyList(),
+    val verifiedSkills: List<String> = emptyList(),
+    val inferredSkills: List<String> = emptyList(),
+    val uncertainSkills: List<String> = emptyList(),
+    val careerDomain: String = "",
+    val fieldEvidence: List<FieldProvenance> = emptyList(),
+    val parserVersion: String = "",
+    val nerModelVersion: String = "",
+    val reconciliationVersion: String = "",
+    val ocrQuality: Float? = null,
+    val degradedStages: List<String> = emptyList(),
+    /** Pages whose text came from OCR, and how many lines are low confidence. */
+    val ocrPages: List<Int> = emptyList(),
+    val ocrLowConfidenceLines: Int = 0,
     val currency: String = "USD",
     val currencyAssumed: Boolean = true,
     val review: ReviewDraft = ReviewDraft(),
@@ -222,6 +241,17 @@ data class OnboardingDraft(
 private object OnboardingStore {
 
     private const val KEY = "onboarding_draft"
+
+    /** Legacy parser choices were never required after the unified pipeline. */
+    private val LEGACY_MODE_KEYS = listOf(
+        "cv_parse_mode", "parse_mode", "cv_mode", "parsing_mode", "cv_parse_mode_v2",
+    )
+
+    fun migrateLegacy(preferences: SharedPreferences) {
+        val editor = preferences.edit()
+        LEGACY_MODE_KEYS.forEach { editor.remove(it) }
+        editor.apply()
+    }
 
     fun save(preferences: SharedPreferences, draft: OnboardingDraft) {
         val json = buildJsonObject {
@@ -246,6 +276,17 @@ private object OnboardingStore {
             put("backendStatus", draft.backendStatus)
             put("backendStage", draft.backendStage)
             put("diagnostics", JsonArray(draft.diagnostics.map { JsonPrimitive(it) }))
+            put("provenance", FieldProvenanceCodec.encode(draft.provenance))
+            put("verifiedSkills", JsonArray(draft.verifiedSkills.map { JsonPrimitive(it) }))
+            put("inferredSkills", JsonArray(draft.inferredSkills.map { JsonPrimitive(it) }))
+            put("uncertainSkills", JsonArray(draft.uncertainSkills.map { JsonPrimitive(it) }))
+            put("careerDomain", draft.careerDomain)
+            put("fieldEvidence", FieldProvenanceCodec.encode(draft.fieldEvidence))
+            put("parserVersion", draft.parserVersion)
+            put("nerModelVersion", draft.nerModelVersion)
+            put("reconciliationVersion", draft.reconciliationVersion)
+            draft.ocrQuality?.let { put("ocrQuality", it.toDouble()) }
+            put("degradedStages", JsonArray(draft.degradedStages.map { JsonPrimitive(it) }))
             put("currency", draft.currency)
             put("currencyAssumed", draft.currencyAssumed)
             put("review", ReviewCodec.encode(draft.review))
@@ -282,6 +323,17 @@ private object OnboardingStore {
             backendStatus = obj.string("backendStatus").orEmpty(),
             backendStage = obj.string("backendStage").orEmpty(),
             diagnostics = obj.strings("diagnostics"),
+            provenance = FieldProvenanceCodec.decode(Json.parseToJsonElement(obj.string("provenance") ?: "[]")),
+            verifiedSkills = obj.strings("verifiedSkills"),
+            inferredSkills = obj.strings("inferredSkills"),
+            uncertainSkills = obj.strings("uncertainSkills"),
+            careerDomain = obj.string("careerDomain").orEmpty(),
+            fieldEvidence = FieldProvenanceCodec.decode(Json.parseToJsonElement(obj.string("fieldEvidence") ?: "[]")),
+            parserVersion = obj.string("parserVersion").orEmpty(),
+            nerModelVersion = obj.string("nerModelVersion").orEmpty(),
+            reconciliationVersion = obj.string("reconciliationVersion").orEmpty(),
+            ocrQuality = obj["ocrQuality"]?.jsonPrimitive?.content?.toDoubleOrNull()?.toFloat(),
+            degradedStages = obj.strings("degradedStages"),
             currency = obj.string("currency").orEmpty().ifBlank { "USD" },
             currencyAssumed = obj.bool("currencyAssumed"),
             review = obj.string("review")?.let { ReviewCodec.decode(it) } ?: ReviewDraft(),
@@ -309,7 +361,7 @@ private object OnboardingStore {
 data class RadarUiState(
     val stage: Stage = Stage.ONBOARDING,
     val tab: RadarTab = RadarTab.RADAR,
-    val theme: ThemeChoice = ThemeChoice.SWISS_LIGHT,
+    val theme: ThemeChoice = ThemeChoice.SYSTEM,
     val fontScale: Float = 1f,
     val apiBaseUrl: String = CvImportClient.DEFAULT_BASE_URL,
     val apiAuthToken: String = "",
@@ -338,6 +390,12 @@ data class RadarUiState(
     val workModeFilter: Set<String> = emptySet(),
     /** Active employment-type chips (display labels). Empty means any. */
     val employmentTypeFilter: Set<String> = emptySet(),
+    /** Active remote-scope chips (enum names). Empty means any. */
+    val remoteScopeFilter: Set<String> = emptySet(),
+    /** Active seniority chips (display labels). Empty means any. */
+    val seniorityFilter: Set<String> = emptySet(),
+    /** Keep only jobs posted within this many days; 0 means any age. */
+    val postedWithinDays: Int = 0,
     /** Minimum match percent (0-90) applied to the ranked feed. */
     val minMatchPercent: Int = 0,
     /** Dynamic country/city options loaded from the backend. */
@@ -363,6 +421,9 @@ data class RadarUiState(
     val pendingDismissId: String? = null,
     val undoDismiss: DismissUndo? = null,
     val pendingOutbox: Int = 0,
+    val syncState: SyncState = SyncState.IDLE,
+    val syncStatus: SyncState = SyncState.IDLE,
+    val outboxSyncState: SyncState = SyncState.IDLE,
     val plausibleOptIn: Boolean = true,
     val applyInFlight: Boolean = false,
     val urlCheck: UrlCheck? = null,
@@ -382,6 +443,7 @@ data class RadarUiState(
     val selectedTemplate: String = AtsTemplate.SWISS_CLASSIC.id,
     val exports: List<ExportSummary> = emptyList(),
     val lastExportedPdfPath: String? = null,
+    val previewPdfPath: String? = null,
     val drafts: Map<String, CvDraftInfo> = emptyMap(),
     val sniper: SniperState? = null,
     // Phase 3: War Room pipeline, outreach, interview prep and offers.
@@ -399,6 +461,8 @@ data class RadarUiState(
     val signalsByApp: Map<String, List<InboxSignalEntity>> = emptyMap(),
     val emailIntelEnabled: Boolean = false,
     val contactRoleFilter: String = "All",
+    /** Option 2 startup gate: service, filters and first listings. */
+    val startup: StartupGateState = StartupGateState(isBootstrapping = true),
 ) {
     val activePersona: Persona
         get() = personas.firstOrNull { it.id == activePersonaId }
@@ -470,15 +534,30 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     override var pendingApplyDraft: CvDraftEntity? = null
     private val postedFirstMover = mutableSetOf<String>()
 
-    private val savedOnboarding = OnboardingStore.load(preferences)
+    private var lastCvBytes: ByteArray? = null
+    private var lastCvFileName: String = ""
+    private var lastCvMimeType: String = ""
+    private var cvParseJob: kotlinx.coroutines.Job? = null
+
+    private val savedOnboarding = run {
+        OnboardingStore.migrateLegacy(preferences)
+        OnboardingStore.load(preferences)
+    }
     private val notificationOptIn = preferences.getBoolean("notifications", false)
 
     private val shared = RadarSharedState(
         RadarUiState(
-            theme = if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK
-            else ThemeChoice.SWISS_LIGHT,
+            theme = preferences.getString("theme_choice", null)?.let { saved ->
+                ThemeChoice.entries.firstOrNull { it.name == saved }
+            } ?: if (preferences.getBoolean("oled", false)) ThemeChoice.OLED_DARK else ThemeChoice.SYSTEM,
             fontScale = preferences.getFloat("font_scale", 1f),
-            apiBaseUrl = CvImportClient.baseUrl(preferences),
+            apiBaseUrl = run {
+                val stored = preferences.getString(CvImportClient.PREFS_KEY, null)?.trim()?.trimEnd('/')
+                if (stored == "https://applyallai-83421.containers.snapdeploy.app") {
+                    preferences.edit().putString(CvImportClient.PREFS_KEY, CvImportClient.DEFAULT_BASE_URL).apply()
+                }
+                CvImportClient.baseUrl(preferences)
+            },
             apiAuthToken = CvImportClient.authToken(preferences),
             timezone = preferences.getString("timezone", null)?.takeIf { it.isNotBlank() }
                 ?: TimeZone.getDefault().id,
@@ -515,6 +594,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                             "Export/clear app data or restore key.",
                     )
                 }
+                // The gate still closes so onboarding is reachable.
+                bootstrapApp()
                 return@launch
             }
             databaseRef = database
@@ -525,6 +606,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             // against the backend; they are never marked synced locally.
             scheduleOutboxSync()
             val pending = outbox.pendingCount()
+            val syncState = if (preferences.getBoolean("outbox_paused_auth", false)) {
+                SyncState.PAUSED_AUTH
+            } else if (pending > 0) {
+                SyncState.PENDING
+            } else {
+                SyncState.DONE
+            }
             val restored = withContext(Dispatchers.IO) { store.restore() }
             val draftRows = withContext(Dispatchers.IO) { store.allDrafts() }
             val exportRows = withContext(Dispatchers.IO) { store.exports() }
@@ -557,6 +645,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     applied = feedback.applied,
                     brokenLinks = feedback.brokenLinks,
                     pendingOutbox = pending,
+                    syncState = syncState,
+                    syncStatus = syncState,
+                    outboxSyncState = syncState,
                     exports = exportRows,
                     drafts = draftRows.associate { row ->
                         row.jobId to CvDraftInfo(
@@ -601,13 +692,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
                 next
             }
-            if (restored != null) refreshLiveFeed()
+            bootstrapApp()
         }
     }
 
     fun update(transform: (RadarUiState) -> RadarUiState) {
         val before = state
-        val next = transform(before)
+        var next = transform(before)
+        // Startup toasts stay quiet while the gate is open: the checklist
+        // already reports the same steps, so a snackbar would double it.
+        if (next.startup.isBootstrapping && isStartupToast(next.message)) {
+            next = next.copy(message = null)
+        }
         shared.set(next)
         // Draft answers survive process death; the account password never does.
         if (next.stage == Stage.ONBOARDING && next.onboarding !== before.onboarding) {
@@ -641,16 +737,21 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         updateOnboarding { it.copy(step = (it.step - 1).coerceAtLeast(0)) }
     }
 
-    fun cancelParse() = updateOnboarding {
-        it.copy(
-            step = 3,
-            parseStatus = "idle",
-            isParsing = false,
-            parseStageLabel = "",
-            parseError = "",
-            backendStatus = "",
-            backendStage = "",
-        )
+    fun cancelParse() {
+        cvParseJob?.cancel()
+        cvParseJob = null
+        updateOnboarding {
+            it.copy(
+                step = 3,
+                parseStatus = "idle",
+                isParsing = false,
+                parseStageLabel = "",
+                parseProgress = null,
+                parseError = "",
+                backendStatus = "",
+                backendStage = "",
+            )
+        }
     }
 
     /** Sample text appears only after the user taps "Load sample". */
@@ -730,9 +831,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     /**
-     * Local, deterministic pasted-text parsing through the same 3-pass
-     * ensemble used for uploads: layout extraction, dual parse + audit, then a
-     * targeted reparse. There are no fake progress timers.
+     * Pasted text takes the same on-device sequential pipeline as an uploaded
+     * file: Fast parsing, NER analysis and profile reconciliation.
      */
     fun startParse() {
         val text = state.onboarding.cvText
@@ -740,85 +840,88 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             update { it.copy(message = "Paste CV text first, or build the profile manually.") }
             return
         }
-        applyParsed(
-            cv = CvTextParser.parse(text),
-            source = "pasted",
-            status = "done",
-            stage = "On-device 3-pass parser · layout → audit → reparse",
-        )
+        runCvPipeline(source = "pasted", fileName = null) {
+            withContext(Dispatchers.Default) { LayoutCvExtractor.extractPlainLines(text) }
+        }
     }
 
-    /** Parses the uploaded file entirely on-device and feeds the text to CvTextParser. */
+    /** Parses the uploaded file entirely on-device through the one CV pipeline. */
     fun importCvFile(bytes: ByteArray, fileName: String, mimeType: String) {
-        if (state.onboarding.parseStatus == "parsing") return
+        lastCvBytes = bytes
+        lastCvFileName = fileName
+        lastCvMimeType = mimeType
+        runCvPipeline(source = "uploaded", fileName = fileName) {
+            withContext(Dispatchers.IO) {
+                LayoutCvExtractor.extract(getApplication(), bytes, fileName, mimeType)
+            }
+        }
+    }
+
+    private fun runCvPipeline(
+        source: String,
+        fileName: String?,
+        extract: suspend () -> List<StyledLine>,
+    ) {
+        cvParseJob?.cancel()
         updateOnboarding {
             it.copy(
                 step = 3,
-                importSource = "uploaded",
-                uploadedFileName = fileName,
+                importSource = source,
+                targetTitles = "",
+                uploadedFileName = fileName.orEmpty(),
                 selectedFileName = fileName,
                 isParsing = true,
                 parseStatus = "parsing",
-                parseStageLabel = "Extracting layout on-device",
+                parseStageLabel = "Reading your CV",
+                parseProgress = 0f,
                 parseError = "",
                 backendStatus = "local",
                 backendStage = "on-device",
                 diagnostics = emptyList(),
             )
         }
-        viewModelScope.launch {
-            // Pass 1-3 run entirely on-device: layout extraction, dual parse +
-            // audit, then a targeted reparse of the flagged gaps.
-            val local = withContext(Dispatchers.IO) {
-                runCatching {
-                    val lines = LayoutCvExtractor.extract(getApplication(), bytes, fileName, mimeType)
-                    GoldStandardCvParser.parseDetailed(lines)
-                }.getOrNull()
-            }
-            val layoutProfile = local?.profile
-            val layoutUsable = layoutProfile != null &&
-                (layoutProfile.experiences.isNotEmpty() || layoutProfile.summary.isNotBlank() || layoutProfile.skills.isNotEmpty())
-            var stage = "On-device 3-pass parser"
-            var backendStage = "layout → audit → targeted reparse"
-            var cv: StructuredCvProfile? = null
-            if (local != null && layoutUsable) {
-                cv = local.profile.copy(diagnostics = local.diagnostics)
-                stage = "On-device 3-pass parser · ${local.confidence}% confidence"
-            } else {
-                // Images and unreadable layouts fall back to plain/OCR text
-                // extraction, which also runs entirely on-device.
-                cv = runCatching {
-                    val context = getApplication<android.app.Application>()
-                    val text = CvFileParser.extractText(context, bytes, fileName, mimeType)
-                    if (text.isBlank()) {
-                        throw IllegalStateException("No text could be extracted from $fileName.")
+        cvParseJob = viewModelScope.launch {
+            val outcome = runCatching {
+                val app = getApplication<android.app.Application>()
+                val lines = extract()
+                if (lines.isEmpty()) error("No readable text was found in this CV.")
+                CvPipeline.parse(app, lines) { stage ->
+                    updateOnboarding {
+                        it.copy(parseProgress = stage.progress, parseStageLabel = stage.userLabel)
                     }
-                    CvTextParser.parse(text)
-                }.getOrNull()
-                stage = "On-device parser"
-                backendStage = "on-device"
+                }
             }
-            if (cv != null) {
+            updateOnboarding { it.copy(parseProgress = null) }
+            val result = outcome.getOrNull()
+            if (result != null) {
                 applyParsed(
-                    cv = cv,
-                    source = "uploaded",
+                    cv = result.profile,
+                    source = source,
                     status = "done",
-                    stage = stage,
+                    stage = result.stageLabel,
                     backendStatus = "local",
-                    backendStage = backendStage,
-                    diagnostics = cv.diagnostics,
+                    backendStage = when {
+                        result.quality.degraded -> "degraded"
+                        result.quality.needsStage3 -> "needs_review"
+                        else -> "verified"
+                    },
+                    diagnostics = result.profile.diagnostics,
                     fileName = fileName,
                 )
             } else {
-                val message = "No readable text found in $fileName."
+                val failure = outcome.exceptionOrNull()
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                val message = failure?.message?.takeIf { it.isNotBlank() }
+                    ?: "Could not finish parsing this CV. Your previous profile was kept."
                 updateOnboarding {
                     it.copy(
                         step = 3,
                         parseStatus = "error",
                         isParsing = false,
-                        parseStageLabel = "On-device import failed",
+                        parseStageLabel = "CV import failed",
                         parseError = message,
                         backendStatus = "failed",
+                        backendStage = "failed",
                         diagnostics = listOf(message),
                     )
                 }
@@ -851,6 +954,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             backendStatus = backendStatus,
             backendStage = backendStage,
             diagnostics = diagnostics,
+            provenance = cv.provenance,
+            verifiedSkills = cv.verifiedSkills.ifEmpty { cv.skills },
+            inferredSkills = cv.inferredSkills,
+            uncertainSkills = cv.uncertainSkills,
+            careerDomain = cv.careerDomain,
+            nerModelVersion = cv.nerModelVersion,
+            reconciliationVersion = cv.reconciliationVersion,
+            ocrQuality = cv.ocrQuality,
+            fieldEvidence = cv.provenance,
+            parserVersion = cv.parserVersion,
+            degradedStages = cv.degradedStages,
+            ocrPages = cv.ocrPages,
+            ocrLowConfidenceLines = cv.ocrLowConfidenceLines,
             // A new parse replaces every structured field: keeping the previous
             // CV's values with ifBlank is what produced stale review data.
             review = review.copy(
@@ -919,8 +1035,46 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     private val COMPANY_SUFFIX = Regex(
-        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|airways|authority|bank|limited|services|systems|group|corp|corporation|technologies)\\b",
+        "(?i)\\b(ltd|pvt|pvt\\.|inc|llc|limited|corporation|gmbh|plc)\\.?$",
     )
+
+    private fun inferCountryIso(location: String): String? {
+        val low = location.trim().lowercase()
+        if (low.isEmpty()) return null
+        val map = listOf(
+            "qatar" to "QA", "doha" to "QA",
+            "united arab emirates" to "AE", "uae" to "AE", "dubai" to "AE", "abu dhabi" to "AE",
+            "saudi arabia" to "SA", "ksa" to "SA", "riyadh" to "SA", "jeddah" to "SA",
+            "bahrain" to "BH", "kuwait" to "KW", "oman" to "OM",
+            "pakistan" to "PK", "islamabad" to "PK", "lahore" to "PK", "karachi" to "PK",
+            "india" to "IN", "bangalore" to "IN", "mumbai" to "IN",
+            "united kingdom" to "GB", "london" to "GB",
+            "united states" to "US", "usa" to "US",
+            "germany" to "DE", "berlin" to "DE", "munich" to "DE",
+            "canada" to "CA", "toronto" to "CA",
+            "singapore" to "SG", "australia" to "AU",
+        )
+        return map.firstOrNull { (k, _) -> Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(low) }?.second
+    }
+
+    private fun inferCityName(location: String): String {
+        val low = location.trim().lowercase()
+        if (low.isEmpty()) return ""
+        val map = listOf(
+            "doha" to "Doha", "al wakrah" to "Al Wakrah", "lusail" to "Lusail",
+            "dubai" to "Dubai", "abu dhabi" to "Abu Dhabi", "sharjah" to "Sharjah",
+            "riyadh" to "Riyadh", "jeddah" to "Jeddah", "manama" to "Manama",
+            "kuwait city" to "Kuwait City", "muscat" to "Muscat",
+            "rawalpindi" to "Rawalpindi", "islamabad" to "Islamabad", "lahore" to "Lahore", "karachi" to "Karachi",
+            "bangalore" to "Bangalore", "mumbai" to "Mumbai", "delhi" to "Delhi",
+            "london" to "London", "manchester" to "Manchester",
+            "berlin" to "Berlin", "munich" to "Munich", "frankfurt" to "Frankfurt",
+            "amsterdam" to "Amsterdam", "paris" to "Paris", "dublin" to "Dublin",
+            "new york" to "New York", "san francisco" to "San Francisco",
+            "toronto" to "Toronto", "singapore" to "Singapore", "sydney" to "Sydney",
+        )
+        return map.firstOrNull { (k, _) -> Regex("\\b${Regex.escape(k)}\\b").containsMatchIn(low) }?.second ?: ""
+    }
 
     private val SKILL_LOCATION_WORDS = Regex(
         "(?i)\\b(sql|power\\s*bi|python|etl|elt|cloud|azure|aws|gcp|spark|tableau|excel|bi|analytics|engineering|data)\\b",
@@ -1123,6 +1277,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             bullets = review.bullets.filter { it.isNotBlank() },
             persona = persona,
             skills = derivedSkills(review, persona),
+            verifiedSkills = derivedSkills(review, persona),
+            inferredSkills = draft.inferredSkills,
+            uncertainSkills = draft.uncertainSkills,
+            careerDomain = draft.careerDomain,
+            nerModelVersion = draft.nerModelVersion,
+            reconciliationVersion = draft.reconciliationVersion,
+            ocrQuality = draft.ocrQuality,
+            fieldEvidence = draft.fieldEvidence.ifEmpty { draft.provenance },
+            parserVersion = draft.parserVersion,
+            degradedStages = draft.degradedStages,
             languages = review.languages.split(",").map { it.trim() }.filter { it.isNotBlank() },
             needsSponsorship = review.needsSponsorship,
             holdsLicense = review.holdsLicense,
@@ -1196,6 +1360,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 fixStates = queue.associate { issue -> issue.id to FixCardState() },
             )
         }
+        renderCvPreview(state.selectedTemplate)
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 store.saveMaster(
@@ -1211,18 +1376,47 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun enterRadar() {
-        // Cold-start recovery: try cached/live discovery; never depend on DemoData.
-        refreshLiveFeed()
-        update {
-            val next = it.copy(stage = Stage.RADAR, onboarding = it.onboarding.copy(step = 0))
+        // Derive country ISO from CV/persona location if not already selected.
+        update { cur ->
+            val loc = cur.profile?.location ?: cur.activePersona.location.ifBlank { cur.onboarding.location }
+            val inferredCountry = cur.selectedCountry.takeIf { it.isNotBlank() }
+                ?: inferCountryIso(loc)
+                ?: ""
+            val inferredCity = cur.selectedCity.takeIf { it.isNotBlank() }
+                ?: inferCityName(loc)
+            val next = cur.copy(
+                stage = Stage.RADAR,
+                selectedCountry = inferredCountry,
+                selectedCity = inferredCity,
+                discoveryInFlight = true,
+                onboarding = cur.onboarding.copy(step = 0),
+                message = "Loading jobs for your CV...",
+            )
             refreshFeed(next)
         }
-        update {
-            val msg = if (it.feed.isEmpty() && it.liveListings.isEmpty()) {
-                "Radar ready · no feed yet. Broaden radius/roles or paste a Tier 3 job URL."
-            } else "Radar ready"
-            it.copy(message = msg)
+        refreshLiveFeed()
+    }
+
+    /**
+     * Adopt a coarse location resolved on-device. Never overwrites a country or
+     * city the user already picked; an unchanged detection is a no-op.
+     */
+    fun applyDetectedLocation(countryIso: String, city: String) {
+        val cc = countryIso.trim().uppercase()
+        val c = city.trim()
+        if (cc.isBlank() && c.isBlank()) return
+        val changed = (cc.isNotBlank() && state.selectedCountry.isBlank()) ||
+            (c.isNotBlank() && state.selectedCity.isBlank())
+        if (!changed) return
+        update { cur ->
+            refreshFeed(
+                cur.copy(
+                    selectedCountry = cur.selectedCountry.ifBlank { cc },
+                    selectedCity = cur.selectedCity.ifBlank { c },
+                ),
+            )
         }
+        refreshLiveFeed(false)
     }
 
     // ---------------------------------------------------------------------- feed
@@ -1243,9 +1437,36 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             search = current.search,
             filter = current.filter,
             showPlausible = current.plausibleOptIn,
+            preferredCity = current.selectedCity.ifBlank {
+                inferCityName(profile.location.ifBlank { current.activePersona.location })
+            },
+            exploreMode = current.allJobsMode || current.jobBrowseMode == JobBrowseMode.ALL_JOBS,
         )
         return current.copy(feed = feed, focusIndex = 0)
     }
+
+    private fun refreshFeedAsync() {
+        rankFeedJob?.cancel()
+        val snapshot = state
+        rankFeedJob = viewModelScope.launch {
+            val ranked = withContext(Dispatchers.Default) {
+                refreshFeed(snapshot)
+            }
+            update { cur ->
+                if (cur.liveListings === snapshot.liveListings &&
+                    cur.search == snapshot.search &&
+                    cur.filter == snapshot.filter &&
+                    cur.allJobsMode == snapshot.allJobsMode &&
+                    cur.jobBrowseMode == snapshot.jobBrowseMode
+                ) {
+                    cur.copy(feed = ranked.feed, focusIndex = 0)
+                } else {
+                    cur
+                }
+            }
+        }
+    }
+
 
 
 
@@ -1256,6 +1477,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setFilter(filter: FeedFilter) = screens.feed.setFilter(filter)
     fun setWorkModeFilter(mode: String?) = screens.feed.setWorkModeFilter(mode)
     fun setEmploymentTypeFilter(types: Set<String>?) = screens.feed.setEmploymentTypeFilter(types)
+    fun setSalaryCurrency(currency: String) = screens.feed.setSalaryCurrency(currency)
+    fun setPreferredCountries(countries: List<String>) =
+        screens.feed.setPreferredCountries(countries)
 
     fun setAllJobsMode(enabled: Boolean) = screens.feed.setAllJobsMode(enabled)
     fun setAllJobs(enabled: Boolean) = screens.feed.setAllJobs(enabled)
@@ -1313,7 +1537,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 refreshWarRoom()
             }
             val pending = outbox.pendingCount()
-            update { it.copy(pendingOutbox = pending) }
+            update { it.copy(pendingOutbox = pending, syncState = SyncState.PENDING, syncStatus = SyncState.PENDING, outboxSyncState = SyncState.PENDING) }
         }
     }
 
@@ -1366,11 +1590,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             fun check(method: String): Pair<Int, String?> = runCatching {
                 val connection = parsed.openConnection() as HttpURLConnection
                 connection.requestMethod = method
-                connection.connectTimeout = 6000
-                connection.readTimeout = 6000
+                connection.connectTimeout = 4500
+                connection.readTimeout = 4500
                 connection.instanceFollowRedirects = false
                 connection.useCaches = false
-                connection.setRequestProperty("User-Agent", "APPLYALLAI/0.2 link-check")
+                connection.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36",
+                )
                 if (method == "GET") connection.setRequestProperty("Range", "bytes=0-0")
                 val code = connection.responseCode
                 val location = connection.getHeaderField("Location")
@@ -1395,10 +1622,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 current = redirectUrl
                 continue
             }
-            return@withContext UrlCheck(code in 200..399, buildString {
-                append("HTTP ").append(code)
-                if (!location.isNullOrBlank()) append(" → ").append(location)
-            })
+            // Only hard-block confirmed dead pages. Anti-bot answers
+            // (403/405/429/999) and timeouts must still open in the browser.
+            if (code == 404 || code == 410) {
+                return@withContext UrlCheck(false, "Listing removed (HTTP $code)")
+            }
+            return@withContext UrlCheck(
+                true,
+                if (code in 200..399) "HTTP $code" else "Opening in browser",
+            )
         }
         UrlCheck(false, "Too many redirects")
     }
@@ -1462,7 +1694,33 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     // ------------------------------------------------------------ templates/PDF
 
-    fun selectTemplate(templateId: String) = screens.cvLab.selectTemplate(templateId)
+    fun selectTemplate(templateId: String) {
+        screens.cvLab.selectTemplate(templateId)
+        renderCvPreview(templateId)
+    }
+
+    fun renderCvPreview(templateId: String = state.selectedTemplate) {
+        val profile = state.profile ?: return
+        val audit = state.audit
+        val context = getApplication<Application>()
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                PdfExport.pendingCv(
+                    context = context,
+                    profile = profile,
+                    audit = audit,
+                    templateId = templateId,
+                    summary = profile.summary,
+                    bullets = profile.bullets,
+                    skills = profile.skills,
+                    fileName = "pending-$templateId.pdf",
+                )
+            }
+            update { it.copy(previewPdfPath = file.absolutePath) }
+        }
+    }
+
+    override fun renderCvPreviewPublic(templateId: String) = renderCvPreview(templateId)
 
     fun exportCv(templateId: String = state.selectedTemplate) {
         val profile = state.profile ?: return
@@ -1670,7 +1928,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, RadarNotifications.CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("First-Mover match")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -1711,7 +1969,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, RadarNotifications.CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("4-day follow-up due")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -2042,6 +2300,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             androidx.work.ExistingWorkPolicy.REPLACE,
             req,
         )
+        preferences.edit().putString("outbox_sync_state", SyncState.PENDING.name).apply()
+        update { it.copy(syncState = SyncState.PENDING, syncStatus = SyncState.PENDING, outboxSyncState = SyncState.PENDING) }
     }
 
     fun authenticateBackend(register: Boolean, email: String, password: String, fullName: String) {
@@ -2049,8 +2309,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             when (val res = com.jobradar.app.data.AuthClient.authenticate(preferences, register, email, password, fullName, allowHttp)) {
                 is com.jobradar.app.data.AuthResult.Success -> {
+                    preferences.edit().putBoolean("outbox_paused_auth", false).apply()
                     scheduleOutboxSync()
-                    update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend") }
+                    update { it.copy(apiAuthToken = res.accessToken, message = "Signed in to backend", syncState = SyncState.PENDING, syncStatus = SyncState.PENDING, outboxSyncState = SyncState.PENDING) }
                     refreshLiveFeed()
                 }
                 is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = res.error) }
@@ -2092,16 +2353,70 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun loadNextPage() = refreshLiveFeed(append = true)
     fun loadMore() = refreshLiveFeed(append = true)
     fun loadMoreJobs() = refreshLiveFeed(append = true)
+    private var liveFeedJob: kotlinx.coroutines.Job? = null
+    private var rankFeedJob: kotlinx.coroutines.Job? = null
+
     fun refreshLiveFeed(append: Boolean = false) {
-        if (state.discoveryInFlight) return
+        if (append && (state.discoveryInFlight || !state.hasMoreJobs)) return
+        if (!append) liveFeedJob?.cancel()
+        liveFeedJob = viewModelScope.launch { performLiveFeed(append) }
+    }
+
+    /** One pull of the live feed. The startup gate awaits this directly. */
+    internal suspend fun performLiveFeed(append: Boolean = false) {
         if (append && !state.hasMoreJobs) return
-        viewModelScope.launch {
+        val remoteOnly = "remote" in state.workModeFilter && state.selectedCountry.isBlank()
+        val shardCountry = if (remoteOnly) "GLOBAL_REMOTE" else state.selectedCountry.takeIf { it.isNotBlank() }
+        // Hydrate from the HF edge shard first so the feed is never blocked on Render.
+        if (!append) {
+            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val roleHint = state.activePersona.targetTitles.joinToString(" ")
+            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                preferences = preferences,
+                country = shardCountry,
+                roleText = roleHint,
+                // Explore widens geography, not relevance: keep the role hint
+                // driving the category shard unless there is no hint at all.
+                allJobs = allJobs && roleHint.isBlank(),
+                cacheDir = getApplication<Application>().cacheDir,
+            )) {
+                is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
+                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
+                    update { cur ->
+                        val merged = if (cur.search.isBlank()) {
+                            (shard.listings + cur.liveListings).distinctBy { listing -> listing.id }
+                        } else {
+                            shard.listings
+                        }
+                        cur.copy(liveListings = merged)
+                    }
+                    refreshFeedAsync()
+                }
+                else -> Unit
+            }
+        }
+        run {
             val searchBlank = state.search.isBlank()
             // Cold start only: hydrate from Room cache when nothing is loaded yet.
             if (!append && state.liveListings.isEmpty() && searchBlank) {
                 val cached = withContext(Dispatchers.IO) { runCatching { store.cachedListings() }.getOrDefault(emptyList()) }
                 if (cached.isNotEmpty()) {
-                    update { refreshFeed(it.copy(liveListings = cached)) }
+                    update { it.copy(liveListings = cached) }
+                    refreshFeedAsync()
+                } else {
+                    val roleHint = state.activePersona.targetTitles.joinToString(" ")
+                    val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+                    val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                        preferences = preferences,
+                        country = shardCountry,
+                        roleText = roleHint,
+                        allJobs = allJobs && roleHint.isBlank(),
+                        cacheDir = getApplication<Application>().cacheDir,
+                    )
+                    if (shard is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated && shard.listings.isNotEmpty()) {
+                        update { it.copy(liveListings = shard.listings) }
+                        refreshFeedAsync()
+                    }
                 }
             }
             update { it.copy(discoveryInFlight = true) }
@@ -2109,6 +2424,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val startOffset = if (append) state.jobOffset else 0
             var fetched: List<Listing> = emptyList()
             var message: String? = null
+            var failureError: String? = null
             var fetchedHasMore: Boolean = false
             var fetchedTotal: Int = 0
             var crawlInProgress = false
@@ -2123,22 +2439,28 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val employmentTypes = snapshot.employmentTypeFilter
                     .map { it.trim().lowercase().replace(" ", "-") }
                     .filter { it.isNotEmpty() }
-                when (
                 val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
                     preferences = preferences,
                     roles = if (allJobs) emptyList() else snapshot.activePersona.targetTitles,
                     skills = if (allJobs) emptyList() else snapshot.profile?.skills.orEmpty(),
                     location = if (allJobs) null else snapshot.activePersona.location.takeIf { it.isNotBlank() },
-                    country = snapshot.selectedCountry.takeIf { it.isNotBlank() },
-                    city = snapshot.selectedCity.takeIf { it.isNotBlank() },
+                    country = snapshot.selectedCountry.takeIf { it.isNotBlank() }
+                        ?: snapshot.activePersona.preferredCountries.firstOrNull(),
+                    city = if (allJobs) snapshot.selectedCity.takeIf { it.isNotBlank() } else null,
                     workModes = workModes,
                     employmentTypes = employmentTypes,
+                    remoteScopes = snapshot.remoteScopeFilter.toList(),
+                    seniorities = snapshot.seniorityFilter.toList(),
+                    postedWithinDays = snapshot.postedWithinDays,
                     query = snapshot.search.takeIf { it.isNotBlank() },
                     closingSoon = snapshot.closingSoonOnly,
                     offset = startOffset,
+                    allJobs = allJobs,
+                    mode = if (allJobs) "all" else "matched",
+                    needsSponsorship = snapshot.profile?.needsSponsorship ?: false,
                     allowHttp = allowHttp,
                 )
-                ) {
+                when (result) {
                     is com.jobradar.app.data.DiscoveryResult.Success -> {
                         fetched = result.listings
                         fetchedHasMore = result.hasMore
@@ -2148,10 +2470,20 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                             message = "Job search · ${fetched.size} listing(s)"
                         }
                     }
-                    is com.jobradar.app.data.DiscoveryResult.Failure -> Unit
+                    is com.jobradar.app.data.DiscoveryResult.Failure -> { failureError = result.error }
                 }
-                // Only fall back to the tenant feed when there is no explicit search.
-                if (fetched.isEmpty() && searchBlank) {
+                val noFiltersActive = searchBlank &&
+                    snapshot.selectedCountry.isBlank() &&
+                    snapshot.selectedCity.isBlank() &&
+                    snapshot.workModeFilter.isEmpty() &&
+                    snapshot.employmentTypeFilter.isEmpty() &&
+                    snapshot.remoteScopeFilter.isEmpty() &&
+                    snapshot.seniorityFilter.isEmpty() &&
+                    snapshot.postedWithinDays == 0 &&
+                    !snapshot.closingSoonOnly
+                // Only fall back to the tenant feed when there is no explicit search
+                // and no country/city/work-mode/employment/closing-soon filter is active.
+                if (fetched.isEmpty() && noFiltersActive) {
                     when (val feed = com.jobradar.app.data.DiscoveryClient.fetchFeed(preferences, allowHttp)) {
                         is com.jobradar.app.data.DiscoveryResult.Success ->
                             if (feed.listings.isNotEmpty()) {
@@ -2163,34 +2495,64 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
             }
 
+            // Phase C: zero-backend deep search. The .json.gz shards only hold
+            // the newest rows; a typed query falls through to the full Hugging
+            // Face Parquet catalog when the Render backend is unreachable or
+            // not configured (no auth token and no profile).
+            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val hfQuery = state.search.trim().ifBlank {
+                if (allJobs) "engineer OR analyst OR lecturer OR manager"
+                else state.activePersona.targetTitles.firstOrNull()
+                    ?: state.profile?.skills?.firstOrNull()
+                    ?: ""
+            }
+            if (hfQuery.isNotBlank() && fetched.isEmpty()) {
+                when (
+                    val hf = com.jobradar.app.data.DiscoveryClient.searchHuggingFaceCatalog(
+                        query = hfQuery,
+                        country = state.selectedCountry.takeIf {
+                            it.isNotBlank() && !it.equals("GLOBAL_REMOTE", ignoreCase = true)
+                        },
+                        offset = startOffset,
+                    )
+                ) {
+                    is com.jobradar.app.data.DiscoveryResult.Success -> {
+                        fetched = hf.listings
+                        fetchedHasMore = hf.hasMore
+                        fetchedTotal = hf.total
+                    }
+                    is com.jobradar.app.data.DiscoveryResult.Failure -> {
+                        if (failureError == null) failureError = hf.error
+                    }
+                }
+            }
+
             withContext(Dispatchers.IO) {
                 if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
             }
             update { current ->
-                val merged = if (fetched.isEmpty()) {
-                    if (append) current.liveListings else emptyList()
-                } else if (append) {
-                    (current.liveListings + fetched).distinctBy { it.id }
-                } else {
-                    fetched.distinctBy { it.id }
+                val merged = when {
+                    fetched.isEmpty() -> current.liveListings
+                    append -> (current.liveListings + fetched).distinctBy { it.id }
+                    searchBlank -> (fetched + current.liveListings).distinctBy { it.id }
+                    else -> fetched.distinctBy { it.id }
                 }
                 val newOffset = if (fetched.isEmpty()) current.jobOffset else if (append) current.jobOffset + fetched.size else fetched.size
-                refreshFeed(
-                    current.copy(
-                        liveListings = merged,
-                        discoveryInFlight = false,
-                        crawlInProgress = crawlInProgress,
-                        jobOffset = newOffset,
-                        hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
-                        message = message ?: when {
-                            merged.isNotEmpty() -> current.message
-                            else -> if (append) current.message
-                            else if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
-                            else "No jobs match your search."
-                        },
-                    ),
+                current.copy(
+                    liveListings = merged,
+                    discoveryInFlight = false,
+                    crawlInProgress = crawlInProgress,
+                    jobOffset = newOffset,
+                    hasMoreJobs = if (fetched.isEmpty()) current.hasMoreJobs else fetchedHasMore,
+                    message = message ?: when {
+                        merged.isNotEmpty() -> current.message
+                        else -> failureError ?: if (append) current.message
+                        else if (searchBlank) "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
+                        else "No jobs match your search."
+                    },
                 )
             }
+            refreshFeedAsync()
             if (fetched.isNotEmpty()) checkFirstMoverAlerts()
             if (crawlInProgress) {
                 // The backend is crawling companies for this market; refresh once.
@@ -2204,22 +2566,147 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         }
     }
 
+    // ------------------------------------------------------------- startup gate
+
+    private var bootstrapJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Option 2 startup: wake the search service, load the filter and location
+     * lists, then fetch the first listings. The loading screen shows the real
+     * step states and closes only when the gate finishes.
+     */
+    fun bootstrapApp() {
+        bootstrapJob?.cancel()
+        bootstrapJob = viewModelScope.launch {
+            // 1. Instant Room hydration
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { store.cachedListings() }.getOrDefault(emptyList())
+            }
+            if (cached.isNotEmpty()) {
+                update {
+                    refreshFeed(
+                        it.copy(
+                            liveListings = cached,
+                            startup = it.startup.copy(isBootstrapping = false, progress = 1f),
+                        ),
+                    )
+                }
+            }
+
+            // 2. Fast HF Edge Shard hydration (<400ms, no Render cold start)
+            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+            val roleHint = state.activePersona.targetTitles.joinToString(" ")
+            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                preferences = preferences,
+                country = state.selectedCountry.takeIf { it.isNotBlank() },
+                roleText = roleHint,
+                allJobs = allJobs,
+                cacheDir = getApplication<Application>().cacheDir,
+            )) {
+                is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
+                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
+                    update {
+                        refreshFeed(
+                            it.copy(
+                                liveListings = shard.listings,
+                                startup = it.startup.copy(isBootstrapping = false, progress = 1f),
+                                message = "Loaded ${shard.listings.size} jobs",
+                            ),
+                        )
+                    }
+                }
+                else -> {
+                    update { it.copy(startup = it.startup.copy(isBootstrapping = false, progress = 1f)) }
+                }
+            }
+
+            // 3. Background Render wake + geo filters (never blocks UI)
+            val allowHttp = CvImportClient.isDebuggable(getApplication())
+            launch(Dispatchers.IO) {
+                if (com.jobradar.app.data.DiscoveryClient.wakeService(preferences, allowHttp)) {
+                    val countries = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", allowHttp)
+                    withContext(Dispatchers.Main) {
+                        update { it.copy(geoCountries = countries, geoLoading = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryBootstrap() = bootstrapApp()
+
+    /** Close the gate with whatever the Room cache holds when the service is down. */
+    fun continueOfflineFromBootstrap() {
+        bootstrapJob?.cancel()
+        bootstrapJob = viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { store.cachedListings() }.getOrDefault(emptyList())
+            }
+            update { current ->
+                val withCache = if (cached.isNotEmpty()) {
+                    current.copy(liveListings = cached)
+                } else current
+                withCache.copy(
+                    startup = withCache.startup.copy(
+                        isBootstrapping = false,
+                        progress = 1f,
+                        errorMessage = null,
+                    ),
+                )
+            }
+            if (cached.isNotEmpty()) refreshFeedAsync()
+        }
+    }
+
     /** Country/city chosen from the dynamic backend lists; both may be blank. */
     fun setLocationFilter(country: String, city: String) {
-        update {
-            it.copy(
-                selectedCountry = country.trim().uppercase(),
-                selectedCity = city.trim(),
-                message = listOf(city, country).filter { part -> part.isNotBlank() }
-                    .joinToString(", ")
-                    .ifBlank { "Worldwide" },
+        update { current ->
+            refreshFeed(
+                current.copy(
+                    selectedCountry = country.trim().uppercase(),
+                    selectedCity = city.trim(),
+                    liveListings = emptyList(),
+                    jobOffset = 0,
+                    hasMoreJobs = false,
+                    message = listOf(city, country).filter { part -> part.isNotBlank() }
+                        .joinToString(", ")
+                        .ifBlank { "Worldwide" },
+                ),
             )
         }
         refreshLiveFeed(append = false)
     }
 
     fun clearLocationFilter() {
-        update { it.copy(selectedCountry = "", selectedCity = "", message = "Worldwide") }
+        update { current ->
+            refreshFeed(
+                current.copy(
+                    selectedCountry = "",
+                    selectedCity = "",
+                    workModeFilter = current.workModeFilter - "remote",
+                    liveListings = emptyList(),
+                    jobOffset = 0,
+                    hasMoreJobs = false,
+                    message = "Worldwide",
+                ),
+            )
+        }
+        refreshLiveFeed(append = false)
+    }
+
+    fun setRemoteOnly(enabled: Boolean) {
+        update { current ->
+            val updated = if (enabled) current.workModeFilter + "remote" else current.workModeFilter - "remote"
+            refreshFeed(
+                current.copy(
+                    workModeFilter = updated,
+                    liveListings = emptyList(),
+                    jobOffset = 0,
+                    hasMoreJobs = false,
+                    message = if (enabled) "Remote" else "Worldwide",
+                ),
+            )
+        }
         refreshLiveFeed(append = false)
     }
 
@@ -2229,11 +2716,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     /** Load the dynamic country list (GeoNames + live catalog). */
     fun loadGeoCountries(query: String = "") {
         geoCountriesJob?.cancel()
-        update { it.copy(geoLoading = true) }
+        if (state.geoCountries.isEmpty()) {
+            update { it.copy(geoLoading = true) }
+        }
         geoCountriesJob = viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(getApplication())
             val rows = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, query, allowHttp)
-            update { it.copy(geoCountries = rows, geoLoading = false) }
+            update { current ->
+                current.copy(
+                    geoCountries = if (rows.isNotEmpty()) rows else current.geoCountries,
+                    geoLoading = false,
+                )
+            }
         }
     }
 
@@ -2265,11 +2759,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         employmentTypes: Set<String> = emptySet(),
         minMatchPercent: Int = 0,
         closingSoon: Boolean = false,
+        remoteScopes: Set<String> = emptySet(),
+        seniorities: Set<String> = emptySet(),
+        postedWithinDays: Int = 0,
     ) {
         update {
             it.copy(
                 workModeFilter = workModes.map { mode -> mode.trim().lowercase() }.filter { it.isNotEmpty() }.toSet(),
                 employmentTypeFilter = employmentTypes,
+                remoteScopeFilter = remoteScopes,
+                seniorityFilter = seniorities,
+                postedWithinDays = postedWithinDays.coerceAtLeast(0),
                 minMatchPercent = minMatchPercent.coerceIn(0, 90),
                 closingSoonOnly = closingSoon,
                 jobOffset = 0,
@@ -2285,6 +2785,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             it.copy(
                 workModeFilter = emptySet(),
                 employmentTypeFilter = emptySet(),
+                remoteScopeFilter = emptySet(),
+                seniorityFilter = emptySet(),
+                postedWithinDays = 0,
                 minMatchPercent = 0,
                 closingSoonOnly = false,
                 jobOffset = 0,
@@ -2404,6 +2907,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun deleteEverything() {
+        bootstrapJob?.cancel()
         pendingApplyDraft = null
         val app = getApplication<Application>()
         val token = CvImportClient.authToken(preferences)
@@ -2439,6 +2943,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 storeRef = null
                 outboxRef = null
                 runCatching { DbKeyStore.delete(app) }
+                runCatching { AuthTokenCrypto.delete(app) }
                 runCatching { app.deleteDatabase("radar.db") }
             }
             androidx.work.WorkManager.getInstance(app).cancelUniqueWork("outbox_sync")
@@ -2446,7 +2951,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 ?.trim()?.takeIf { it.isNotBlank() }
             preferences.edit().clear().apply()
             val restoredBaseUrl = preservedBaseUrl?.let { current ->
-                if (current == "http://10.0.2.2:8000") com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL else current
+                if (current == "http://10.0.2.2:8000" ||
+                    current == "https://applyallai-83421.containers.snapdeploy.app"
+                ) com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL else current
             } ?: com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL
             preferences.edit()
                 .putString(com.jobradar.app.data.CvImportClient.PREFS_KEY, restoredBaseUrl)
@@ -2457,7 +2964,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     apiAuthToken = "",
                     // Deletion must reset appearance too, otherwise this session
                     // keeps the old theme while the next launch reverts.
-                    theme = ThemeChoice.SWISS_LIGHT,
+                    theme = ThemeChoice.SYSTEM,
                     fontScale = 1f,
                     timezone = TimeZone.getDefault().id,
                     message = "All local data deleted · profile versions, drafts and exports included",

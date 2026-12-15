@@ -2,6 +2,8 @@ package com.jobradar.app.ui.feed
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,14 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
 import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.app.ui.theme.MatteInk
+import com.jobradar.app.ui.components.EligibilityBadge
+import com.jobradar.app.ui.components.SponsorshipBadge
+import com.jobradar.app.ui.components.SponsorLicenceBadge
+import com.jobradar.app.ui.components.RemoteScopeBadge
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.RemoteScope
+import com.jobradar.core.contracts.SponsorLicence
+import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.MatchDna
 import com.jobradar.core.trust.TrustAssessment
 import com.jobradar.core.trust.TrustStatus
@@ -80,6 +90,12 @@ fun TrustPill(trust: TrustAssessment, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/**
+ * Blocked text for a ranked listing, or null when no gate blocks it.
+ * The reason comes from the backend decision, so the card never invents one.
+ */
+fun blockedBadgeText(ranked: RankedListing): String? = ranked.score.blockedBadge
 
 /** Blocked-state badge, following the same icon + text pill pattern as TrustPill. */
 @Composable
@@ -140,26 +156,32 @@ private fun DnaBar(label: String, value: Float) {
 }
 
 @Composable
-fun MatchScoreBadge(percent: Int, blocked: Boolean = false, modifier: Modifier = Modifier) {
+fun MatchScoreBadge(
+    percent: Int,
+    tierLabel: String,
+    blocked: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = modifier.width(58.dp),
+        modifier = modifier.width(88.dp),
         horizontalAlignment = Alignment.End,
     ) {
         Text(
-            // The suitability score is retained even when a hard gate blocks the role.
+            // The fit score is retained even when a hard gate blocks the role.
             text = "$percent%",
             style = MaterialTheme.typography.headlineSmall.merge(MonoTextStyle),
             fontWeight = FontWeight.Bold,
             color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = if (blocked) "blocked" else "fit",
+            text = if (blocked) "blocked" else tierLabel,
             style = MaterialTheme.typography.labelSmall,
             color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun JobCard(
     ranked: RankedListing,
@@ -198,6 +220,19 @@ fun JobCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    blockedBadgeText(ranked)?.let { reason ->
+                        BlockedPill(badge = reason)
+                    }
+                    @OptIn(ExperimentalLayoutApi::class)
+                    // Only known facts are shown; an unclear or unknown state is not a pill.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (listing.eligibility != EligibilityState.UNCLEAR) EligibilityBadge(listing.eligibility)
+                        if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
+                        if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
+                        if (listing.remoteScope != RemoteScope.UNCLEAR) {
+                            RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
+                        }
+                    }
                 }
                 Box(
                     Modifier
@@ -205,7 +240,7 @@ fun JobCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        "${ranked.percent}% Match",
+                        ranked.fit.label,
                         style = MaterialTheme.typography.labelSmall,
                         color = MatteInk,
                         fontWeight = FontWeight.SemiBold,

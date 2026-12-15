@@ -98,6 +98,15 @@ class JobListing:
     posted_at: str
     connector: str
     provenance: Provenance
+    # Normalised listing data (P1-5): never discard what the source carries.
+    employer: str = ""
+    description: str = ""
+    employment_type: str = ""
+    salary_min: Any = None
+    salary_max: Any = None
+    salary_currency: str = ""
+    skills: tuple[str, ...] = ()
+    source_url: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +117,15 @@ class JobListing:
             "posted_at": self.posted_at,
             "connector": self.connector,
             "provenance": self.provenance.as_dict(),
+            "employer": self.employer,
+            "company": self.employer,
+            "description": self.description,
+            "employment_type": self.employment_type,
+            "salary_min": self.salary_min,
+            "salary_max": self.salary_max,
+            "salary_currency": self.salary_currency,
+            "skills": list(self.skills),
+            "source_url": self.source_url,
         }
 
 
@@ -374,7 +392,16 @@ def _make_listing(
     source_url: str,
     retrieved_at: str,
     now: datetime,
+    employer: Any = None,
+    description: Any = None,
+    employment_type: Any = None,
+    salary_min: Any = None,
+    salary_max: Any = None,
+    salary_currency: Any = None,
+    skills: Any = None,
+    listing_source_url: Any = None,
 ) -> JobListing:
+    skills_tuple = tuple(str(item).strip() for item in (skills or []) if str(item).strip())
     return JobListing(
         external_id=_text(external_id)[:128],
         title=_text(title)[:256],
@@ -387,6 +414,14 @@ def _make_listing(
             retrieved_at=retrieved_at,
             connector=connector,
         ),
+        employer=_text(employer)[:200],
+        description=_text(description)[:4000] if not isinstance(description, str) else str(description).strip()[:4000],
+        employment_type=str(employment_type or "").strip().lower().replace("_", "-")[:64],
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=str(salary_currency or "").strip().upper()[:3],
+        skills=skills_tuple,
+        source_url=_text(listing_source_url or url),
     )
 
 
@@ -408,6 +443,25 @@ class GreenhouseScanner(BoardScanner):
                 source_url=source_url,
                 retrieved_at=retrieved_at,
                 now=now,
+                employer=slug,
+                description=row.get("content"),
+                employment_type=None,
+                salary_min=(
+                    (row.get("pay_input_ranges") or [{}])[0].get("min_cents")
+                    if isinstance(row.get("pay_input_ranges"), list) and row.get("pay_input_ranges")
+                    else None
+                ),
+                salary_max=(
+                    (row.get("pay_input_ranges") or [{}])[0].get("max_cents")
+                    if isinstance(row.get("pay_input_ranges"), list) and row.get("pay_input_ranges")
+                    else None
+                ),
+                salary_currency=(
+                    (row.get("pay_input_ranges") or [{}])[0].get("currency_type")
+                    if isinstance(row.get("pay_input_ranges"), list) and row.get("pay_input_ranges")
+                    else None
+                ),
+                listing_source_url=row.get("absolute_url"),
             )
             for row in rows
             if isinstance(row, Mapping)
@@ -432,6 +486,7 @@ class LeverScanner(BoardScanner):
                 if isinstance(created, (int, float))
                 else created
             )
+            salary = row.get("salaryRange") if isinstance(row.get("salaryRange"), Mapping) else {}
             out.append(
                 _make_listing(
                     external_id=row.get("id"),
@@ -443,6 +498,13 @@ class LeverScanner(BoardScanner):
                     source_url=source_url,
                     retrieved_at=retrieved_at,
                     now=now,
+                    employer=slug,
+                    description=row.get("descriptionPlain") or row.get("description"),
+                    employment_type=categories.get("commitment"),
+                    salary_min=salary.get("min") if isinstance(salary, Mapping) else None,
+                    salary_max=salary.get("max") if isinstance(salary, Mapping) else None,
+                    salary_currency=salary.get("currency") if isinstance(salary, Mapping) else None,
+                    listing_source_url=row.get("hostedUrl") or row.get("url"),
                 )
             )
         return out
@@ -466,6 +528,15 @@ class AshbyScanner(BoardScanner):
                 source_url=source_url,
                 retrieved_at=retrieved_at,
                 now=now,
+                employer=slug,
+                description=row.get("descriptionHtml") or row.get("descriptionPlain"),
+                employment_type=row.get("employmentType"),
+                salary_min=(
+                    (row.get("compensation") or {}).get("compensationTierSummary")
+                    if isinstance(row.get("compensation"), Mapping)
+                    else None
+                ),
+                listing_source_url=row.get("jobUrl") or row.get("applyUrl"),
             )
             for row in rows
             if isinstance(row, Mapping) and row.get("isListed", True)
@@ -499,6 +570,16 @@ class SmartRecruitersScanner(BoardScanner):
                     source_url=source_url,
                     retrieved_at=retrieved_at,
                     now=now,
+                    employer=slug,
+                    description=(
+                        ((row.get("jobAd") or {}).get("sections") or {}).get("jobDescription", {}).get("text")
+                        if isinstance(row.get("jobAd"), Mapping)
+                        else None
+                    ),
+                    employment_type=(row.get("typeOfEmployment") or {}).get("label")
+                    if isinstance(row.get("typeOfEmployment"), Mapping)
+                    else row.get("typeOfEmployment"),
+                    listing_source_url=url,
                 )
             )
         return out
@@ -530,6 +611,13 @@ class WorkableScanner(BoardScanner):
                     source_url=source_url,
                     retrieved_at=retrieved_at,
                     now=now,
+                    employer=slug,
+                    description=row.get("description"),
+                    employment_type=row.get("employment_type") or row.get("type"),
+                    salary_min=row.get("salary_min"),
+                    salary_max=row.get("salary_max"),
+                    salary_currency=row.get("salary_currency"),
+                    listing_source_url=url,
                 )
             )
         return out

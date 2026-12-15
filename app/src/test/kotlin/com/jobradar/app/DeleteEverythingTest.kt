@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.jobradar.app.data.AuthClient
+import com.jobradar.app.data.AuthTokenCrypto
 import com.jobradar.app.data.CvImportClient
 import com.jobradar.app.data.OutboxSyncWorker
 import java.net.InetAddress
@@ -19,7 +20,10 @@ import java.util.concurrent.atomic.AtomicReference
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
 import org.junit.Before
 import org.junit.Test
 import kotlin.concurrent.thread
@@ -72,6 +76,19 @@ class DeleteEverythingTest {
                 }
             }
         }
+        var key: SecretKey? = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        AuthTokenCrypto.keyProvider = object : AuthTokenCrypto.KeyProvider {
+            override fun getOrCreateKey(): SecretKey = key ?: KeyGenerator.getInstance("AES")
+                .apply { init(256) }
+                .generateKey()
+                .also { key = it }
+
+            override fun getKey(): SecretKey? = key
+
+            override fun deleteKey() {
+                key = null
+            }
+        }
         workManager()
     }
 
@@ -97,8 +114,8 @@ class DeleteEverythingTest {
         val prefs = app.getSharedPreferences("radar", Context.MODE_PRIVATE)
         prefs.edit()
             .putString(CvImportClient.PREFS_KEY, "http://127.0.0.1:${serverSocket.localPort}")
-            .putString(CvImportClient.TOKEN_PREFS_KEY, "secret-token")
-            .putString(AuthClient.REFRESH_TOKEN_PREFS_KEY, "refresh-token")
+            .putString(CvImportClient.TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt("secret-token"))
+            .putString(AuthClient.REFRESH_TOKEN_PREFS_KEY, AuthTokenCrypto.encrypt("refresh-token"))
             .putBoolean("oled", true)
             .putString("timezone", "Asia/Tokyo")
             .apply()
@@ -133,6 +150,7 @@ class DeleteEverythingTest {
 
         assertFalse(prefs.contains(CvImportClient.TOKEN_PREFS_KEY))
         assertFalse(prefs.contains(AuthClient.REFRESH_TOKEN_PREFS_KEY))
+        assertNull(AuthTokenCrypto.keyProvider.getKey())
         assertFalse(prefs.getBoolean("oled", false))
         assertFalse(dbFile.exists())
 
@@ -141,6 +159,6 @@ class DeleteEverythingTest {
 
         assertEquals(Stage.ONBOARDING, vm.state.stage)
         assertEquals("", vm.state.apiAuthToken)
-        assertEquals(ThemeChoice.SWISS_LIGHT, vm.state.theme)
+        assertEquals(ThemeChoice.SYSTEM, vm.state.theme)
     }
 }

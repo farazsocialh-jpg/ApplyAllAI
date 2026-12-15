@@ -144,7 +144,7 @@ fun WarRoomScreen(state: RadarUiState, vm: RadarViewModel) {
         ModalBottomSheet(onDismissRequest = { toolsOpen = false }, sheetState = sheetState) {
             Column(Modifier.padding(16.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Tools", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
-                com.jobradar.app.ui.intel.IntelScreen(state, vm)
+                com.jobradar.app.ui.intel.IntelScreen(state, vm, embedded = true)
                 FractionalCapacityCard(
                     expanded = capacityExpanded,
                     onToggle = { capacityExpanded = !capacityExpanded },

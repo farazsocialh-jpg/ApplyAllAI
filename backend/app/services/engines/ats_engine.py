@@ -18,6 +18,11 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
 from ..html_text import html_to_markdown
+try:
+    from ..connector_registry import get_connector_registry
+except Exception:  # pragma: no cover - optional dependency
+    def get_connector_registry():  # type: ignore[misc]
+        return None
 from ..job_index import (
     NormalizedJob,
     normalize_employment_type,
@@ -367,17 +372,35 @@ def sync_ats(
     *,
     workers: int = 24,
     get_json: Getter | None = None,
+    registry: Any = None,
 ) -> tuple[list[NormalizedJob], list[str]]:
     """Fetch many boards concurrently.
 
     Returns ``(jobs, failures)`` where failures are ``provider/slug`` labels
     (never exception text, which can contain URLs with credentials).
     """
+    if registry is None:
+        try:
+            registry = get_connector_registry()
+        except Exception:  # noqa: BLE001
+            registry = None
     wanted = list(companies or SEED_COMPANIES)
+    # Honour the connector registry: skip disabled connectors entirely.
+    if registry is not None and hasattr(registry, "get"):
+        filtered = []
+        for provider, slug in wanted:
+            entry = registry.get(provider)
+            if entry is not None and getattr(entry, "enabled", True) is False:
+                continue
+            filtered.append((provider, slug))
+        wanted = filtered
     jobs: list[NormalizedJob] = []
     failures: list[str] = []
     if not wanted:
+        # Still report nothing; keep previous results by recording nothing.
         return jobs, failures
+    succeeded_providers: set[str] = set()
+    failed_providers: set[str] = set()
     workers = max(1, min(int(workers), 32, len(wanted)))
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ats") as pool:
         futures = {
@@ -387,10 +410,25 @@ def sync_ats(
         for future in as_completed(futures):
             provider, slug = futures[future]
             try:
-                jobs.extend(future.result())
+                found = future.result()
+                jobs.extend(found)
+                succeeded_providers.add(provider)
             except Exception as exc:  # noqa: BLE001 - one dead board is expected
                 failures.append(f"{provider}/{slug}")
+                failed_providers.add(provider)
                 logger.debug("ats_board_failed provider=%s slug=%s error=%s", provider, slug, type(exc).__name__)
+    if registry is not None and hasattr(registry, "record_success"):
+        for provider in succeeded_providers:
+            try:
+                registry.record_success(provider)
+            except Exception:  # noqa: BLE001
+                pass
+    if registry is not None and hasattr(registry, "record_failure"):
+        for provider in failed_providers - succeeded_providers:
+            try:
+                registry.record_failure(provider)
+            except Exception:  # noqa: BLE001
+                pass
     return jobs, failures
 
 
