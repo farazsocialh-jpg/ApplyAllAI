@@ -139,7 +139,7 @@ object AuthClient {
     /** Exchange a stored refresh token for a new access/refresh pair. */
     suspend fun refresh(preferences: SharedPreferences, allowHttp: Boolean = false): AuthResult =
         withContext(Dispatchers.IO) {
-            val refreshToken = AuthTokenCrypto.decrypt(preferences.getString(REFRESH_TOKEN_PREFS_KEY, null))
+            val refreshToken = AuthTokenCrypto.readAndMigrate(preferences, REFRESH_TOKEN_PREFS_KEY)
             if (refreshToken.isBlank()) return@withContext AuthResult.Failure("No refresh token stored.")
             val base = CvImportClient.baseUrl(preferences)
             val parsedUrl = runCatching { URL(base + REFRESH_ENDPOINT) }.getOrNull()

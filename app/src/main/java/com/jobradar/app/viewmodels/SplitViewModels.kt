@@ -1727,7 +1727,12 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
     fun setApiAuthToken(token: String) {
         val o = host ?: return
         val clean = token.trim()
-        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, com.jobradar.app.data.AuthTokenCrypto.encrypt(clean)).apply()
+        val stored = runCatching { com.jobradar.app.data.AuthTokenCrypto.encrypt(clean) }.getOrNull()
+        if (clean.isNotBlank() && stored == null) {
+            update { it.copy(message = "Could not store the token securely on this device") }
+            return
+        }
+        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, stored.orEmpty()).apply()
         update {
             it.copy(
                 apiAuthToken = clean,
@@ -1775,6 +1780,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             .remove(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY)
             .remove(com.jobradar.app.data.AuthClient.REFRESH_TOKEN_PREFS_KEY)
             .apply()
+        runCatching { com.jobradar.app.data.AuthTokenCrypto.delete(o.getApplication()) }
         update { it.copy(apiAuthToken = "", authLoading = false, message = "Signed out") }
         o.refreshLiveFeedPublic()
     }
