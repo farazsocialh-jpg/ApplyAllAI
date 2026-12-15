@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "generated": "2026-12-15",
-  "count": 32,
+  "count": 33,
   "sources": [
     {
       "source_id": "ats_greenhouse",
@@ -937,6 +937,35 @@
       },
       "collection_frequency": "daily",
       "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "schema_jsonld",
+      "source_name": "Schema.org JobPosting JSON-LD (employer career pages)",
+      "category": "employer_career_page",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://schema.org/JobPosting",
+      "method": "crawl",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "weekly",
+      "pagination": "sitemap",
       "last_successful_collection": null,
       "last_failure": null,
       "active": true,

@@ -1,0 +1,73 @@
+name: Harvest Career Pages
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      offset:
+        description: 'Company offset'
+        required: false
+        default: '0'
+      limit:
+        description: 'Companies per shard'
+        required: false
+        default: '500'
+      max_job_pages:
+        description: 'Max job pages per site'
+        required: false
+        default: '12'
+      dry_run:
+        description: 'Dry run (no publish)'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: sync-jobs-hf
+  cancel-in-progress: false
+
+jobs:
+  harvest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        offset: [0, 500, 1000, 1500, 2000, 2500, 3000, 3500]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: >-
+          python scripts/harvest_career_pages.py
+          --companies data/company_universe.jsonl
+          --offset ${{ matrix.offset }}
+          --limit ${{ inputs.limit || 500 }}
+          --max-job-pages ${{ inputs.max_job_pages || 12 }}
+          --time-budget-seconds 1500
+          --output career_pages_${{ matrix.offset }}.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: career-pages-${{ matrix.offset }}
+          path: career_pages_${{ matrix.offset }}.jsonl
+          retention-days: 1
+
+  publish:
+    needs: harvest
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: career_artifacts/
+          merge-multiple: true
+      - run: python scripts/sync_hf_jobs.py --input-dir career_artifacts/
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
