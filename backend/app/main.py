@@ -29,9 +29,9 @@ from .auth import AuthStore, create_auth_store, decode_jwt, verify_google_id_tok
 from .db import TenantStore, create_tenant_store
 from .http_helpers import (
     FileValidationError,
-    IdempotencyStore,
     SSRFError,
     assert_public_url,
+    build_idempotency_store,
     build_rate_limiter,
     build_shared_kv,
     check_optimistic_concurrency,
@@ -68,7 +68,7 @@ logger = logging.getLogger("applyallai.api")
 #: Correlation ID for the current request (never contains user data).
 correlation_id_var: ContextVar[str] = ContextVar("correlation_id", default="")
 
-idempotency_store = IdempotencyStore()
+idempotency_store = build_idempotency_store()
 parser = CvEnsembleParser()
 auth_store = create_auth_store()
 tenant_store = create_tenant_store()

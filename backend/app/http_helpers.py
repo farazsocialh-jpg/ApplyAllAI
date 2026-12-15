@@ -197,6 +197,77 @@ class IdempotencyStore:
             self._inflight.discard(key)
 
 
+class RedisIdempotencyStore:
+    """Idempotency store shared by every worker through Redis.
+
+    Falls back to the in-process :class:`IdempotencyStore` when Redis is not
+    configured, which is correct for a single worker.  ``reserve`` claims the
+    key atomically (``SET NX``) so two workers cannot replay the same request.
+    """
+
+    INFLIGHT = "__INFLIGHT__"
+
+    def __init__(self, client: Any | None = None, ttl_seconds: int = 24 * 3600) -> None:
+        self._client = client
+        self._ttl = ttl_seconds
+        self._local = IdempotencyStore(ttl_seconds=float(ttl_seconds))
+
+    @staticmethod
+    def _rkey(scope: str, idempotency_key: str) -> str:
+        scope_key, key = IdempotencyStore.key(scope, idempotency_key)
+        return f"idem:{scope_key}:{key}"
+
+    def get(self, scope: str, idempotency_key: str) -> IdempotencyRecord | None:
+        if self._client is None:
+            return self._local.get(scope, idempotency_key)
+        raw = self._client.get(self._rkey(scope, idempotency_key))
+        if not raw or raw == self.INFLIGHT:
+            return None
+        data = json.loads(raw)
+        return IdempotencyRecord(
+            etag=data["etag"],
+            status_code=int(data["status_code"]),
+            body=data["body"],
+        )
+
+    def reserve(self, scope: str, idempotency_key: str) -> bool:
+        if self._client is None:
+            return self._local.reserve(scope, idempotency_key)
+        return bool(
+            self._client.set(self._rkey(scope, idempotency_key), self.INFLIGHT, nx=True, ex=60)
+        )
+
+    def put(
+        self,
+        scope: str,
+        idempotency_key: str,
+        *,
+        etag: str,
+        status_code: int,
+        body: Any,
+    ) -> IdempotencyRecord:
+        if self._client is None:
+            return self._local.put(
+                scope, idempotency_key, etag=etag, status_code=status_code, body=body
+            )
+        payload = json.dumps({"etag": etag, "status_code": status_code, "body": body})
+        self._client.set(self._rkey(scope, idempotency_key), payload, ex=self._ttl)
+        return IdempotencyRecord(etag=etag, status_code=status_code, body=body)
+
+    def release(self, scope: str, idempotency_key: str) -> None:
+        if self._client is None:
+            self._local.release(scope, idempotency_key)
+            return
+        rkey = self._rkey(scope, idempotency_key)
+        if self._client.get(rkey) == self.INFLIGHT:
+            self._client.delete(rkey)
+
+
+def build_idempotency_store() -> RedisIdempotencyStore:
+    """Idempotency store backed by Redis when ``REDIS_URL`` is set."""
+    return RedisIdempotencyStore(_redis_from_env())
+
+
 # ---------------------------------------------------------------------------
 # In-memory sliding-window rate limiter
 # ---------------------------------------------------------------------------

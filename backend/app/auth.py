@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 _EPHEMERAL_SECRET = secrets.token_urlsafe(32)
 
@@ -158,14 +159,28 @@ def verify_google_id_token(id_token: str) -> dict:
 
 
 
+def _login_throttle_redis() -> Any | None:
+    """A Redis client when ``REDIS_URL`` is set and importable, else None."""
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url:
+        return None
+    try:
+        import redis  # type: ignore[import-not-found]  # lazy, optional
+
+        return redis.Redis.from_url(url, decode_responses=True, socket_timeout=2)
+    except Exception:  # noqa: BLE001 - Redis is optional
+        return None
+
+
 @dataclass
 class LoginThrottle:
-    """In-memory login failure tracker with temporary lockout.
+    """Login failure tracker with temporary lockout.
 
     Tracks failed attempts per normalised key (e-mail). After ``max_failures``
     failures inside ``window_seconds`` the key is locked for ``lockout_seconds``.
-    A successful login clears the failure history. Single-process only; document
-    the single-instance requirement for multi-worker deployments.
+    A successful login clears the failure history.  When a Redis client is
+    given every worker shares one counter and lock; without Redis the state
+    stays in this process and only single-worker deployments are safe.
     """
 
     def __init__(
@@ -174,10 +189,12 @@ class LoginThrottle:
         max_failures: int = 5,
         window_seconds: float = 900.0,
         lockout_seconds: float = 900.0,
+        redis_client: Any | None = None,
     ) -> None:
         self.max_failures = max_failures
         self.window_seconds = window_seconds
         self.lockout_seconds = lockout_seconds
+        self._redis = redis_client
         self._failures: dict[str, list[float]] = {}
         self._locked_until: dict[str, float] = {}
         self._lock = threading.Lock()
@@ -191,6 +208,11 @@ class LoginThrottle:
 
     def is_locked(self, email: str) -> bool:
         key = self._key(email)
+        if self._redis is not None:
+            try:
+                return bool(self._redis.get(f"login_lock:{key}"))
+            except Exception:  # noqa: BLE001 - a Redis hiccup must not block login
+                self._redis = None
         now = self._now()
         with self._lock:
             until = self._locked_until.get(key, 0.0)
@@ -203,6 +225,12 @@ class LoginThrottle:
 
     def retry_after(self, email: str) -> float:
         key = self._key(email)
+        if self._redis is not None:
+            try:
+                ttl = self._redis.ttl(f"login_lock:{key}")
+                return float(ttl) if ttl and ttl > 0 else 0.0
+            except Exception:  # noqa: BLE001
+                self._redis = None
         now = self._now()
         with self._lock:
             until = self._locked_until.get(key, 0.0)
@@ -210,6 +238,19 @@ class LoginThrottle:
 
     def record_failure(self, email: str) -> None:
         key = self._key(email)
+        if self._redis is not None:
+            try:
+                fkey = f"login_fail:{key}"
+                count = int(self._redis.incr(fkey))
+                if count == 1:
+                    self._redis.expire(fkey, max(1, int(self.window_seconds)))
+                if count >= self.max_failures:
+                    self._redis.set(
+                        f"login_lock:{key}", "1", ex=max(1, int(self.lockout_seconds))
+                    )
+                return
+            except Exception:  # noqa: BLE001
+                self._redis = None
         now = self._now()
         with self._lock:
             failures = [t for t in self._failures.get(key, []) if now - t <= self.window_seconds]
@@ -220,6 +261,13 @@ class LoginThrottle:
 
     def record_success(self, email: str) -> None:
         key = self._key(email)
+        if self._redis is not None:
+            try:
+                self._redis.delete(f"login_fail:{key}")
+                self._redis.delete(f"login_lock:{key}")
+                return
+            except Exception:  # noqa: BLE001
+                self._redis = None
         with self._lock:
             self._failures.pop(key, None)
             self._locked_until.pop(key, None)
@@ -243,7 +291,7 @@ class AuthStore:
         self._users_by_email_hash: dict[str, UserRecord] = {}
         self._revoked_jti: set[str] = set()
         self._lock = threading.Lock()
-        self.login_throttle = LoginThrottle()
+        self.login_throttle = LoginThrottle(redis_client=_login_throttle_redis())
 
     def is_login_locked(self, email: str) -> bool:
         return self.login_throttle.is_locked(email)
@@ -332,7 +380,7 @@ class AuthStore:
 class PostgresAuthStore:
     def __init__(self, dsn: str) -> None:
         self.dsn = dsn.strip()
-        self.login_throttle = LoginThrottle()
+        self.login_throttle = LoginThrottle(redis_client=_login_throttle_redis())
 
     def is_login_locked(self, email: str) -> bool:
         return self.login_throttle.is_locked(email)
