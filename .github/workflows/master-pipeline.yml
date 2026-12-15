@@ -1,0 +1,73 @@
+name: Master Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_model_upload:
+        description: "Also run Upload Resume-NER Model to HF"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 4 * * 0" # Sundays 04:00 UTC
+
+permissions:
+  contents: write
+
+jobs:
+  # Stage 1: Discover ATS boards (commits to main)
+  discover_boards:
+    uses: ./.github/workflows/discover_boards.yml
+    secrets: inherit
+
+  # Stage 2: Verify discovered boards (commits to main)
+  verify_boards:
+    needs: discover_boards
+    uses: ./.github/workflows/verify-boards.yml
+    secrets: inherit
+
+  # Stage 3 (Parallel): HF ingestion, local JSONL normalize, UI QA, and optional model upload
+  sync_jobs:
+    needs: verify_boards
+    uses: ./.github/workflows/sync_jobs.yml
+    secrets: inherit
+
+  harvest_career_pages:
+    needs: verify_boards
+    uses: ./.github/workflows/harvest-career-pages.yml
+    secrets: inherit
+
+  normalize_jobs:
+    needs: verify_boards
+    uses: ./.github/workflows/normalize-jobs.yml
+    secrets: inherit
+
+  ui_qa:
+    uses: ./.github/workflows/ui-qa.yml
+    secrets: inherit
+
+  upload_cv_model:
+    if: inputs.run_model_upload == true
+    uses: ./.github/workflows/upload_cv_model_to_hf.yml
+    secrets: inherit
+
+  # Stage 4 (Parallel): Cleanup HF after both HF ingests finish; Deduplicate after Normalize
+  cleanup_hf_jobs:
+    needs: [sync_jobs, harvest_career_pages]
+    uses: ./.github/workflows/cleanup-hf-jobs.yml
+    secrets: inherit
+
+  deduplicate_jobs:
+    needs: normalize_jobs
+    uses: ./.github/workflows/deduplicate-jobs.yml
+    secrets: inherit
+
+  # Stage 5 (Parallel): Final HF analytics & local coverage report
+  analyze_hf_jobs:
+    needs: cleanup_hf_jobs
+    uses: ./.github/workflows/analyze-hf-jobs.yml
+    secrets: inherit
+
+  coverage_report:
+    needs: deduplicate_jobs
+    uses: ./.github/workflows/coverage-report.yml
+    secrets: inherit

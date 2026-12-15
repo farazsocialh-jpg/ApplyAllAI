@@ -7,6 +7,13 @@ on:
         description: "Target Hugging Face model repo"
         required: true
         default: "Ferax12/applyallai-models"
+  workflow_call:
+    inputs:
+      hf_repo_id:
+        description: "Target Hugging Face model repo"
+        required: true
+        default: "Ferax12/applyallai-models"
+        type: string
 
 jobs:
   mirror-resume-ner:

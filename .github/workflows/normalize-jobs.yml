@@ -13,6 +13,18 @@ on:
         required: false
         default: 'data/normalized_jobs.jsonl'
         type: string
+  workflow_call:
+    inputs:
+      input_path:
+        description: 'Input raw jobs file'
+        required: false
+        default: 'data/raw_jobs.jsonl'
+        type: string
+      output_path:
+        description: 'Output normalized jobs file'
+        required: false
+        default: 'data/normalized_jobs.jsonl'
+        type: string
 
 permissions:
   contents: write

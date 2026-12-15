@@ -8,6 +8,13 @@ on:
         required: false
         default: '0'
         type: string
+  workflow_call:
+    inputs:
+      limit_per_ats:
+        description: 'Max boards to probe per ATS (0 = all)'
+        required: false
+        default: '0'
+        type: string
 
 permissions:
   contents: write

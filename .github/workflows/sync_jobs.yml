@@ -33,6 +33,43 @@ on:
         description: 'Dry run (no publish)'
         required: false
         default: 'false'
+  workflow_call:
+    inputs:
+      region:
+        description: 'Region to collect (or all)'
+        required: false
+        default: 'all'
+        type: string
+      country:
+        description: 'ISO country code (optional)'
+        required: false
+        default: ''
+        type: string
+      source:
+        description: 'Source id (optional)'
+        required: false
+        default: ''
+        type: string
+      career_family:
+        description: 'Career family id (optional)'
+        required: false
+        default: ''
+        type: string
+      full_refresh:
+        description: 'Full refresh instead of incremental'
+        required: false
+        default: 'false'
+        type: string
+      incremental_update:
+        description: 'Incremental update'
+        required: false
+        default: 'true'
+        type: string
+      dry_run:
+        description: 'Dry run (no publish)'
+        required: false
+        default: 'false'
+        type: string
 
 concurrency:
   group: sync-jobs-hf

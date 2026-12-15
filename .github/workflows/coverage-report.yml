@@ -13,6 +13,18 @@ on:
         required: false
         default: 'data/coverage_report.json'
         type: string
+  workflow_call:
+    inputs:
+      manifest_path:
+        description: 'Path to manifest.json (optional)'
+        required: false
+        default: ''
+        type: string
+      output_path:
+        description: 'Output report path'
+        required: false
+        default: 'data/coverage_report.json'
+        type: string
 
 permissions:
   contents: write
