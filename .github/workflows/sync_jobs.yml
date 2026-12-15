@@ -4,6 +4,35 @@ on:
   schedule:
     - cron: '0 */6 * * *'
   workflow_dispatch:
+    inputs:
+      region:
+        description: 'Region to collect (or all)'
+        required: false
+        default: 'all'
+      country:
+        description: 'ISO country code (optional)'
+        required: false
+        default: ''
+      source:
+        description: 'Source id (optional)'
+        required: false
+        default: ''
+      career_family:
+        description: 'Career family id (optional)'
+        required: false
+        default: ''
+      full_refresh:
+        description: 'Full refresh instead of incremental'
+        required: false
+        default: 'false'
+      incremental_update:
+        description: 'Incremental update'
+        required: false
+        default: 'true'
+      dry_run:
+        description: 'Dry run (no publish)'
+        required: false
+        default: 'false'
 
 concurrency:
   group: sync-jobs-hf

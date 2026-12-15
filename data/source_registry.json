@@ -1,0 +1,947 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-15",
+  "count": 32,
+  "sources": [
+    {
+      "source_id": "ats_greenhouse",
+      "source_name": "Greenhouse public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://greenhouse.com",
+      "method": "api",
+      "ats_type": "greenhouse",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_lever",
+      "source_name": "Lever public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://lever.com",
+      "method": "api",
+      "ats_type": "lever",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_ashby",
+      "source_name": "Ashby public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://ashby.com",
+      "method": "api",
+      "ats_type": "ashby",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_smartrecruiters",
+      "source_name": "Smartrecruiters public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://smartrecruiters.com",
+      "method": "api",
+      "ats_type": "smartrecruiters",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_workable",
+      "source_name": "Workable public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://workable.com",
+      "method": "api",
+      "ats_type": "workable",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_workday",
+      "source_name": "Workday public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://workday.com",
+      "method": "api",
+      "ats_type": "workday",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_recruitee",
+      "source_name": "Recruitee public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://recruitee.com",
+      "method": "api",
+      "ats_type": "recruitee",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_personio",
+      "source_name": "Personio public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://personio.com",
+      "method": "api",
+      "ats_type": "personio",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_bamboohr",
+      "source_name": "Bamboohr public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://bamboohr.com",
+      "method": "api",
+      "ats_type": "bamboohr",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_teamtailor",
+      "source_name": "Teamtailor public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://teamtailor.com",
+      "method": "api",
+      "ats_type": "teamtailor",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "ats_breezy",
+      "source_name": "Breezy public job board",
+      "category": "employer_ats",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://breezy.com",
+      "method": "api",
+      "ats_type": "breezy",
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "remotive",
+      "source_name": "Remotive remote jobs",
+      "category": "public_feed",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://remotive.com/api/remote-jobs",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "arbeitnow",
+      "source_name": "Arbeitnow jobs",
+      "category": "public_feed",
+      "country_coverage": [
+        "GLOBAL",
+        "DE"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.arbeitnow.com/api/job-board-api",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "remoteok",
+      "source_name": "RemoteOK jobs",
+      "category": "public_feed",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://remoteok.com/api",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "weworkremotely",
+      "source_name": "We Work Remotely",
+      "category": "public_feed",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://weworkremotely.com",
+      "method": "rss",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "reliefweb",
+      "source_name": "ReliefWeb jobs",
+      "category": "public_feed",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://api.reliefweb.int",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "getonbrd",
+      "source_name": "GetOnBrd (LatAm)",
+      "category": "public_feed",
+      "country_coverage": [
+        "LATAM"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.getonbrd.com",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "stapply_parquet",
+      "source_name": "Stapply HF parquet snapshot",
+      "category": "hf_dataset",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://huggingface.co",
+      "method": "hf",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "rozee_pk",
+      "source_name": "Rozee.pk",
+      "category": "regional_portal",
+      "country_coverage": [
+        "PK"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.rozee.pk",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "mustakbil",
+      "source_name": "Mustakbil",
+      "category": "regional_portal",
+      "country_coverage": [
+        "PK"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.mustakbil.com",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "bdjobs",
+      "source_name": "Bdjobs",
+      "category": "regional_portal",
+      "country_coverage": [
+        "BD"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.bdjobs.com",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "naukri",
+      "source_name": "Naukri",
+      "category": "regional_portal",
+      "country_coverage": [
+        "IN"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.naukri.com",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "bayt",
+      "source_name": "Bayt",
+      "category": "regional_portal",
+      "country_coverage": [
+        "AE",
+        "SA",
+        "QA",
+        "KW",
+        "BH",
+        "OM",
+        "EG",
+        "JO",
+        "LB",
+        "MA",
+        "TN"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.bayt.com",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "seek_au",
+      "source_name": "SEEK Australia",
+      "category": "regional_portal",
+      "country_coverage": [
+        "AU",
+        "NZ"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.seek.com.au",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "mycareersfuture",
+      "source_name": "MyCareersFuture",
+      "category": "government",
+      "country_coverage": [
+        "SG"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.mycareersfuture.gov.sg",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "philjobnet",
+      "source_name": "PhilJobNet",
+      "category": "government",
+      "country_coverage": [
+        "PH"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.philjobnet.gov.ph",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "hello_work",
+      "source_name": "Hello Work",
+      "category": "government",
+      "country_coverage": [
+        "JP"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.hellowork.mhlw.go.jp",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "work24",
+      "source_name": "Work24",
+      "category": "government",
+      "country_coverage": [
+        "KR"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.work24.go.kr",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "bundesagentur",
+      "source_name": "Bundesagentur fuer Arbeit",
+      "category": "government",
+      "country_coverage": [
+        "DE"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.arbeitsagentur.de",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "france_travail",
+      "source_name": "France Travail",
+      "category": "government",
+      "country_coverage": [
+        "FR"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.francetravail.fr",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "reed",
+      "source_name": "Reed",
+      "category": "regional_portal",
+      "country_coverage": [
+        "GB"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://www.reed.co.uk",
+      "method": "scrape",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "reliefweb_gov",
+      "source_name": "ReliefWeb (UN OCHA)",
+      "category": "government",
+      "country_coverage": [
+        "GLOBAL"
+      ],
+      "regional_coverage": [],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://api.reliefweb.int",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": false,
+      "terms_reference": "verify before use",
+      "robots_txt_status": "unknown",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "varies",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    }
+  ]
+}

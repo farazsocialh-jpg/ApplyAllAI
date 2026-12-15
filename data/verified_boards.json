@@ -1,0 +1,7 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-15",
+  "description": "Endpoint-verified employer ATS boards with active listings. Separate from data/discovered_boards.json (raw candidates).",
+  "count": 0,
+  "boards": []
+}

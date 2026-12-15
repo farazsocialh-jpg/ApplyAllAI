@@ -1,0 +1,107 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-15",
+  "count": 20,
+  "languages": {
+    "en": {
+      "name": "en",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "ar": {
+      "name": "ar",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "fr": {
+      "name": "fr",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "de": {
+      "name": "de",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "es": {
+      "name": "es",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "pt": {
+      "name": "pt",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "it": {
+      "name": "it",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "nl": {
+      "name": "nl",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "pl": {
+      "name": "pl",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "ru": {
+      "name": "ru",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "tr": {
+      "name": "tr",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "ur": {
+      "name": "ur",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "hi": {
+      "name": "hi",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "bn": {
+      "name": "bn",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "id": {
+      "name": "id",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "ms": {
+      "name": "ms",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "ja": {
+      "name": "ja",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "ko": {
+      "name": "ko",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "zh": {
+      "name": "zh",
+      "title_terms": [],
+      "search_terms": []
+    },
+    "sw": {
+      "name": "sw",
+      "title_terms": [],
+      "search_terms": []
+    }
+  }
+}
