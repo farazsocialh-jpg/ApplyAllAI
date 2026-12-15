@@ -195,9 +195,19 @@ class LoginThrottle:
         self.window_seconds = window_seconds
         self.lockout_seconds = lockout_seconds
         self._redis = redis_client
+        self.degraded = False
         self._failures: dict[str, list[float]] = {}
         self._locked_until: dict[str, float] = {}
         self._lock = threading.Lock()
+
+    @property
+    def backend(self) -> str:
+        """`redis` only while the shared counter is actually usable."""
+        return "redis" if self._redis is not None and not self.degraded else "memory"
+
+    def _disable_redis(self) -> None:
+        self._redis = None
+        self.degraded = True
 
     @staticmethod
     def _key(email: str) -> str:
@@ -212,7 +222,7 @@ class LoginThrottle:
             try:
                 return bool(self._redis.get(f"login_lock:{key}"))
             except Exception:  # noqa: BLE001 - a Redis hiccup must not block login
-                self._redis = None
+                self._disable_redis()
         now = self._now()
         with self._lock:
             until = self._locked_until.get(key, 0.0)
@@ -230,7 +240,7 @@ class LoginThrottle:
                 ttl = self._redis.ttl(f"login_lock:{key}")
                 return float(ttl) if ttl and ttl > 0 else 0.0
             except Exception:  # noqa: BLE001
-                self._redis = None
+                self._disable_redis()
         now = self._now()
         with self._lock:
             until = self._locked_until.get(key, 0.0)
@@ -250,7 +260,7 @@ class LoginThrottle:
                     )
                 return
             except Exception:  # noqa: BLE001
-                self._redis = None
+                self._disable_redis()
         now = self._now()
         with self._lock:
             failures = [t for t in self._failures.get(key, []) if now - t <= self.window_seconds]
@@ -267,7 +277,7 @@ class LoginThrottle:
                 self._redis.delete(f"login_lock:{key}")
                 return
             except Exception:  # noqa: BLE001
-                self._redis = None
+                self._disable_redis()
         with self._lock:
             self._failures.pop(key, None)
             self._locked_until.pop(key, None)

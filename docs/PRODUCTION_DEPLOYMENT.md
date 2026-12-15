@@ -13,7 +13,13 @@ When `REDIS_URL` is set, these are shared across workers:
 - `_CURRENT_PROFILE_ETAG` and `_DELETION_STATUS` — `SharedKeyValue` on Redis.
 
 When `REDIS_URL` is unset, or Redis fails, each store falls back to process
-memory. Deploy as a **single uvicorn worker** (`--workers 1`) in that case.
+memory and marks itself degraded (`backend == "memory"`, `degraded == True`
+where exposed). That fallback is correct only for one worker: multi-worker
+protection (shared idempotency, rate limit and login lockout) is **not** claimed
+while shared storage is unavailable. Deploy as a **single uvicorn worker**
+(`--workers 1`) in that case, or alert on degraded Redis state. CI provisions
+real Redis and Postgres services and runs the integration tests with
+`REQUIRE_REDIS=1` and `REQUIRE_POSTGRES=1` so missing shared storage fails.
 The `AuthStore`/`TenantStore` factories select the Postgres-backed
 implementations when `DATABASE_URL` is set, so user accounts, revoked tokens,
 feeds and outbox rows survive restarts.
@@ -76,9 +82,13 @@ and returns an empty token so the app requires reauthentication. Sign-out and
 
 ## RLS verification (P2-7)
 
-`test_postgres_rls_isolation.py` and `test_db_rls.py` run only when
-`DATABASE_URL` points at a reachable Postgres. They were not executed in this
-environment (no database). Re-run with `DATABASE_URL=... pytest -m integration`.
+`test_postgres_rls_isolation.py` and `test_db_rls.py` run when `DATABASE_URL`
+points at a reachable Postgres; the CI backend job provisions
+`pgvector/pgvector:pg16` and sets `REQUIRE_POSTGRES=1` so these tests fail
+instead of skipping when the database is missing. The suite covers two
+tenants, cross-tenant reads/updates/deletes, application records, forced RLS
+policies, persistence across store instances and a real `pg_dump`/`pg_restore`
+backup round-trip.
 
 ## Dependency and container scans
 

@@ -211,6 +211,16 @@ class RedisIdempotencyStore:
         self._client = client
         self._ttl = ttl_seconds
         self._local = IdempotencyStore(ttl_seconds=float(ttl_seconds))
+        self.degraded = False
+
+    @property
+    def backend(self) -> str:
+        """`redis` only while shared storage is actually usable."""
+        return "redis" if self._client is not None and not self.degraded else "memory"
+
+    def _mark_degraded(self) -> None:
+        self.degraded = True
+        self._client = None
 
     @staticmethod
     def _rkey(scope: str, idempotency_key: str) -> str:
@@ -220,7 +230,11 @@ class RedisIdempotencyStore:
     def get(self, scope: str, idempotency_key: str) -> IdempotencyRecord | None:
         if self._client is None:
             return self._local.get(scope, idempotency_key)
-        raw = self._client.get(self._rkey(scope, idempotency_key))
+        try:
+            raw = self._client.get(self._rkey(scope, idempotency_key))
+        except Exception:  # noqa: BLE001 - outage falls back to per-process state
+            self._mark_degraded()
+            return self._local.get(scope, idempotency_key)
         if not raw or raw == self.INFLIGHT:
             return None
         data = json.loads(raw)
@@ -233,9 +247,13 @@ class RedisIdempotencyStore:
     def reserve(self, scope: str, idempotency_key: str) -> bool:
         if self._client is None:
             return self._local.reserve(scope, idempotency_key)
-        return bool(
-            self._client.set(self._rkey(scope, idempotency_key), self.INFLIGHT, nx=True, ex=60)
-        )
+        try:
+            return bool(
+                self._client.set(self._rkey(scope, idempotency_key), self.INFLIGHT, nx=True, ex=60)
+            )
+        except Exception:  # noqa: BLE001
+            self._mark_degraded()
+            return self._local.reserve(scope, idempotency_key)
 
     def put(
         self,
@@ -251,7 +269,13 @@ class RedisIdempotencyStore:
                 scope, idempotency_key, etag=etag, status_code=status_code, body=body
             )
         payload = json.dumps({"etag": etag, "status_code": status_code, "body": body})
-        self._client.set(self._rkey(scope, idempotency_key), payload, ex=self._ttl)
+        try:
+            self._client.set(self._rkey(scope, idempotency_key), payload, ex=self._ttl)
+        except Exception:  # noqa: BLE001
+            self._mark_degraded()
+            return self._local.put(
+                scope, idempotency_key, etag=etag, status_code=status_code, body=body
+            )
         return IdempotencyRecord(etag=etag, status_code=status_code, body=body)
 
     def release(self, scope: str, idempotency_key: str) -> None:
@@ -259,8 +283,12 @@ class RedisIdempotencyStore:
             self._local.release(scope, idempotency_key)
             return
         rkey = self._rkey(scope, idempotency_key)
-        if self._client.get(rkey) == self.INFLIGHT:
-            self._client.delete(rkey)
+        try:
+            if self._client.get(rkey) == self.INFLIGHT:
+                self._client.delete(rkey)
+        except Exception:  # noqa: BLE001
+            self._mark_degraded()
+            self._local.release(scope, idempotency_key)
 
 
 def build_idempotency_store() -> RedisIdempotencyStore:
@@ -329,6 +357,11 @@ class RedisSlidingWindowRateLimiter:
     def __init__(self, client: Any | None = None) -> None:
         self._client = client
         self._local = SlidingWindowRateLimiter()
+        self.degraded = False
+
+    @property
+    def backend(self) -> str:
+        return "redis" if self._client is not None and not self.degraded else "memory"
 
     def check(self, key: str, *, limit: int, window_seconds: float) -> tuple[bool, float]:
         if limit <= 0:
@@ -347,6 +380,7 @@ class RedisSlidingWindowRateLimiter:
                 return True, 0.0
             return False, max(0.0, (index + 1) * window - now)
         except Exception:  # noqa: BLE001 - never fail open on a Redis hiccup
+            self.degraded = True
             return self._local.check(key, limit=limit, window_seconds=window_seconds)
 
     def reset(self) -> None:
