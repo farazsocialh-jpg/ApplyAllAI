@@ -52,7 +52,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.OnboardingDraft
 import com.jobradar.app.data.CvParseMode
-import com.jobradar.app.data.CvPipeline
 import com.jobradar.app.data.ResumeNerParser
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -149,7 +148,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
 
     val nerCapable = remember { ResumeNerParser.canRunOnDevice(context) }
     val nerReady = remember { ResumeNerParser.isModelReady(context) }
-    val slmCapable = remember { CvPipeline.hasRamForSlm(context) }
+
 
     Text("Parsing mode", style = MaterialTheme.typography.labelLarge)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,18 +182,17 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
                 }
             },
         )
+        // The local Qwen3-0.6B refinement is not bundled yet, so Deep stays
+        // disabled instead of advertising a mode that does nothing.
         FilterChip(
-            selected = draft.parseMode == CvParseMode.DEEP,
-            enabled = slmCapable,
-            onClick = { vm.setCvParseMode(CvParseMode.DEEP) },
+            selected = false,
+            enabled = false,
+            onClick = {},
             modifier = Modifier.weight(1f),
             label = {
                 Column(Modifier.padding(vertical = 4.dp)) {
                     Text("Deep", style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        if (slmCapable) "Auto-repair" else "4 GB+ RAM",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Text("Deferred (future)", style = MaterialTheme.typography.bodySmall)
                 }
             },
         )

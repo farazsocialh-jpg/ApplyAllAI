@@ -107,20 +107,38 @@ object ResumeNerParser {
             setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
         }
 
-        val allEntities = mutableListOf<NerEntity>()
+        val rawEntities = mutableListOf<NerEntity>()
         env.createSession(File(dir, "onnx/model_quantized.onnx").absolutePath, opts).use { session ->
             val fullText = lines.joinToString("\n") { it.text }
             val words = fullText.split(Regex("""\s+""")).filter { it.isNotBlank() }
             var start = 0
             while (start < words.size) {
-                val chunk = words.subList(start, minOf(start + 280, words.size)).joinToString(" ")
-                allEntities += runChunk(env, session, chunk, vocab, id2label)
+                val end = minOf(start + 280, words.size)
+                val chunk = words.subList(start, end).joinToString(" ")
+                rawEntities += runChunk(env, session, chunk, vocab, id2label)
+                if (end == words.size) break
+                // Chunks overlap by 40 words; deduplicate to drop double reads.
                 start += 240
             }
         }
 
-        val avgConf = allEntities.map { it.confidence }.average().toFloat().takeIf { allEntities.isNotEmpty() }
-        NerParseOutcome(mergeIntoProfile(stage1, allEntities), avgConf)
+        val entities = deduplicateEntities(rawEntities)
+        val avgConf = entities.map { it.confidence }.average().toFloat().takeIf { entities.isNotEmpty() }
+        NerParseOutcome(mergeIntoProfile(stage1, entities), avgConf)
+    }
+
+    internal fun deduplicateEntities(entities: List<NerEntity>): List<NerEntity> {
+        val byKey = linkedMapOf<Pair<String, String>, NerEntity>()
+        for (entity in entities) {
+            val normText = entity.text.trim().replace(Regex("""\s+"""), " ")
+            if (normText.length < 2) continue
+            val key = entity.label.uppercase() to normText.lowercase()
+            val existing = byKey[key]
+            if (existing == null || entity.confidence > existing.confidence) {
+                byKey[key] = entity.copy(text = normText)
+            }
+        }
+        return byKey.values.toList()
     }
 
     private fun loadVocab(file: File): Map<String, Long> =
@@ -279,13 +297,16 @@ object ResumeNerParser {
         return out
     }
 
-    private fun mergeIntoProfile(
+    /** Fills gaps in the stage-1 profile; never drops stage-1 skills. */
+    internal fun mergeIntoProfile(
         base: StructuredCvProfile,
         entities: List<NerEntity>,
     ): StructuredCvProfile {
-        val byLabel = entities.filter { it.confidence >= 0.55f }.groupBy { it.label }
-        val nerName = byLabel["NAME"]?.firstOrNull()?.text.orEmpty()
-        val nerLocation = byLabel["LOCATION"]?.firstOrNull()?.text.orEmpty()
+        val byLabel = entities.filter { it.confidence >= 0.55f }.groupBy { it.label.uppercase() }
+        val nerName = byLabel["NAME"]?.maxByOrNull { it.confidence }?.text.orEmpty()
+        val nerEmail = byLabel["EMAIL"]?.firstOrNull { "@" in it.text }?.text.orEmpty()
+        val nerPhone = byLabel["PHONE"]?.firstOrNull { it.text.count(Char::isDigit) >= 7 }?.text.orEmpty()
+        val nerLocation = byLabel["LOCATION"]?.maxByOrNull { it.confidence }?.text.orEmpty()
         val nerSkills = byLabel["SKILL"].orEmpty().map { it.text }.distinctBy { it.lowercase() }
         val nerCerts = byLabel["CERT"].orEmpty().map { it.text }.distinctBy { it.lowercase() }
 
@@ -299,12 +320,44 @@ object ResumeNerParser {
             }
         }
 
+        val mergedEdu = if (base.education.isNotEmpty()) {
+            base.education
+        } else {
+            val degrees = byLabel["DEGREE"].orEmpty().map { it.text }
+            val institutions = byLabel["INSTITUTION"].orEmpty().map { it.text }
+            val fields = byLabel["FIELD"].orEmpty().map { it.text }
+            val count = maxOf(degrees.size, institutions.size)
+            (0 until count).map { idx ->
+                val cred = listOf(degrees.getOrElse(idx) { "" }, fields.getOrElse(idx) { "" })
+                    .filter { it.isNotBlank() }
+                    .joinToString(" in ")
+                EducationEntry(
+                    institution = institutions.getOrElse(idx) { "" },
+                    credential = cred,
+                )
+            }.filter { it.institution.isNotBlank() || it.credential.isNotBlank() }
+        }
+
+        // Preserve every stage-1 skill; only append new NER skills.
+        val mergedSkills = (base.skills + nerSkills)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+
+        val mergedCerts = (base.certifications + nerCerts)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+
         return base.copy(
             fullName = base.fullName.ifBlank { nerName },
+            contactEmail = base.contactEmail.ifBlank { nerEmail },
+            phone = base.phone.ifBlank { nerPhone },
             location = if (base.location.isBlank() || base.location.equals(base.fullName, true)) nerLocation else base.location,
-            skills = (if (base.skills.size > 40) nerSkills else (base.skills + nerSkills)).distinctBy { it.lowercase() }.take(35),
-            certifications = (base.certifications + nerCerts).distinctBy { it.lowercase() },
+            skills = mergedSkills,
+            certifications = mergedCerts,
             experiences = mergedExps,
+            education = mergedEdu,
         )
     }
 }

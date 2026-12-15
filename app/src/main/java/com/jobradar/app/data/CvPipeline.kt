@@ -2,6 +2,9 @@ package com.jobradar.app.data
 
 import android.app.ActivityManager
 import android.content.Context
+import com.jobradar.core.match.ConsensusStatus
+import com.jobradar.core.match.CvDomainConsensus
+import com.jobradar.core.match.DomainConsensusResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -11,6 +14,7 @@ data class PipelineResult(
     val profile: StructuredCvProfile,
     val stageLabel: String,
     val quality: ParseQualityReport,
+    val domainConsensus: DomainConsensusResult? = null,
 )
 
 object CvPipeline {
@@ -41,15 +45,45 @@ object CvPipeline {
             }
         }
 
-        val quality = CvQualityGate.evaluate(profile, lines, nerConf)
+        // Two independent domain opinions: extracted fields and raw CV text.
+        val rawText = lines.joinToString("\n") { it.text }
+        val op1 = CvDomainConsensus.analyzeExtracted(
+            titles = profile.experiences.map { it.title },
+            skills = profile.skills,
+            education = profile.education.map { "${it.credential} ${it.institution}".trim() },
+            summary = profile.summary,
+        )
+        val op2 = CvDomainConsensus.analyzeRawText(rawText)
+        val consensus = CvDomainConsensus.reconcile(op1, op2, profile.experiences.size)
 
-        if (mode == CvParseMode.DEEP && quality.needsStage3 && hasRamForSlm(context)) {
-            // Optional Qwen3-0.6B hook (runs strictly after ResumeNerParser.session.close())
-            // profile = LocalSlmRefiner.repairFailedFields(context, lines, profile, quality.failedChecks)
-            // stageLabel = "Layout + NER + SLM repair"
-        }
+        val baseQuality = CvQualityGate.evaluate(profile, lines, nerConf)
+        val failedChecks = buildList {
+            addAll(baseQuality.failedChecks)
+            if (consensus.status == ConsensusStatus.CONFLICT_RESOLVED || consensus.confidence < 0.60f) {
+                add("domain_review")
+            }
+        }.distinct()
 
-        PipelineResult(profile = profile, stageLabel = stageLabel, quality = quality)
+        val diagnostics = buildList {
+            addAll(profile.diagnostics)
+            consensus.conflictWarning?.let { add(it) }
+            if (mode == CvParseMode.DEEP) {
+                add("Qwen3-0.6B local refinement is deferred; used Layout + Resume-NER.")
+            }
+        }.distinct()
+
+        profile = profile.copy(diagnostics = diagnostics)
+        val quality = ParseQualityReport(
+            needsStage3 = failedChecks.isNotEmpty(),
+            failedChecks = failedChecks,
+        )
+
+        PipelineResult(
+            profile = profile,
+            stageLabel = stageLabel,
+            quality = quality,
+            domainConsensus = consensus,
+        )
     }
 
     fun hasRamForSlm(context: Context): Boolean {
