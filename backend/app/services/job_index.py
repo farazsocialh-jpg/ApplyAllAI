@@ -182,7 +182,16 @@ class NormalizedJob(BaseModel):
         "full-time", "part-time", "contract", "fractional", "internship", "unknown"
     ] = "unknown"
     eligible_countries: list[str] = Field(default_factory=list)
+    visa_sponsorship_status: str = "NOT_MENTIONED"
+    visa_sponsorship_evidence: Optional[str] = None
+    visa_sponsorship_source_location: Optional[str] = None
+    work_auth_required: bool = False
+    remote_restriction: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
+    required_skills: list[str] = Field(default_factory=list)
+    preferred_skills: list[str] = Field(default_factory=list)
+    responsibilities: list[str] = Field(default_factory=list)
+    seniority: Optional[str] = None
     salary_min: Optional[Decimal] = None
     salary_max: Optional[Decimal] = None
     salary_currency: Optional[str] = None
@@ -198,8 +207,14 @@ class NormalizedJob(BaseModel):
     #: app reads the same instant as ``closing_at``.
     closing_at: Optional[datetime] = None
     job_url: str
+    application_url: Optional[str] = None
+    original_job_url: Optional[str] = None
     canonical_url: str = ""
     fingerprint: str = ""
+    job_status: str = "active"
+    collection_timestamp: Optional[datetime] = None
+    last_verified_timestamp: Optional[datetime] = None
+    data_provenance: dict[str, Any] = Field(default_factory=dict)
     raw: dict = Field(default_factory=dict)
 
     @model_validator(mode="after")

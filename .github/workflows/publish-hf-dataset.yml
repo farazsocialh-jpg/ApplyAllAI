@@ -1,0 +1,46 @@
+name: Publish HF dataset
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Validate only, do not publish"
+        required: false
+        default: "true"
+        type: choice
+        options: ["true", "false"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          python3 -m pip install --quiet "pydantic>=2.5,<3" "httpx>=0.27,<1" "psycopg[binary]>=3.2,<4" "huggingface_hub>=0.23,<1"
+      - name: Export dataset
+        env:
+          NEON_DATABASE_URL: ${{ secrets.NEON_DATABASE_URL }}
+        run: |
+          python3 -m backend.app.export_dataset --out ./dataset
+      - name: Validate dataset
+        run: |
+          python3 -c "import json, pathlib; r=[json.loads(l) for l in pathlib.Path('dataset/jobs.jsonl').read_text().splitlines() if l.strip()]; print('records', len(r))"
+      - name: Publish to Hugging Face
+        if: ${{ inputs.dry_run == 'false' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO_ID: ${{ vars.HF_REPO_ID }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          repo_id = os.environ["HF_REPO_ID"]
+          api.upload_folder(folder_path="./dataset", repo_id=repo_id, repo_type="dataset", commit_message="Update job dataset")
+          print("published", repo_id)
+          PY
