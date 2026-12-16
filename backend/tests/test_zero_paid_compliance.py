@@ -74,7 +74,7 @@ def test_fetch_sources_disables_paid_aggregators(monkeypatch):
 
 
 def test_sync_jobs_workflow_has_no_paid_api_secrets():
-    workflow = (ROOT / ".github" / "workflows" / "sync_jobs.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github" / "workflows" / "03-sync-jobs.yml").read_text(encoding="utf-8")
     for secret in ("JOOBLE_API_KEY", "ADZUNA_APP_ID", "ADZUNA_APP_KEY", "REED_API_KEY"):
         assert secret not in workflow
     # Free public-source keys only remain for official free APIs.
