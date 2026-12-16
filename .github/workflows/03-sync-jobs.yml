@@ -116,9 +116,16 @@ jobs:
         with:
           path: fetched_artifacts/
           merge-multiple: true
-      - run: python scripts/sync_hf_jobs.py --input-dir fetched_artifacts/
+      - name: Publish jobs to HF
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
           USAJOBS_USER_AGENT: ${{ secrets.USAJOBS_USER_AGENT }}
           RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run
+          else
+            python scripts/sync_hf_jobs.py --input-dir fetched_artifacts/
+          fi
