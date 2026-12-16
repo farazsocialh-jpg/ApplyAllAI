@@ -14,10 +14,17 @@ import pytest
 from backend.app import contracts
 
 KOTLIN_CONTRACTS = Path("core/src/main/kotlin/com/jobradar/core/contracts/JobContracts.kt")
+KOTLIN_PRIVACY_CONTRACTS = Path(
+    "core/src/main/kotlin/com/jobradar/core/contracts/PrivacyContracts.kt"
+)
 
 
 def _kotlin_enum_values(name: str) -> list[str]:
-    text = KOTLIN_CONTRACTS.read_text(encoding="utf-8")
+    text = (
+        KOTLIN_CONTRACTS.read_text(encoding="utf-8")
+        + "\n"
+        + KOTLIN_PRIVACY_CONTRACTS.read_text(encoding="utf-8")
+    )
     match = re.search(rf"enum class {name}\(val wire: String\) \{{(.*?)\n\}}", text, re.S)
     assert match, f"enum {name} not found in {KOTLIN_CONTRACTS}"
     return re.findall(r'\w+\("([^"]+)"\)', match.group(1))
@@ -32,6 +39,7 @@ PAIRS = [
     ("EmploymentTypeCanonical", contracts.EmploymentTypeCanonical),
     ("FactSource", contracts.FactSource),
     ("RequirementStrength", contracts.RequirementStrength),
+    ("ProcessingMode", contracts.ProcessingMode),
 ]
 
 

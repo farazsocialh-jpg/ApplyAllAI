@@ -77,6 +77,17 @@ class EmploymentTypeCanonical(str, Enum):
     UNKNOWN = "unknown"
 
 
+class ProcessingMode(str, Enum):
+    """Where and why one piece of data may be processed."""
+
+    ON_DEVICE = "ON_DEVICE"
+    REMOTE_TAILORING = "REMOTE_TAILORING"
+    REMOTE_CV_EXPORT = "REMOTE_CV_EXPORT"
+    REMOTE_COVER_LETTER = "REMOTE_COVER_LETTER"
+    REMOTE_RESEARCH = "REMOTE_RESEARCH"
+    REMOTE_PREFERENCES = "REMOTE_PREFERENCES"
+
+
 class FactSource(str, Enum):
     """Where a fact came from."""
 
@@ -92,6 +103,17 @@ class RequirementStrength(str, Enum):
     MANDATORY = "MANDATORY"
     PREFERRED = "PREFERRED"
     UNKNOWN = "UNKNOWN"
+
+
+def processing_mode(value: Any) -> ProcessingMode | None:
+    """Map a wire value to a processing mode. Unknown values return ``None``."""
+    if value is None:
+        return None
+    text = str(value).strip().upper()
+    try:
+        return ProcessingMode(text)
+    except ValueError:
+        return None
 
 
 def _neutral(enum_cls: Any, value: Any, fallback: Any, *, lowercase: bool = False) -> Any:
@@ -220,6 +242,41 @@ class SalaryRange(BaseModel):
 
     def comparable_with(self, other: "SalaryRange") -> bool:
         return bool(self.currency and other.currency and self.currency == other.currency)
+
+
+class ProcessingConsent(BaseModel):
+    """Per-purpose remote-processing consent. Absent means deny every remote mode."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    granted: frozenset[ProcessingMode] = Field(default_factory=frozenset)
+
+    def allows(self, mode: ProcessingMode) -> bool:
+        return mode is ProcessingMode.ON_DEVICE or mode in self.granted
+
+    def grant(self, mode: ProcessingMode) -> "ProcessingConsent":
+        if mode is ProcessingMode.ON_DEVICE:
+            return self
+        return ProcessingConsent(granted=self.granted | {mode})
+
+    def revoke(self, mode: ProcessingMode) -> "ProcessingConsent":
+        if mode is ProcessingMode.ON_DEVICE:
+            return self
+        return ProcessingConsent(granted=self.granted - {mode})
+
+    def revoke_all(self) -> "ProcessingConsent":
+        return ProcessingConsent()
+
+    @classmethod
+    def from_wire(cls, values: Any) -> "ProcessingConsent":
+        modes = {processing_mode(value) for value in (values or [])}
+        return cls(
+            granted=frozenset(
+                mode
+                for mode in modes
+                if mode is not None and mode is not ProcessingMode.ON_DEVICE
+            )
+        )
 
 
 class Sponsorship(BaseModel):

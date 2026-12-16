@@ -656,6 +656,7 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
                     jobDescription = listing.description,
                     masterFacts = profile.bullets,
                     allowHttp = allowHttp,
+                    consent = ProcessingConsentStore.load(host!!.preferences),
                 )
                 if (remote is RemoteOutcome.Ok) applyRemoteTailor(jobId, remote.value)
             }
@@ -909,7 +910,13 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         viewModelScope.launch {
             val allowHttp = CvImportClient.isDebuggable(host!!.getApplication<android.app.Application>())
             val remoteCv = withContext(Dispatchers.IO) {
-                RemoteRadarClient.cvPdf(host!!.preferences, resume, sniper.templateId, allowHttp)
+                RemoteRadarClient.cvPdf(
+                    preferences = host!!.preferences,
+                    resume = resume,
+                    templateId = sniper.templateId,
+                    allowHttp = allowHttp,
+                    consent = ProcessingConsentStore.load(host!!.preferences),
+                )
             }
             if (remoteCv is RemoteOutcome.Ok) {
                 val file = withContext(Dispatchers.IO) {
@@ -929,6 +936,7 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
                     role = sniper.jobTitle,
                     paragraphs = SniperContent.coverLetter(sniper),
                     allowHttp = allowHttp,
+                    consent = ProcessingConsentStore.load(host!!.preferences),
                 )
             }
             if (remoteCover is RemoteOutcome.Ok) {
@@ -1387,6 +1395,7 @@ class WarRoomViewModel(shared: RadarSharedState, host: RadarHost? = null) : Rada
                 contactName = contactName,
                 contactRole = contactRole,
                 allowHttp = allowHttp,
+                consent = com.jobradar.app.data.ProcessingConsentStore.load(o.preferences),
             )
             when (result) {
                 is com.jobradar.app.data.RemoteOutcome.Ok -> {
@@ -1697,6 +1706,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
                     preferences = o.preferences,
                     patch = kotlinx.serialization.json.buildJsonObject { put("timezone", resolved) },
                     allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication()),
+                    consent = com.jobradar.app.data.ProcessingConsentStore.load(o.preferences),
                 )
             }
         }

@@ -1,6 +1,8 @@
 package com.jobradar.app.data
 
 import android.content.SharedPreferences
+import com.jobradar.core.contracts.ProcessingConsent
+import com.jobradar.core.contracts.ProcessingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -76,7 +78,11 @@ object RemoteRadarClient {
         jobDescription: String,
         masterFacts: List<String>,
         allowHttp: Boolean,
+        consent: ProcessingConsent = ProcessingConsent.DENY_ALL,
     ): RemoteOutcome<RemoteTailor> = withContext(Dispatchers.IO) {
+        if (!consent.allows(ProcessingMode.REMOTE_TAILORING)) {
+            return@withContext consentDenied(ProcessingMode.REMOTE_TAILORING)
+        }
         val payload = buildJsonObject {
             put("job_description", jobDescription)
             put("master_facts", JsonArray(masterFacts.map { JsonPrimitive(it) }))
@@ -129,7 +135,11 @@ object RemoteRadarClient {
         contactName: String,
         contactRole: String,
         allowHttp: Boolean,
+        consent: ProcessingConsent = ProcessingConsent.DENY_ALL,
     ): RemoteOutcome<RemoteContact> = withContext(Dispatchers.IO) {
+        if (!consent.allows(ProcessingMode.REMOTE_RESEARCH)) {
+            return@withContext consentDenied(ProcessingMode.REMOTE_RESEARCH)
+        }
         val payload = buildJsonObject {
             put("company_domain", companyDomain.trim())
             if (contactName.isNotBlank()) put("contact_name", contactName.trim())
@@ -175,7 +185,10 @@ object RemoteRadarClient {
         resume: JsonObject,
         templateId: String,
         allowHttp: Boolean,
-    ): RemoteOutcome<ByteArray> = when (val result = cvExportPdf(preferences, resume, templateId, allowHttp)) {
+        consent: ProcessingConsent = ProcessingConsent.DENY_ALL,
+    ): RemoteOutcome<ByteArray> = when (
+        val result = cvExportPdf(preferences, resume, templateId, allowHttp, consent)
+    ) {
         is RemoteOutcome.Ok -> RemoteOutcome.Ok(result.value.bytes)
         is RemoteOutcome.Error -> result
     }
@@ -190,7 +203,11 @@ object RemoteRadarClient {
         resume: JsonObject,
         templateId: String,
         allowHttp: Boolean,
+        consent: ProcessingConsent = ProcessingConsent.DENY_ALL,
     ): RemoteOutcome<RemoteCvPdf> = withContext(Dispatchers.IO) {
+        if (!consent.allows(ProcessingMode.REMOTE_CV_EXPORT)) {
+            return@withContext consentDenied(ProcessingMode.REMOTE_CV_EXPORT)
+        }
         val payload = buildJsonObject {
             put("resume", resume)
             put("template", backendTemplate(templateId))
@@ -223,7 +240,11 @@ object RemoteRadarClient {
         role: String,
         paragraphs: List<String>,
         allowHttp: Boolean,
+        consent: ProcessingConsent = ProcessingConsent.DENY_ALL,
     ): RemoteOutcome<ByteArray> = withContext(Dispatchers.IO) {
+        if (!consent.allows(ProcessingMode.REMOTE_COVER_LETTER)) {
+            return@withContext consentDenied(ProcessingMode.REMOTE_COVER_LETTER)
+        }
         val payload = buildJsonObject {
             put("full_name", fullName)
             put("company", company)
@@ -252,7 +273,11 @@ object RemoteRadarClient {
         preferences: SharedPreferences,
         patch: JsonObject,
         allowHttp: Boolean,
+        consent: ProcessingConsent = ProcessingConsent.DENY_ALL,
     ): RemoteOutcome<Boolean> = withContext(Dispatchers.IO) {
+        if (!consent.allows(ProcessingMode.REMOTE_PREFERENCES)) {
+            return@withContext consentDenied(ProcessingMode.REMOTE_PREFERENCES)
+        }
         val response = send(preferences, "PATCH", PREFERENCES, patch, allowHttp)
             ?: return@withContext RemoteOutcome.Error("Could not reach the settings service.")
         if (response.code !in 200..299) {
@@ -374,6 +399,12 @@ object RemoteRadarClient {
             connection.disconnect()
         }
     }.getOrNull()
+
+    private fun consentDenied(mode: ProcessingMode): RemoteOutcome.Error =
+        RemoteOutcome.Error(
+            "Remote processing is off for ${mode.wire.lowercase().replace('_', ' ')}. " +
+                "Grant consent for this purpose before sending data.",
+        )
 
     private fun problemDetail(response: HttpResponse): String =
         problemDetail(response.code, response.body)

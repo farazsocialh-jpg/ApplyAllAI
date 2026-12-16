@@ -51,8 +51,9 @@ falls back to the tokeninfo endpoint. `GOOGLE_CLIENT_ID` pins the audience.
   metadata hosts) before any fetch; `guard_source_url` allow-lists connector
   hosts.
 - CV files are parsed on the device; the backend `/api/v1/profiles/import`
-  route exists but has no Android caller. Consent is implicit in the user
-  starting an explicit export/tailoring action.
+  route exists but has no Android caller. Remote calls from the Android client
+  are default-deny and require a per-purpose `ProcessingConsent` grant; see
+  `docs/CV_PRIVACY_DATA_FLOW.md`.
 
 ## Log redaction
 
