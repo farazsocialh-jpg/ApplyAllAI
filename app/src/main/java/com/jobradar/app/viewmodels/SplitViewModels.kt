@@ -1693,6 +1693,22 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
         update { it.copy(fontScale = clamped) }
     }
 
+    fun setRemoteProcessingConsent(enabled: Boolean) {
+        val o = host ?: return
+        val consent = com.jobradar.app.data.ProcessingConsentStore
+            .setRemoteProcessing(o.preferences, enabled)
+        update {
+            it.copy(
+                remoteProcessingConsent = consent.granted.isNotEmpty(),
+                message = if (enabled) {
+                    "Remote processing on · backend features allowed"
+                } else {
+                    "Remote processing off · on-device only"
+                },
+            )
+        }
+    }
+
     fun setTimezone(zoneId: String) {
         val o = host ?: return
         val resolved = com.jobradar.app.RadarNotifications.zoneOf(zoneId).id

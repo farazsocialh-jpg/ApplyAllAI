@@ -72,6 +72,20 @@ class ProcessingConsentStoreTest {
     }
 
     @Test
+    fun `remote processing switch grants every remote purpose and turning it off clears all`() {
+        val on = ProcessingConsentStore.setRemoteProcessing(prefs, true)
+        assertTrue(on.granted.containsAll(
+            ProcessingMode.entries.filter { it != ProcessingMode.ON_DEVICE },
+        ))
+        assertTrue(ProcessingConsentStore.load(prefs).allows(ProcessingMode.REMOTE_CV_EXPORT))
+        assertTrue(ProcessingConsentStore.load(prefs).allows(ProcessingMode.REMOTE_TAILORING))
+
+        val off = ProcessingConsentStore.setRemoteProcessing(prefs, false)
+        assertEquals(ProcessingConsent.DENY_ALL, off)
+        assertEquals(ProcessingConsent.DENY_ALL, ProcessingConsentStore.load(prefs))
+    }
+
+    @Test
     fun `consent store ignores tampered values and on-device`() {
         prefs.edit()
             .putStringSet(

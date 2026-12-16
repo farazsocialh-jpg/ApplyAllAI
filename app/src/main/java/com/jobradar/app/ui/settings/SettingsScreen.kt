@@ -368,6 +368,21 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                 // Section 3: Privacy & Advanced
                 SettingsGroup {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Remote processing", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Allow tailoring, CV export, cover letters, research and settings sync to use the backend.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extras.muted,
+                            )
+                        }
+                        Switch(
+                            checked = state.remoteProcessingConsent,
+                            onCheckedChange = { vm.setRemoteProcessingConsent(it) },
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Trust Gate", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         Switch(checked = trustGate, onCheckedChange = { trustGate = it; vm.setPlausibleOptIn(it) })
                     }

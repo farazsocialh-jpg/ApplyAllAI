@@ -425,6 +425,7 @@ data class RadarUiState(
     val syncStatus: SyncState = SyncState.IDLE,
     val outboxSyncState: SyncState = SyncState.IDLE,
     val plausibleOptIn: Boolean = true,
+    val remoteProcessingConsent: Boolean = false,
     val applyInFlight: Boolean = false,
     val urlCheck: UrlCheck? = null,
     val awaitingApplyReturn: Boolean = false,
@@ -562,6 +563,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             timezone = preferences.getString("timezone", null)?.takeIf { it.isNotBlank() }
                 ?: TimeZone.getDefault().id,
             emailIntelEnabled = preferences.getBoolean("email_intel", false),
+            remoteProcessingConsent = com.jobradar.app.data.ProcessingConsentStore
+                .load(preferences).granted.isNotEmpty(),
             onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
                 notifications = notificationOptIn,
             ),

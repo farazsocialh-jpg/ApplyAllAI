@@ -115,9 +115,10 @@ modes in `SharedPreferences`. `RemoteRadarClient` takes a `consent` parameter
 that defaults to `DENY_ALL` and checks the matching mode before any network
 work. Call sites in `SplitViewModels` pass the stored consent.
 
-Current limitation: there is no Settings toggle for these grants yet. Remote
-calls therefore stay off (fail-closed) until a UI grant is added. Delete
-Everything clears the stored grants.
+Settings exposes one "Remote processing" switch. Turning it on grants every
+remote mode; turning it off removes every grant and returns to on-device only.
+Remote calls stay off (fail-closed) until the switch is on. Delete Everything
+clears the stored grants.
 
 ## 6. Logging and telemetry
 

@@ -42,4 +42,18 @@ object ProcessingConsentStore {
         preferences.edit().remove(KEY).apply()
         return ProcessingConsent.DENY_ALL
     }
+
+    /** One switch for every remote purpose; off removes all grants. */
+    fun setRemoteProcessing(
+        preferences: SharedPreferences,
+        enabled: Boolean,
+    ): ProcessingConsent {
+        if (!enabled) return revokeAll(preferences)
+        val allRemote = ProcessingMode.entries
+            .filter { it != ProcessingMode.ON_DEVICE }
+            .toSet()
+        val consent = ProcessingConsent(granted = allRemote)
+        save(preferences, consent)
+        return consent
+    }
 }
