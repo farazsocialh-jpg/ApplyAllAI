@@ -76,24 +76,45 @@ def deduplicate_canonical_jobs(jobs: list[dict[str, Any]]) -> tuple[list[dict[st
 
 
 def main() -> int:
-    import argparse, json
+    import argparse, json, sys
     from pathlib import Path
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--occurrences", default=None)
     args = ap.parse_args()
-    raw = Path(args.input).read_text(encoding="utf-8")
+
     jobs = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        jobs.append(json.loads(line))
+    bad_lines = 0
+    with Path(args.input).open("r", encoding="utf-8", errors="replace") as f:
+        for lineno, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                jobs.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                bad_lines += 1
+                print(f"[dedupe] skipping malformed JSONL line {lineno}: {exc}", file=sys.stderr)
+
     unique, occurrences = deduplicate_canonical_jobs(jobs)
-    Path(args.output).write_text("\n".join(json.dumps(j, ensure_ascii=False) for j in unique) + ("\n" if unique else ""), encoding="utf-8")
+
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w", encoding="utf-8") as out:
+        for j in unique:
+            out.write(json.dumps(j, ensure_ascii=False))
+            out.write("\n")
+
     if args.occurrences:
-        Path(args.occurrences).write_text("\n".join(json.dumps(o, ensure_ascii=False) for o in occurrences) + ("\n" if occurrences else ""), encoding="utf-8")
+        occ_path = Path(args.occurrences)
+        occ_path.parent.mkdir(parents=True, exist_ok=True)
+        with occ_path.open("w", encoding="utf-8") as out:
+            for o in occurrences:
+                out.write(json.dumps(o, ensure_ascii=False))
+                out.write("\n")
+
+    print(f"[dedupe] read={len(jobs)} unique={len(unique)} duplicates={len(occurrences)} bad_lines={bad_lines}")
     return 0
 
 
