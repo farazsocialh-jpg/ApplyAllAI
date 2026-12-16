@@ -75,13 +75,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _input
+          resolve_db_id() {
+            local rid="$1"
+            [ -n "$rid" ] || return 1
+            # Accept either database ID or UI run number.
+            gh run view "$rid" --json databaseId --jq '.databaseId // empty' 2>/dev/null || echo "$rid"
+          }
           download() {
             local rid="$1"
             [ -n "$rid" ] || return 1
-            echo "Trying normalized-jobs artifact from run $rid..."
+            local dbid
+            dbid=$(resolve_db_id "$rid")
+            [ -n "$dbid" ] || dbid="$rid"
+            echo "Trying normalized-jobs artifact from run $rid (db id: $dbid)..."
             rm -rf _input/*
-            if gh run download "$rid" -n normalized-jobs -D _input/; then
-              echo "Downloaded normalized-jobs artifact from run $rid"
+            if gh run download "$dbid" -n normalized-jobs -D _input/; then
+              echo "Downloaded normalized-jobs artifact from run $dbid"
               return 0
             fi
             return 1
