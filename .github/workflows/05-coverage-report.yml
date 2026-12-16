@@ -15,7 +15,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: coverage-report
@@ -31,19 +31,15 @@ jobs:
           python-version: '3.12'
       - name: Generate coverage report
         run: |
+          mkdir -p "$(dirname "${{ inputs.output_path || 'data/coverage_report.json' }}")"
           if [ -n "${{ inputs.manifest_path }}" ]; then
-            python scripts/coverage_report.py --manifest "${{ inputs.manifest_path }}" --output "${{ inputs.output_path }}"
+            python scripts/coverage_report.py --manifest "${{ inputs.manifest_path }}" --output "${{ inputs.output_path || 'data/coverage_report.json' }}"
           else
-            python scripts/coverage_report.py --output "${{ inputs.output_path }}"
+            python scripts/coverage_report.py --output "${{ inputs.output_path || 'data/coverage_report.json' }}"
           fi
-      - name: Commit coverage report
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "${{ inputs.output_path }}"
-          if git diff --cached --quiet; then
-            echo "No changes."
-          else
-            git commit -m "chore: refresh coverage report"
-            git push
-          fi
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: ${{ inputs.output_path }}
+          retention-days: 30

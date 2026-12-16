@@ -1,7 +1,14 @@
-name: "04 - Cleanup HF Jobs"
+name: "04 - Cleanup HF Jobs (manual/one-off)"
 
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (no publish)'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
 
 jobs:
   cleanup:
@@ -12,6 +19,13 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install duckdb huggingface_hub scikit-learn httpx
-      - run: python scripts/cleanup_hf_jobs.py
+      - name: Cleanup HF jobs dataset
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'true' }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/cleanup_hf_jobs.py --dry-run
+          else
+            python scripts/cleanup_hf_jobs.py
+          fi
