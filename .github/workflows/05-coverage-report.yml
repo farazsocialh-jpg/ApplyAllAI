@@ -15,7 +15,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: coverage-report
@@ -29,21 +29,31 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install report dependencies
+        run: pip install huggingface_hub
+      - name: Download sync manifest artifact (if available)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: sync-manifest
+          path: ./sync_manifest_artifact
       - name: Generate coverage report
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          mkdir -p "$(dirname "${{ inputs.output_path || 'data/coverage_report.json' }}")"
+          MANIFEST_ARG=""
           if [ -n "${{ inputs.manifest_path }}" ]; then
-            python scripts/coverage_report.py --manifest "${{ inputs.manifest_path }}" --output "${{ inputs.output_path }}"
-          else
-            python scripts/coverage_report.py --output "${{ inputs.output_path }}"
+            MANIFEST_ARG="--manifest ${{ inputs.manifest_path }}"
+          elif [ -f "./sync_manifest_artifact/sync_manifest.json" ]; then
+            MANIFEST_ARG="--manifest ./sync_manifest_artifact/sync_manifest.json"
+          elif [ -f "./sync_manifest_artifact/manifest.json" ]; then
+            MANIFEST_ARG="--manifest ./sync_manifest_artifact/manifest.json"
           fi
-      - name: Commit coverage report
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "${{ inputs.output_path }}"
-          if git diff --cached --quiet; then
-            echo "No changes."
-          else
-            git commit -m "chore: refresh coverage report"
-            git push
-          fi
+          python scripts/coverage_report.py $MANIFEST_ARG --output "${{ inputs.output_path || 'data/coverage_report.json' }}"
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: ${{ inputs.output_path }}
+          retention-days: 30

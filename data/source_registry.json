@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "generated": "2026-12-15",
-  "count": 33,
+  "count": 34,
   "sources": [
     {
       "source_id": "ats_greenhouse",
@@ -966,6 +966,37 @@
       },
       "collection_frequency": "weekly",
       "pagination": "sitemap",
+      "last_successful_collection": null,
+      "last_failure": null,
+      "active": true,
+      "verified": false,
+      "reliability_score": 0.0
+    },
+    {
+      "source_id": "usajobs",
+      "source_name": "USAJOBS",
+      "category": "government",
+      "country_coverage": [
+        "US"
+      ],
+      "regional_coverage": [
+        "americas"
+      ],
+      "language": [
+        "en"
+      ],
+      "industry_coverage": [],
+      "source_url": "https://data.usajobs.gov/api/search",
+      "method": "api",
+      "ats_type": null,
+      "auth_required": true,
+      "terms_reference": "https://developer.usajobs.gov/APIRequest/Index",
+      "robots_txt_status": "api",
+      "rate_limit": {
+        "requests_per_minute": 30
+      },
+      "collection_frequency": "daily",
+      "pagination": "page",
       "last_successful_collection": null,
       "last_failure": null,
       "active": true,

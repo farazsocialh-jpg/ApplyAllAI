@@ -1,8 +1,9 @@
-import asyncio, json, httpx, time
+import argparse, asyncio, json, httpx, time
 from datetime import datetime, timezone
 
-discovered = json.load(open("data/discovered_boards.json"))
-sem = asyncio.Semaphore(40)
+DEFAULT_INPUT = "data/discovered_boards.json"
+DEFAULT_OUTPUT = "data/verified_boards.json"
+
 
 def url_for(ats, slug):
     if ats == "greenhouse": return f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true"
@@ -23,7 +24,8 @@ def url_for(ats, slug):
         return f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{path}/jobs"
     return None
 
-async def probe(client, ats, slug):
+
+async def probe(client, sem, ats, slug):
     u = url_for(ats, slug)
     if not u: return None
     async with sem:
@@ -36,12 +38,22 @@ async def probe(client, ats, slug):
             return None
     return None
 
-async def main():
+
+async def run(args):
+    discovered = json.load(open(args.input, encoding="utf-8"))
+    sem = asyncio.Semaphore(args.concurrency)
+    limit = max(0, int(args.limit_per_ats or 0))
+
     tasks = []
+    total = 0
     async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent":"ApplyAllAI-Verifier"}) as client:
         for ats, slugs in discovered.items():
-            for slug in slugs:
-                tasks.append(probe(client, ats, slug))
+            items = list(slugs or [])
+            if limit:
+                items = items[:limit]
+            for slug in items:
+                total += 1
+                tasks.append(probe(client, sem, ats, slug))
         results = await asyncio.gather(*tasks)
     verified = [r for r in results if r]
     out = {
@@ -51,7 +63,20 @@ async def main():
         "count": len(verified),
         "boards": verified,
     }
-    json.dump(out, open("data/verified_boards.json","w",encoding="utf-8"), indent=2, ensure_ascii=False)
-    print("verified", len(verified), "of", len(tasks))
+    with open(args.output, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2, ensure_ascii=False)
+    print(f"verified {len(verified)} of {total} (limit_per_ats={limit or 'all'})")
 
-asyncio.run(main())
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", default=DEFAULT_INPUT)
+    ap.add_argument("--output", default=DEFAULT_OUTPUT)
+    ap.add_argument("--limit-per-ats", type=int, default=0, help="Max boards to probe per ATS (0 = all)")
+    ap.add_argument("--concurrency", type=int, default=40)
+    args = ap.parse_args()
+    asyncio.run(run(args))
+
+
+if __name__ == "__main__":
+    main()

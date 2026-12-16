@@ -3,56 +3,232 @@
     "global_snapshot": {
       "countries": [],
       "jobspy_boards": [],
-      "feeds": ["stapply_parquet"]
+      "feeds": [
+        "stapply_parquet"
+      ]
     },
     "americas": {
-      "countries": ["BR", "MX", "CO", "AR", "CL", "PE", "CR", "PA", "EC", "UY"],
-      "jobspy_boards": ["indeed", "linkedin", "glassdoor"],
-      "feeds": ["getonbrd", "remotive", "remoteok"]
+      "countries": [
+        "US",
+        "CA",
+        "BR",
+        "MX",
+        "CO",
+        "AR",
+        "CL",
+        "PE",
+        "CR",
+        "PA",
+        "EC",
+        "UY"
+      ],
+      "jobspy_boards": [
+        "indeed",
+        "linkedin",
+        "glassdoor"
+      ],
+      "feeds": [
+        "getonbrd",
+        "remotive",
+        "remoteok",
+        "usajobs"
+      ]
     },
     "europe": {
-      "countries": ["GB", "IE", "FR", "DE", "ES", "IT", "PT", "NL", "BE", "CH", "AT", "SE", "NO", "DK", "FI", "PL", "CZ", "RO", "GR", "HU"],
-      "jobspy_boards": ["indeed", "linkedin"],
-      "feeds": ["arbeitnow", "weworkremotely"]
+      "countries": [
+        "GB",
+        "IE",
+        "FR",
+        "DE",
+        "ES",
+        "IT",
+        "PT",
+        "NL",
+        "BE",
+        "CH",
+        "AT",
+        "SE",
+        "NO",
+        "DK",
+        "FI",
+        "PL",
+        "CZ",
+        "RO",
+        "GR",
+        "HU"
+      ],
+      "jobspy_boards": [
+        "indeed",
+        "linkedin"
+      ],
+      "feeds": [
+        "arbeitnow",
+        "weworkremotely"
+      ]
     },
     "mena": {
-      "countries": ["AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR"],
-      "jobspy_boards": ["bayt", "indeed", "linkedin"],
-      "feeds": ["reliefweb"]
+      "countries": [
+        "AE",
+        "SA",
+        "QA",
+        "KW",
+        "BH",
+        "OM",
+        "EG",
+        "JO",
+        "LB",
+        "MA",
+        "TN",
+        "TR"
+      ],
+      "jobspy_boards": [
+        "bayt",
+        "indeed",
+        "linkedin"
+      ],
+      "feeds": [
+        "reliefweb"
+      ]
     },
     "apac": {
-      "countries": ["PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "JP", "KR", "AU", "NZ"],
-      "jobspy_boards": ["indeed", "linkedin", "seek", "naukri", "bdjobs"],
-      "feeds": ["reliefweb", "remotive"]
+      "countries": [
+        "PK",
+        "IN",
+        "BD",
+        "LK",
+        "NP",
+        "SG",
+        "MY",
+        "PH",
+        "ID",
+        "VN",
+        "TH",
+        "JP",
+        "KR",
+        "AU",
+        "NZ"
+      ],
+      "jobspy_boards": [
+        "indeed",
+        "linkedin",
+        "seek",
+        "naukri",
+        "bdjobs"
+      ],
+      "feeds": [
+        "reliefweb",
+        "remotive"
+      ]
     },
     "africa_remote": {
-      "countries": ["NG", "KE", "ZA", "GH", "RW", "UG", "ET", "TZ", "MU", "SN"],
-      "jobspy_boards": ["indeed", "linkedin"],
-      "feeds": ["reliefweb", "remotive", "remoteok"]
+      "countries": [
+        "NG",
+        "KE",
+        "ZA",
+        "GH",
+        "RW",
+        "UG",
+        "ET",
+        "TZ",
+        "MU",
+        "SN"
+      ],
+      "jobspy_boards": [
+        "indeed",
+        "linkedin"
+      ],
+      "feeds": [
+        "reliefweb",
+        "remotive",
+        "remoteok"
+      ]
     }
   },
-  "skip_jobspy_countries": ["US", "DE", "FR", "NL", "BE"],
-  "default_country_boards": ["indeed", "linkedin"],
+  "skip_jobspy_countries": [
+    "US",
+    "DE",
+    "FR",
+    "NL",
+    "BE"
+  ],
+  "default_country_boards": [
+    "indeed",
+    "linkedin"
+  ],
   "country_boards": {
-    "AU": ["indeed", "seek", "linkedin"],
-    "NZ": ["indeed", "seek"],
-    "IN": ["naukri", "indeed", "linkedin"],
-    "BD": ["bdjobs", "linkedin"],
-    "AE": ["bayt", "linkedin"],
-    "SA": ["bayt", "linkedin"],
-    "QA": ["bayt", "indeed", "linkedin"],
-    "EG": ["bayt", "linkedin", "indeed"]
+    "AU": [
+      "indeed",
+      "seek",
+      "linkedin"
+    ],
+    "NZ": [
+      "indeed",
+      "seek"
+    ],
+    "IN": [
+      "naukri",
+      "indeed",
+      "linkedin"
+    ],
+    "BD": [
+      "bdjobs",
+      "linkedin"
+    ],
+    "AE": [
+      "bayt",
+      "linkedin"
+    ],
+    "SA": [
+      "bayt",
+      "linkedin"
+    ],
+    "QA": [
+      "bayt",
+      "indeed",
+      "linkedin"
+    ],
+    "EG": [
+      "bayt",
+      "linkedin",
+      "indeed"
+    ]
   },
   "jobspy_country_indeed": {
-    "GB": "UK", "AU": "Australia", "IN": "India", "BR": "Brazil",
-    "SG": "Singapore", "ZA": "South Africa", "QA": "Qatar",
-    "AE": "United Arab Emirates", "SA": "Saudi Arabia", "KW": "Kuwait",
-    "BH": "Bahrain", "OM": "Oman", "EG": "Egypt", "JO": "Jordan",
-    "TR": "Turkey", "PK": "Pakistan", "JP": "Japan", "MX": "Mexico",
-    "ES": "Spain", "IT": "Italy", "SE": "Sweden", "CH": "Switzerland",
-    "PL": "Poland", "NG": "Nigeria", "KE": "Kenya", "PH": "Philippines",
-    "ID": "Indonesia", "MY": "Malaysia", "VN": "Vietnam", "CO": "Colombia",
-    "AR": "Argentina", "CL": "Chile", "BD": "Bangladesh"
+    "GB": "UK",
+    "AU": "Australia",
+    "IN": "India",
+    "BR": "Brazil",
+    "SG": "Singapore",
+    "ZA": "South Africa",
+    "QA": "Qatar",
+    "AE": "United Arab Emirates",
+    "SA": "Saudi Arabia",
+    "KW": "Kuwait",
+    "BH": "Bahrain",
+    "OM": "Oman",
+    "EG": "Egypt",
+    "JO": "Jordan",
+    "TR": "Turkey",
+    "PK": "Pakistan",
+    "JP": "Japan",
+    "MX": "Mexico",
+    "ES": "Spain",
+    "IT": "Italy",
+    "SE": "Sweden",
+    "CH": "Switzerland",
+    "PL": "Poland",
+    "NG": "Nigeria",
+    "KE": "Kenya",
+    "PH": "Philippines",
+    "ID": "Indonesia",
+    "MY": "Malaysia",
+    "VN": "Vietnam",
+    "CO": "Colombia",
+    "AR": "Argentina",
+    "CL": "Chile",
+    "BD": "Bangladesh",
+    "US": "United States",
+    "CA": "Canada"
   },
   "jobspy_delay_seconds": 2
 }

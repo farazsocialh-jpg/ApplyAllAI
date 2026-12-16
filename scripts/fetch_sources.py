@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REGIONS_PATH = ROOT / "data" / "regions.json"
 SLUGS_PATH = ROOT / "data" / "company_slugs.json"
 DISCOVERED_PATH = ROOT / "data" / "discovered_boards.json"
+VERIFIED_BOARDS_PATH = ROOT / "data" / "verified_boards.json"
 
 ATS_CONCURRENCY = 20
 
@@ -224,11 +225,43 @@ def _extract_slug_entries(values):
 
 
 def load_slugs():
-    """Merge the curated seed list with boards discovered by discover_boards.py.
+    """Merge curated, verified, and discovered board slugs.
 
-    Returns ``{ats: [(slug, country_hint), ...]}`` or similar structures so
-    ATS fetchers can pass country_hint into normalize_record.
+    Priority/order:
+    1) Curated seeds from ``company_slugs.json`` (backward compatible).
+    2) Verified boards from ``verified_boards.json`` (only ``verified:true`` or
+       schema-valid verified entries). These are safe, endpoint-checked slugs.
+    3) Discovered candidates from ``discovered_boards.json`` as a fallback when
+       no verified boards file/list is available.
+
+    Returns ``{ats: [(slug, country_hint), ...]}`` so ATS fetchers can pass
+    country_hint into normalize_record.
     """
+    def _add_entries(target, ats, entries, stats):
+        if not isinstance(entries, list):
+            return
+        bucket = target.setdefault(ats, [])
+        seen = {item[0].lower() for item in bucket if isinstance(item, tuple) and item}
+        for value in entries:
+            hint = None
+            slug = None
+            if isinstance(value, dict):
+                slug = value.get("slug")
+                hint = value.get("country_hint")
+            elif isinstance(value, str):
+                slug = value
+            slug = str(slug or "").strip()
+            if not slug:
+                stats["skipped_invalid"] += 1
+                continue
+            key = slug.lower()
+            if key in seen:
+                stats["skipped_duplicate"] += 1
+                continue
+            bucket.append((slug, hint))
+            seen.add(key)
+            stats["accepted"] += 1
+
     try:
         merged = json.loads(SLUGS_PATH.read_text(encoding="utf-8"))
     except Exception as exc:
@@ -238,32 +271,76 @@ def load_slugs():
         merged = {}
 
     normalised = {}
+    seed_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0}
     for ats, values in merged.items():
-        if isinstance(values, list):
-            normalised[ats] = _extract_slug_entries(values)
-        else:
-            normalised[ats] = []
+        normalised.setdefault(ats, [])
+        _add_entries(normalised, str(ats), values if isinstance(values, list) else [], seed_stats)
 
+    verified_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0, "skipped_unverified": 0}
+    verified_loaded = False
+    verified_boards = []
     try:
-        discovered = json.loads(DISCOVERED_PATH.read_text(encoding="utf-8"))
+        verified = json.loads(VERIFIED_BOARDS_PATH.read_text(encoding="utf-8"))
+        verified_loaded = True
     except FileNotFoundError:
-        discovered = {}
+        verified = None
     except Exception as exc:
-        print(f"[slugs] unable to read {DISCOVERED_PATH}: {exc}")
-        discovered = {}
+        print(f"[slugs] unable to read {VERIFIED_BOARDS_PATH}: {exc}")
+        verified = None
 
-    if isinstance(discovered, dict):
-        for ats, values in discovered.items():
-            if not isinstance(values, list):
+    if isinstance(verified, dict):
+        verified_boards = verified.get("boards", [])
+    elif isinstance(verified, list):
+        verified_boards = verified
+
+    if verified_loaded and isinstance(verified_boards, list) and verified_boards:
+        for item in verified_boards:
+            if not isinstance(item, dict):
+                verified_stats["skipped_invalid"] += 1
                 continue
-            bucket = normalised.setdefault(ats, [])
-            seen = {item[0].lower() for item in bucket}
-            for value in values:
-                slug = str(value).strip()
-                if slug and slug.lower() not in seen:
-                    bucket.append((slug, None))
-                    seen.add(slug.lower())
+            ats = str(item.get("ats") or "").strip()
+            slug = str(item.get("slug") or "").strip()
+            if not ats or not slug:
+                verified_stats["skipped_invalid"] += 1
+                continue
+            # Accept explicit verified=true, or schema entries produced by verify_boards.py
+            # which are already endpoint-verified and may omit the boolean flag.
+            verified_flag = item.get("verified")
+            has_verification_evidence = bool(item.get("verified_at") or item.get("url"))
+            if verified_flag is False or (verified_flag is not True and not has_verification_evidence):
+                verified_stats["skipped_unverified"] += 1
+                continue
+            _add_entries(normalised, ats, [{"slug": slug, "country_hint": item.get("country_hint")}], verified_stats)
+        print(
+            "[slugs] verified boards loaded: "
+            f"accepted={verified_stats['accepted']} duplicates={verified_stats['skipped_duplicate']} "
+            f"invalid={verified_stats['skipped_invalid']} unverified={verified_stats['skipped_unverified']}"
+        )
+    else:
+        # Backward-compatible fallback: only use discovered candidates when no verified
+        # board list is available. This avoids letting unverified candidates bypass the
+        # verification gate in normal operation.
+        try:
+            discovered = json.loads(DISCOVERED_PATH.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            discovered = {}
+        except Exception as exc:
+            print(f"[slugs] unable to read {DISCOVERED_PATH}: {exc}")
+            discovered = {}
 
+        discovered_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0}
+        if isinstance(discovered, dict):
+            for ats, values in discovered.items():
+                _add_entries(normalised, str(ats), values if isinstance(values, list) else [], discovered_stats)
+        if verified_loaded:
+            print("[slugs] verified boards file present but no usable entries; fell back to discovered boards")
+        print(
+            "[slugs] discovered boards loaded: "
+            f"accepted={discovered_stats['accepted']} duplicates={discovered_stats['skipped_duplicate']} invalid={discovered_stats['skipped_invalid']}"
+        )
+
+    total = sum(len(v) for v in normalised.values())
+    print(f"[slugs] total merged slugs: {total} across {len(normalised)} ATS types")
     return normalised
 
 
@@ -913,39 +990,63 @@ async def fetch_reliefweb():
 
 
 async def fetch_usajobs():
+    """Fetch USAJOBS public API with pagination.
+
+    Requires USAJOBS_API_KEY and USAJOBS_USER_AGENT. Respects API limits and
+    fails gracefully without affecting other sources.
+    """
     out = []
     key = os.environ.get("USAJOBS_API_KEY")
-    if not key:
+    user_agent = os.environ.get("USAJOBS_USER_AGENT")
+    if not key or not user_agent:
+        # Missing credentials: skip without pretending source is active.
         return out
     try:
         headers = {
             "Authorization-Key": key,
-            "User-Agent": os.environ.get("USAJOBS_USER_AGENT", "applyallai@example.com"),
+            "User-Agent": user_agent,
+            "Host": "data.usajobs.gov",
         }
+        max_pages = 10  # safety cap (1000 results max at 100/page)
         async with httpx.AsyncClient(headers=headers) as client:
-            r = await client.get("https://data.usajobs.gov/api/search?ResultsPerPage=100", timeout=30)
-            r.raise_for_status()
-            data = r.json()
-        for item in data.get("SearchResult", {}).get("SearchResultItems", []):
-            d = item.get("MatchedObjectDescriptor", {})
-            locs = d.get("PositionLocation", []) or []
-            country = "US"
-            location = locs[0].get("LocationName") if locs else None
-            rec = {
-                "job_id": d.get("PositionID"),
-                "title": d.get("PositionTitle"),
-                "company": d.get("OrganizationName"),
-                "country": country,
-                "location": location,
-                "remote": "remote" in str(location or "").lower(),
-                "description_text": d.get("UserArea", {}).get("Details", {}).get("JobSummary"),
-                "salary_min": (d.get("PositionRemuneration") or [{}])[0].get("MinimumRange"),
-                "salary_max": (d.get("PositionRemuneration") or [{}])[0].get("MaximumRange"),
-                "posted_at": d.get("PublicationStartDate"),
-                "closing_date": d.get("ApplicationCloseDate"),
-                "apply_url": d.get("PositionURI"),
-            }
-            out.append(normalize_record(rec, "usajobs"))
+            for page in range(1, max_pages + 1):
+                r = await client.get(
+                    "https://data.usajobs.gov/api/search",
+                    params={"ResultsPerPage": 100, "Page": page},
+                    timeout=30,
+                )
+                if r.status_code == 429:
+                    print("[usajobs] rate limited (429); stopping pagination")
+                    break
+                r.raise_for_status()
+                data = r.json() or {}
+                sr = data.get("SearchResult", {}) or {}
+                items = sr.get("SearchResultItems", []) or []
+                if not items:
+                    break
+                for item in items:
+                    d = item.get("MatchedObjectDescriptor", {}) or {}
+                    locs = d.get("PositionLocation", []) or []
+                    location = locs[0].get("LocationName") if locs else None
+                    rem = (d.get("UserArea") or {}).get("Details", {}).get("TeleworkEligible")
+                    rec = {
+                        "job_id": d.get("PositionID"),
+                        "title": d.get("PositionTitle"),
+                        "company": d.get("OrganizationName"),
+                        "country": "US",
+                        "location": location,
+                        "remote": bool(rem) if rem is not None else ("remote" in str(location or "").lower()),
+                        "description_text": (d.get("UserArea") or {}).get("Details", {}).get("JobSummary"),
+                        "salary_min": (d.get("PositionRemuneration") or [{}])[0].get("MinimumRange"),
+                        "salary_max": (d.get("PositionRemuneration") or [{}])[0].get("MaximumRange"),
+                        "posted_at": d.get("PublicationStartDate"),
+                        "closing_date": d.get("ApplicationCloseDate"),
+                        "apply_url": d.get("PositionURI"),
+                    }
+                    out.append(normalize_record(rec, "usajobs"))
+                total = int(sr.get("SearchResultCountAll") or 0)
+                if page * 100 >= total:
+                    break
     except Exception as e:
         print(f"[usajobs] error: {e}")
     return out
@@ -982,7 +1083,8 @@ async def fetch_getonbrd():
 
 
 async def fetch_portals(region_cfg):
-    feeds = region_cfg.get("feeds", [])
+    feeds = set(region_cfg.get("feeds", []))
+    countries = {str(c).upper() for c in (region_cfg.get("countries", []) or [])}
     out = []
     tasks = []
     if "remotive" in feeds:
@@ -997,8 +1099,8 @@ async def fetch_portals(region_cfg):
         tasks.append(fetch_reliefweb())
     if "getonbrd" in feeds:
         tasks.append(fetch_getonbrd())
-    # usajobs only for americas
-    if "usajobs" in feeds or region_cfg.get("countries", []) and "US" in region_cfg.get("countries", []):
+    # USAJOBS must run in default US discovery paths (explicit feed or US region).
+    if "usajobs" in feeds or "US" in countries:
         tasks.append(fetch_usajobs())
     results = await asyncio.gather(*tasks, return_exceptions=True)
     for r in results:
@@ -1390,46 +1492,70 @@ async def fetch_national_sources(region_name, chunk=0, chunks=1):
     return out
 
 
-async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3):
+async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3, source_filter=None):
     regions = load_regions()
-    region_cfg = regions["regions"].get(region_name, {})
+    region_cfg = dict(regions["regions"].get(region_name, {}) or {})
+    source_filter = (source_filter or "all").strip().lower()
     out = []
+
+    def _source_enabled(name: str) -> bool:
+        return source_filter in ("", "all", name.lower())
 
     if region_name == "global_snapshot":
         # Layer a: stapply global snapshot (chunkable, incremental)
-        out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
+        if _source_enabled("stapply") or _source_enabled("stapply_parquet"):
+            out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
         # Layer b: ATS boards are chunkable by slug, so every matrix chunk polls
         # its own slice of the discovered catalog.
-        try:
-            slugs = load_slugs()
-            out.extend(await fetch_ats_all(slugs, chunk=chunk, chunks=chunks))
-        except Exception as e:
-            print(f"[ats] {e}")
+        if _source_enabled("ats"):
+            try:
+                slugs = load_slugs()
+                ats_records = await fetch_ats_all(slugs, chunk=chunk, chunks=chunks)
+                if source_filter not in ("", "all", "ats"):
+                    ats_records = [r for r in ats_records if str(r.get("source", "")).lower() == source_filter]
+                out.extend(ats_records)
+            except Exception as e:
+                print(f"[ats] {e}")
         # Layer c: portals and national APIs are single calls, not chunkable, so
         # run them once in the first chunk instead of hitting them six times.
         if chunk == 0:
             # Layer c: global remote portals once
             try:
-                out.extend(await fetch_portals({"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}))
+                portal_cfg = {"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}
+                portal_records = await fetch_portals(portal_cfg)
+                if source_filter not in ("", "all"):
+                    portal_records = [r for r in portal_records if str(r.get("source", "")).lower() == source_filter]
+                out.extend(portal_records)
             except Exception as e:
                 print(f"[portals] {e}")
             try:
-                out.extend(await fetch_national_sources(region_name, chunk=chunk, chunks=chunks))
+                national_records = await fetch_national_sources(region_name, chunk=chunk, chunks=chunks)
+                if source_filter not in ("", "all"):
+                    national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
+                out.extend(national_records)
             except Exception as e:
                 print(f"[national] {e}")
     else:
         # Regional runs: only jobspy + configured portals + regional feeds
-        try:
-            out.extend(fetch_jobspy(region_name, region_cfg))
-        except Exception as e:
-            print(f"[jobspy] {e}")
-        try:
-            out.extend(await fetch_portals(region_cfg))
-        except Exception as e:
-            print(f"[portals] {e}")
+        if _source_enabled("jobspy"):
+            try:
+                out.extend(fetch_jobspy(region_name, region_cfg))
+            except Exception as e:
+                print(f"[jobspy] {e}")
+        if _source_enabled("portals") or any(_source_enabled(f) for f in region_cfg.get("feeds", [])) or source_filter in ("", "all", "usajobs"):
+            try:
+                portal_records = await fetch_portals(region_cfg)
+                if source_filter not in ("", "all", "portals"):
+                    portal_records = [r for r in portal_records if str(r.get("source", "")).lower() == source_filter]
+                out.extend(portal_records)
+            except Exception as e:
+                print(f"[portals] {e}")
         if chunk == 0:
             try:
-                out.extend(await fetch_national_sources(region_name, chunk=chunk, chunks=chunks))
+                national_records = await fetch_national_sources(region_name, chunk=chunk, chunks=chunks)
+                if source_filter not in ("", "all"):
+                    national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
+                out.extend(national_records)
             except Exception as e:
                 print(f"[national] {e}")
 
@@ -1443,8 +1569,16 @@ async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3):
     return out
 
 
-def fetch_region(region_name, chunk=0, chunks=1, lookback_days=3):
-    return asyncio.run(fetch_region_async(region_name, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
+def fetch_region(region_name, chunk=0, chunks=1, lookback_days=3, source_filter=None):
+    return asyncio.run(
+        fetch_region_async(
+            region_name,
+            chunk=chunk,
+            chunks=chunks,
+            lookback_days=lookback_days,
+            source_filter=source_filter,
+        )
+    )
 
 
 def write_jsonl(records, path):
@@ -1458,23 +1592,48 @@ def write_jsonl(records, path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default="global_snapshot")
+    parser.add_argument("--country", default="", help="Optional ISO country code filter (post-fetch)")
+    parser.add_argument("--source", default="all", help="Optional source filter (e.g. usajobs, greenhouse, ats, portals)")
+    parser.add_argument("--career-family", default="all", help="Accepted for workflow compatibility; fetch stage is source-oriented")
     parser.add_argument("--chunk", type=int, default=0)
     parser.add_argument("--chunks", type=int, default=1)
     parser.add_argument("--lookback-days", type=int, default=3)
+    parser.add_argument("--full-refresh", action="store_true", help="Use full lookback window")
+    parser.add_argument("--incremental", action="store_true", help="Use incremental lookback window")
     parser.add_argument("--output", default=None)
     args = parser.parse_args()
+
+    if args.full_refresh and args.incremental:
+        raise SystemExit("Use only one of --full-refresh or --incremental")
+    lookback_days = args.lookback_days
+    if args.full_refresh:
+        lookback_days = 0
+    elif args.incremental:
+        lookback_days = args.lookback_days
+
     records = fetch_region(
         args.region,
         chunk=args.chunk,
         chunks=args.chunks,
-        lookback_days=args.lookback_days,
+        lookback_days=lookback_days,
+        source_filter=args.source,
     )
+
+    country = (args.country or "").strip().upper()
+    if country:
+        records = [r for r in records if str(r.get("country") or "").upper() == country]
+
     if args.output:
         out_path = Path(args.output)
     else:
-        out_path = ROOT / "data" / f"fetched_{args.region}.jsonl"
+        suffix = f"_{country.lower()}" if country else ""
+        out_path = ROOT / "data" / f"fetched_{args.region}{suffix}.jsonl"
     write_jsonl(records, out_path)
-    print(f"Fetched {len(records)} records -> {out_path}")
+    print(
+        f"Fetched {len(records)} records -> {out_path} "
+        f"(region={args.region}, country={country or 'all'}, source={args.source}, "
+        f"career_family={args.career_family}, lookback_days={lookback_days})"
+    )
 
 
 if __name__ == "__main__":

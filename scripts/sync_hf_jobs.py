@@ -22,7 +22,7 @@ REPO_ID = "Ferax12/applyallai-jobs"
 BASE_INDEX_COLS = [
     "job_id", "title", "company", "country", "category", "location",
     "remote", "salary_min", "salary_max", "posted_at", "closing_date",
-    "apply_url", "remote_scope",
+    "apply_url",
 ]
 
 
@@ -358,9 +358,14 @@ def main():
     write_jsonl(records, tmp_json)
 
     con = duckdb.connect()
+    con.execute("CREATE TABLE raw AS SELECT * FROM read_json_auto(?)", [str(tmp_json)])
+    raw_names = [d[0] for d in con.execute("SELECT * FROM raw LIMIT 0").description]
+    if "remote_scope" not in raw_names:
+        con.execute("ALTER TABLE raw ADD COLUMN remote_scope VARCHAR DEFAULT 'UNCLEAR'")
+    con.execute("UPDATE raw SET remote_scope = COALESCE(NULLIF(CAST(remote_scope AS VARCHAR), ''), 'UNCLEAR')")
     con.execute(
         """
-        CREATE TABLE raw AS
+        CREATE TABLE raw_typed AS
         SELECT
             CAST(job_id AS VARCHAR) AS job_id,
             CAST(title AS VARCHAR) AS title,
@@ -375,11 +380,13 @@ def main():
             CAST(closing_date AS DATE) AS closing_date,
             CAST(apply_url AS VARCHAR) AS apply_url,
             CAST(description_text AS VARCHAR) AS description_text,
-            CAST(skills_tags AS VARCHAR) AS skills_tags
-        FROM read_json_auto(?)
-        """,
-        [str(tmp_json)],
+            CAST(skills_tags AS VARCHAR) AS skills_tags,
+            CAST(remote_scope AS VARCHAR) AS remote_scope
+        FROM raw
+        """
     )
+    con.execute("DROP TABLE raw")
+    con.execute("ALTER TABLE raw_typed RENAME TO raw")
 
     con.execute(
         """
@@ -418,7 +425,11 @@ def main():
     con.execute(
         """
         CREATE TABLE active AS
-        SELECT d.*, COALESCE(m.region, 'global_remote') AS region
+        SELECT d.job_id, d.title, d.company, d.country, d.category, d.location, d.remote,
+               d.salary_min, d.salary_max, d.posted_at, d.closing_date, d.apply_url,
+               d.description_text, d.skills_tags,
+               COALESCE(m.region, 'global_remote') AS region,
+               COALESCE(d.remote_scope, 'UNCLEAR') AS remote_scope
         FROM deduped d
         LEFT JOIN region_map m ON d.country = m.country
         WHERE NOT (
@@ -877,11 +888,38 @@ def main():
             "COPY (SELECT * FROM manifest) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
             [str(out_root / "_manifest.parquet")],
         )
+        # Small JSON manifest for coverage-report workflow / operators.
+        try:
+            country_counts = {}
+            category_counts = {}
+            for _jid, _cc, _cat, _posted in manifest_rows:
+                country_counts[str(_cc)] = country_counts.get(str(_cc), 0) + 1
+                category_counts[str(_cat)] = category_counts.get(str(_cat), 0) + 1
+            manifest_json = {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "dataset": REPO_ID,
+                "total_active_jobs": len(manifest_rows),
+                "country_counts": country_counts,
+                "category_counts": category_counts,
+                "partitions": len(partitions),
+            }
+            (out_root / "manifest.json").write_text(json.dumps(manifest_json, ensure_ascii=False, indent=2), encoding="utf-8")
+            # Also write a stable copy for workflow artifact upload.
+            (Path.cwd() / "sync_manifest.json").write_text(json.dumps(manifest_json, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            print(f"Warning: failed to write manifest.json: {exc}")
     except Exception as exc:
         print(f"Warning: failed to write _manifest.parquet: {exc}")
 
     total = con.execute("SELECT COUNT(*) FROM active").fetchone()[0]
     print(f"Prepared {total} active jobs into {out_root} ({len(partitions)} partitions)")
+    # Ensure a local manifest copy exists for workflow artifact upload.
+    try:
+        manifest_path = out_root / "manifest.json"
+        if manifest_path.exists():
+            (Path.cwd() / "sync_manifest.json").write_text(manifest_path.read_text(encoding="utf-8"), encoding="utf-8")
+    except Exception:
+        pass
 
     if args.dry_run:
         print("Dry run: skipping Hugging Face upload.")

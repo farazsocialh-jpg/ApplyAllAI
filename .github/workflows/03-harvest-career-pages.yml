@@ -68,6 +68,13 @@ jobs:
         with:
           path: career_artifacts/
           merge-multiple: true
-      - run: python scripts/sync_hf_jobs.py --input-dir career_artifacts/
+      - name: Publish harvested jobs to HF
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/sync_hf_jobs.py --input-dir career_artifacts/ --dry-run
+          else
+            python scripts/sync_hf_jobs.py --input-dir career_artifacts/
+          fi

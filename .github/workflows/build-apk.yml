@@ -108,7 +108,7 @@ jobs:
           if [ -d app/src/test/resources/roborazzi ]; then
             ./gradlew :app:verifyRoborazziDebug --build-cache --parallel
           else
-            echo "No committed Roborazzi goldens; ui-qa record job covers rendering."
+            echo "No committed Roborazzi goldens; skipping visual regression verification."
           fi
 
   release-aab:
