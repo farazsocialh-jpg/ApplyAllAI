@@ -63,6 +63,7 @@ import com.jobradar.core.cvlab.FixIssue
 import com.jobradar.core.cvlab.FixKind
 import com.jobradar.core.cvlab.SkillProficiency
 import com.jobradar.core.templates.AtsTemplateStudio
+import com.jobradar.core.templates.FindingSeverity
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -234,9 +235,43 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Copy Text") }
 
+        val findings = remember(audit) {
+            audit.pillars.flatMap { pillar ->
+                pillar.deductions.map { deduction -> pillar.pillar.title to deduction }
+            }
+        }
+        Text("Findings first", style = MaterialTheme.typography.titleMedium)
+        if (findings.isEmpty()) {
+            Text(
+                "No deductions were found in this check.",
+                style = MaterialTheme.typography.bodySmall,
+                color = extras.muted,
+            )
+        } else {
+            findings.take(8).forEach { (pillar, deduction) ->
+                Text(
+                    "• $pillar · ${deduction.reason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (findings.size > 8) {
+                Text(
+                    "+ ${findings.size - 8} more finding(s) in the details",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = extras.muted,
+                )
+            }
+        }
+        Text(
+            "A diagnostic score is shown only as a summary. It is not an employer ATS result.",
+            style = MaterialTheme.typography.labelSmall,
+            color = extras.muted,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Bottom) {
             Column {
-                Text("${audit.displayedTotal}", style = MaterialTheme.typography.displayLarge)
+                Text("Diagnostic score", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                Text("${audit.displayedTotal}", style = MaterialTheme.typography.displaySmall)
                 Text("of 100", style = MaterialTheme.typography.labelSmall, color = extras.muted)
             }
             Column(Modifier.weight(1f)) {
@@ -322,7 +357,11 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
         )
         Text(AtsTemplateStudio.DISCLAIMER, style = MaterialTheme.typography.labelSmall, color = extras.muted)
         validation.findings.forEach { finding ->
-            Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+            Text(
+                "· ${finding.message}" + if (finding.evidence.isNotBlank()) " (${finding.evidence})" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (finding.severity == FindingSeverity.CRITICAL) extras.danger else extras.muted,
+            )
         }
         PdfPagePreview(path = state.previewPdfPath ?: state.lastExportedPdfPath)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -424,7 +463,11 @@ private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
         color = if (validation.passes) extras.success else extras.warning,
     )
     validation.findings.forEach { finding ->
-        Text("· ${finding.message}", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+        Text(
+            "· ${finding.message}" + if (finding.evidence.isNotBlank()) " (${finding.evidence})" else "",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (finding.severity == FindingSeverity.CRITICAL) extras.danger else extras.muted,
+        )
     }
     PdfPagePreview(path = state.previewPdfPath ?: state.lastExportedPdfPath)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

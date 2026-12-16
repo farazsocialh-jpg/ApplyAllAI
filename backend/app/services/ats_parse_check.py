@@ -17,9 +17,10 @@ import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from io import BytesIO
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from ..http_helpers import safe_log_fields
+from .factdiff import FactDiffV2
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,12 @@ class AtsFinding:
     check: str
     passed: bool
     detail: str  # property-only detail; never document text
+    severity: str = "warning"  # info | warning | critical
+
+    def level(self) -> str:
+        if self.passed:
+            return "info"
+        return "critical" if self.severity == "critical" else "warning"
 
 
 @dataclass
@@ -44,12 +51,25 @@ class AtsParseCheckResult:
     score: float = 0.0
     engines: dict[str, bool] = field(default_factory=dict)
 
+    @property
+    def export_allowed(self) -> bool:
+        return all(f.passed for f in self.findings if f.level() == "critical")
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "label": self.label,
-            "findings": [{"check": f.check, "passed": f.passed, "detail": f.detail} for f in self.findings],
+            "findings": [
+                {
+                    "check": f.check,
+                    "passed": f.passed,
+                    "detail": f.detail,
+                    "severity": f.level(),
+                }
+                for f in self.findings
+            ],
             "score": round(self.score, 4),
             "engines": dict(self.engines),
+            "export_allowed": self.export_allowed,
         }
 
 
@@ -135,6 +155,7 @@ def _text_findings(text: str) -> list[AtsFinding]:
             check="extracted_text_present",
             passed=len(text.strip()) >= 60,
             detail=f"characters={min(len(text.strip()), 100000)}",
+            severity="critical",
         )
     )
     lines = [line for line in text.splitlines() if line.strip()]
@@ -161,13 +182,69 @@ def _text_findings(text: str) -> list[AtsFinding]:
     return findings
 
 
-def check_pdf(data: bytes, *, text_extractor: TextExtractor | None = None) -> AtsParseCheckResult:
+def _content_fidelity_finding(intended_text: str, extracted_text: str) -> AtsFinding:
+    """Layer C: compare the extracted PDF/DOCX text with the intended content."""
+    def tokens(value: str) -> set[str]:
+        return {t for t in re.findall(r"[a-z0-9+#]+", (value or "").lower()) if len(t) > 1}
+
+    wanted = tokens(intended_text)
+    got = tokens(extracted_text)
+    if not wanted:
+        return AtsFinding(
+            check="content_fidelity",
+            passed=bool(got),
+            detail="intended_tokens=0",
+            severity="critical",
+        )
+    retained = sum(1 for token in wanted if any(token in other or other in token for other in got))
+    ratio = retained / len(wanted)
+    return AtsFinding(
+        check="content_fidelity",
+        passed=ratio >= 0.90,
+        detail=f"retention={ratio:.2f}",
+        severity="critical",
+    )
+
+
+def _fact_integrity_finding(extracted_text: str, evidence: Sequence[str]) -> AtsFinding:
+    """Layer D: recheck generated content with Fact-Diff against the evidence."""
+    report = FactDiffV2().assess(extracted_text, evidence)
+    unsupported = len(report.unsupported)
+    return AtsFinding(
+        check="fact_integrity",
+        passed=unsupported == 0 and report.scope_violations == [],
+        detail=f"unsupported_claims={unsupported},scope_violations={len(report.scope_violations)}",
+        severity="critical",
+    )
+
+
+def _extra_preflight(
+    findings: list[AtsFinding],
+    text: str,
+    expected_text: str | None,
+    evidence: Sequence[str] | None,
+) -> None:
+    if expected_text is not None:
+        findings.append(_content_fidelity_finding(expected_text, text))
+    if evidence is not None:
+        findings.append(_fact_integrity_finding(text, evidence))
+
+
+def check_pdf(
+    data: bytes,
+    *,
+    text_extractor: TextExtractor | None = None,
+    expected_text: str | None = None,
+    evidence: Sequence[str] | None = None,
+) -> AtsParseCheckResult:
     """Run deterministic ATS checks on a PDF, using pdfminer.six when available."""
     engines = {"pdfminer_six": text_extractor is not None}
     findings: list[AtsFinding] = []
 
     is_pdf = data[:5] == b"%PDF-" and b"%%EOF" in data[-2048:]
-    findings.append(AtsFinding(check="pdf_magic_bytes", passed=is_pdf, detail="header_and_eof"))
+    findings.append(
+        AtsFinding(check="pdf_magic_bytes", passed=is_pdf, detail="header_and_eof", severity="critical")
+    )
 
     text = ""
     if is_pdf:
@@ -182,13 +259,20 @@ def check_pdf(data: bytes, *, text_extractor: TextExtractor | None = None) -> At
                     check="pdfminer_available",
                     passed=False,
                     detail=f"library_unavailable:{type(exc).__name__}",
+                    severity="critical",
                 )
             )
         except Exception as exc:  # noqa: BLE001 - corrupt files must not raise
             findings.append(
-                AtsFinding(check="extraction_completed", passed=False, detail=f"error:{type(exc).__name__}")
+                AtsFinding(
+                    check="extraction_completed",
+                    passed=False,
+                    detail=f"error:{type(exc).__name__}",
+                    severity="critical",
+                )
             )
     findings.extend(_text_findings(text))
+    _extra_preflight(findings, text, expected_text, evidence)
     return _finish(findings, engines)
 
 
@@ -197,13 +281,17 @@ def check_docx(
     *,
     text_extractor: TextExtractor | None = None,
     inspector: DocxInspector | None = None,
+    expected_text: str | None = None,
+    evidence: Sequence[str] | None = None,
 ) -> AtsParseCheckResult:
     """Run deterministic ATS checks on a DOCX, using python-docx when available."""
     engines = {"python_docx": text_extractor is not None}
     findings: list[AtsFinding] = []
 
     is_docx = data[:4] == b"PK\x03\x04" and b"word/document.xml" in data[:8192]
-    findings.append(AtsFinding(check="docx_magic_bytes", passed=is_docx, detail="zip_and_document_xml"))
+    findings.append(
+        AtsFinding(check="docx_magic_bytes", passed=is_docx, detail="zip_and_document_xml", severity="critical")
+    )
 
     text = ""
     if is_docx:
@@ -218,11 +306,17 @@ def check_docx(
                     check="python_docx_available",
                     passed=False,
                     detail=f"library_unavailable:{type(exc).__name__}",
+                    severity="critical",
                 )
             )
         except Exception as exc:  # noqa: BLE001
             findings.append(
-                AtsFinding(check="extraction_completed", passed=False, detail=f"error:{type(exc).__name__}")
+                AtsFinding(
+                    check="extraction_completed",
+                    passed=False,
+                    detail=f"error:{type(exc).__name__}",
+                    severity="critical",
+                )
             )
 
         inspect = inspector or _python_docx_inspect
@@ -253,4 +347,5 @@ def check_docx(
             )
 
     findings.extend(_text_findings(text))
+    _extra_preflight(findings, text, expected_text, evidence)
     return _finish(findings, engines)

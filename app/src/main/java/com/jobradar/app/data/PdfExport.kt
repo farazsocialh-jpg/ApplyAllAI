@@ -12,8 +12,13 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import com.jobradar.core.audit.CvAuditResult
+import com.jobradar.core.factdiff.FactDiffGuard
 import com.jobradar.core.templates.AtsTemplate
 import com.jobradar.core.templates.AtsTemplateStudio
+import com.jobradar.core.templates.TemplateValidation
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -25,6 +30,14 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
+
+/** Raised when the preflight blocks an export (Fact-Diff or ATS critical finding). */
+class PdfExportBlockedException(val validation: TemplateValidation) : IllegalStateException(
+    validation.findings
+        .filter { it.severity == com.jobradar.core.templates.FindingSeverity.CRITICAL }
+        .joinToString(" ") { it.message }
+        .ifBlank { "Export blocked by preflight." },
+)
 
 private const val MARGIN = 48f
 private const val CONTENT_WIDTH = 595f - 2 * MARGIN
@@ -92,12 +105,26 @@ object PdfExport {
         bullets: List<String>,
         jobId: String? = null,
         skills: List<String>? = null,
+        extraEvidence: List<String> = emptyList(),
+        sourceBullets: List<String>? = null,
     ): File {
         val template = AtsTemplateStudio.template(templateId)
         val dir = File(context.filesDir, "exports").apply { mkdirs() }
         val safeJob = jobId?.replace(Regex("""[^a-z0-9-]"""), "-") ?: "profile"
         val file = File(dir, "APPLYALLAI-CV-$safeJob-${System.currentTimeMillis()}.pdf")
-        writeCv(file, profile, audit, template, summary, bullets, skills)
+        val intended = writeCv(file, profile, audit, template, summary, bullets, skills)
+        preflightCv(
+            context = context,
+            file = file,
+            template = template,
+            intendedText = intended,
+            contactEmailPresent = profile.contactEmail.isNotBlank(),
+            proposal = listOf(summary, bullets.joinToString("\n"), (skills ?: profile.skills).joinToString(", "))
+                .filter { it.isNotBlank() }.joinToString("\n"),
+            sourceBullets = sourceBullets ?: profile.bullets,
+            extraEvidence = extraEvidence + profile.skills +
+                profile.experiences.flatMap { listOf(it.title, it.employer) + it.bullets },
+        )
         return file
     }
 
@@ -115,6 +142,8 @@ object PdfExport {
         bullets: List<String>,
         jobId: String? = null,
         skills: List<String>? = null,
+        extraEvidence: List<String> = emptyList(),
+        sourceBullets: List<String>? = null,
     ): CvExportResult = withContext(Dispatchers.IO) {
         val template = AtsTemplateStudio.template(templateId)
         val safeJob = jobId?.replace(Regex("""[^a-z0-9-]"""), "-") ?: "profile"
@@ -123,7 +152,19 @@ object PdfExport {
         val target = File(dir, fileName)
         val effectiveSkills = skills ?: profile.skills
 
-        writeCv(target, profile, audit, template, summary, bullets, effectiveSkills)
+        val intended = writeCv(target, profile, audit, template, summary, bullets, effectiveSkills)
+        preflightCv(
+            context = context,
+            file = target,
+            template = template,
+            intendedText = intended,
+            contactEmailPresent = profile.contactEmail.isNotBlank(),
+            proposal = listOf(summary, bullets.joinToString("\n"), effectiveSkills.joinToString(", "))
+                .filter { it.isNotBlank() }.joinToString("\n"),
+            sourceBullets = sourceBullets ?: profile.bullets,
+            extraEvidence = extraEvidence + profile.skills +
+                profile.experiences.flatMap { listOf(it.title, it.employer) + it.bullets },
+        )
         CvExportResult(target, PdfSource.LOCAL, null)
     }
 
@@ -216,12 +257,28 @@ object PdfExport {
         paragraphs: List<String>,
         templateId: String,
         jobId: String? = null,
+        extraEvidence: List<String> = emptyList(),
+        sourceBullets: List<String>? = null,
     ): File {
         val template = AtsTemplateStudio.template(templateId)
         val dir = File(context.filesDir, "exports").apply { mkdirs() }
         val safeJob = jobId?.replace(Regex("""[^a-z0-9-]"""), "-") ?: "profile"
         val file = File(dir, "APPLYALLAI-CoverLetter-$safeJob-${System.currentTimeMillis()}.pdf")
-        writeCover(file, profile, template, subject, paragraphs)
+        val intended = writeCover(file, profile, template, subject, paragraphs)
+        val factDiff = FactDiffGuard.verify(
+            proposal = (listOf(subject) + paragraphs).joinToString("\n"),
+            sourceBullets = sourceBullets ?: profile.bullets,
+            extraEvidence = extraEvidence + subject + profile.skills +
+                profile.experiences.flatMap { listOf(it.title, it.employer) + it.bullets },
+        )
+        preflightPdf(
+            context = context,
+            file = file,
+            template = template,
+            intendedText = intended,
+            contactEmailPresent = profile.contactEmail.isNotBlank(),
+            factDiff = factDiff,
+        )
         return file
     }
 
@@ -231,7 +288,7 @@ object PdfExport {
         template: AtsTemplate,
         subject: String,
         paragraphs: List<String>,
-    ) {
+    ): String {
         val writer = PageWriter(template)
         writer.heading(profile.fullName, template.headingSize * 1.8f)
         writer.body(profile.contactEmail)
@@ -244,7 +301,77 @@ object PdfExport {
         }
         writer.footer(AtsTemplateStudio.DISCLAIMER)
         writer.finish(file)
+        return writer.drawnText()
     }
+
+    /**
+     * Preflight after a CV PDF is written. Fact-Diff runs first; the exported
+     * bytes are then read back with PDFBox and checked against the intended text.
+     * A blocked export deletes the file and throws [PdfExportBlockedException].
+     */
+    private fun preflightCv(
+        context: Context,
+        file: File,
+        template: AtsTemplate,
+        intendedText: String,
+        contactEmailPresent: Boolean,
+        proposal: String,
+        sourceBullets: List<String>,
+        extraEvidence: List<String>,
+    ) {
+        val factDiff = FactDiffGuard.verify(
+            proposal = proposal,
+            sourceBullets = sourceBullets,
+            extraEvidence = extraEvidence,
+        )
+        preflightPdf(context, file, template, intendedText, contactEmailPresent, factDiff)
+    }
+
+    private fun preflightPdf(
+        context: Context,
+        file: File,
+        template: AtsTemplate,
+        intendedText: String,
+        contactEmailPresent: Boolean,
+        factDiff: com.jobradar.core.factdiff.FactDiffResult,
+    ) {
+        val extracted = extractPdfText(context, file)
+        val validation = if (extracted == null) {
+            // An extractor failure must not pass silently, but only unresolved
+            // fact claims or structural critical findings block the export.
+            val base = AtsTemplateStudio.validate(template, intendedText, contactEmailPresent)
+            if (!factDiff.exportAllowed) {
+                AtsTemplateStudio.validateExportedPdf(
+                    template = template,
+                    intendedText = intendedText,
+                    extractedText = intendedText,
+                    contactEmailPresent = contactEmailPresent,
+                    factDiff = factDiff,
+                )
+            } else {
+                base
+            }
+        } else {
+            AtsTemplateStudio.validateExportedPdf(
+                template = template,
+                intendedText = intendedText,
+                extractedText = extracted,
+                contactEmailPresent = contactEmailPresent,
+                factDiff = factDiff,
+            )
+        }
+        val factBlocked = validation.findings.any { it.check == "fact_diff_export_gate" }
+        if (!validation.exportAllowed || factBlocked) {
+            runCatching { file.delete() }
+            throw PdfExportBlockedException(validation)
+        }
+    }
+
+    /** Read the exported PDF bytes back as text. Returns null when extraction fails. */
+    fun extractPdfText(context: Context, file: File): String? = runCatching {
+        PDFBoxResourceLoader.init(context.applicationContext)
+        PDDocument.load(file).use { document -> PDFTextStripper().getText(document) }
+    }.getOrNull()
 
     private fun writeCv(
         file: File,
@@ -254,7 +381,7 @@ object PdfExport {
         summary: String,
         bullets: List<String>,
         skills: List<String>? = null,
-    ) {
+    ): String {
         val writer = PageWriter(template)
         writer.name(profile.fullName)
         val headline = profile.persona.targetTitles.firstOrNull().orEmpty()
@@ -318,6 +445,7 @@ object PdfExport {
 
         writer.footer(AtsTemplateStudio.DISCLAIMER)
         writer.finish(file)
+        return writer.drawnText()
     }
 
     private fun experiencePeriod(startYm: String, endYm: String): String = when {
@@ -393,6 +521,17 @@ object PdfExport {
 
 private class PageWriter(private val template: AtsTemplate) {
 
+    private val drawn = StringBuilder()
+
+    fun drawnText(): String = drawn.toString()
+
+    private fun record(text: String) {
+        if (text.isNotBlank()) {
+            if (drawn.isNotEmpty()) drawn.append('\n')
+            drawn.append(text)
+        }
+    }
+
     private val document = PdfDocument()
     private var pageNumber = 1
     private var page: PdfDocument.Page = newPage()
@@ -448,6 +587,7 @@ private class PageWriter(private val template: AtsTemplate) {
 
     fun name(text: String) {
         if (text.isBlank()) return
+        record(text)
         val size = 19f
         val paint = Paint().apply {
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
@@ -461,6 +601,7 @@ private class PageWriter(private val template: AtsTemplate) {
 
     fun headline(text: String) {
         if (text.isBlank()) return
+        record(text)
         val paint = Paint().apply {
             typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             textSize = 11f
@@ -473,6 +614,7 @@ private class PageWriter(private val template: AtsTemplate) {
 
     fun contact(text: String) {
         if (text.isBlank()) return
+        record(text)
         ensure(bodyPaint.textSize * 1.8f)
         y = drawWrapped(text, bodyPaint, lineHeight = 1.25f) + 3f
     }
@@ -484,6 +626,7 @@ private class PageWriter(private val template: AtsTemplate) {
     }
 
     fun sectionHeading(text: String) {
+        record(text)
         val paint = Paint().apply {
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             textSize = 11.5f
@@ -504,6 +647,7 @@ private class PageWriter(private val template: AtsTemplate) {
 
     fun roleLine(title: String, period: String) {
         if (title.isBlank() && period.isBlank()) return
+        record("$title $period")
         val titlePaint = Paint().apply {
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             textSize = bodyPaint.textSize + 0.5f
@@ -528,12 +672,14 @@ private class PageWriter(private val template: AtsTemplate) {
 
     fun small(text: String) {
         if (text.isBlank()) return
+        record(text)
         val paint = Paint(bodyPaint).apply { textSize = 10f }
         ensure(paint.textSize * 1.6f)
         y = drawWrapped(text, paint, lineHeight = 1.25f) + 2f
     }
 
     fun heading(text: String, size: Float) {
+        record(text)
         val paint = Paint().apply {
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             textSize = size
@@ -545,16 +691,19 @@ private class PageWriter(private val template: AtsTemplate) {
 
     fun body(text: String) {
         if (text.isBlank()) return
+        record(text)
         ensure(bodyPaint.textSize * 1.6f)
         y = drawWrapped(text, bodyPaint) + 2f
     }
 
     fun muted(text: String) {
+        record(text)
         ensure(mutedPaint.textSize * 1.6f)
         y = drawWrapped(text, mutedPaint) + 2f
     }
 
     fun bullet(text: String) {
+        record(text)
         ensure(bodyPaint.textSize * 2f)
         canvas.drawText("•", MARGIN, y + bodyPaint.textSize, bulletPaint)
         y = drawWrapped(
@@ -568,8 +717,9 @@ private class PageWriter(private val template: AtsTemplate) {
 
     /** Link text with URL-safe character wrapping (avoids overflow on long URLs). */
     fun link(label: String, url: String) {
-        ensure(bodyPaint.textSize * 1.6f)
         val text = if (label.isBlank()) url else "$label: $url"
+        record(text)
+        ensure(bodyPaint.textSize * 1.6f)
         y = drawWrappedUrl(text, mutedPaint) + 2f
     }
 

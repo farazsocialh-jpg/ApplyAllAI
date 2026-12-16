@@ -268,3 +268,17 @@ styling uses existing theme tokens; screenshot and contrast tests still pass.
 
 Regression suites run and recorded in `docs/TESTING_REPORT.md`. No production
 deployment performed.
+
+### Strategic phases 3–6 — complete
+
+The strategic baseline (`docs/STRATEGIC_IMPLEMENTATION_BASELINE.md`) defines a
+second set of phases after privacy and eligibility. They are done and recorded
+in `docs/STRATEGIC_PHASES_3_6_REPORT.md`:
+
+- Phase 3 — Fact-Diff 2.0: 18 claim categories, four claim statuses, evidence
+  ids, seniority and leadership semantic checks, and export protection.
+- Phase 4 — ATS preflight: `CRITICAL` severity, evidence-based findings,
+  extracted-PDF content check and Fact-Diff recheck before export.
+- Phase 5 — Evidence-first UI: CV audit findings first, diagnostic score
+  de-emphasised, fit stated as separate from eligibility.
+- Phase 6 — Regression and audit: tests and CI result recorded in the report.

@@ -282,6 +282,11 @@ fun JobDeepDiveScreen(
                         }
                     }
                     Text(FitNarrative.recommendation(fit, hasProfile), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "Fit and eligibility are separate. A strong fit does not change whether you are eligible.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
                     FitNarrative.experienceNote(fit)?.let { note ->
                         Text(note, style = MaterialTheme.typography.labelSmall, color = extras.muted)
                     }

@@ -1,6 +1,7 @@
 package com.jobradar.app.ui.cvlab
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -145,15 +146,28 @@ fun CoverLetterSection(state: RadarUiState, vm: RadarViewModel) {
             ) { Text("Share") }
             OutlinedButton(
                 onClick = {
-                    val file = PdfExport.exportCover(
-                        context = context,
-                        profile = profile,
-                        subject = letter.subject,
-                        paragraphs = letter.paragraphs.map { it.text },
-                        templateId = state.selectedTemplate,
-                        jobId = listing?.id,
-                    )
-                    runCatching { context.startActivity(PdfExport.share(context, file)) }
+                    val outcome = runCatching {
+                        PdfExport.exportCover(
+                            context = context,
+                            profile = profile,
+                            subject = letter.subject,
+                            paragraphs = letter.paragraphs.map { it.text },
+                            templateId = state.selectedTemplate,
+                            jobId = listing?.id,
+                            extraEvidence = listOf(target.jobTitle, target.employer, target.description) + target.skills,
+                            sourceBullets = state.review.bullets.ifEmpty { profile.bullets },
+                        )
+                    }
+                    outcome.onSuccess { file ->
+                        runCatching { context.startActivity(PdfExport.share(context, file)) }
+                    }
+                    outcome.onFailure { error ->
+                        Toast.makeText(
+                            context,
+                            error.message ?: "Export blocked by preflight",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 },
                 enabled = letter.paragraphs.isNotEmpty(),
             ) { Text("Download PDF") }

@@ -1731,16 +1731,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val template = AtsTemplateStudio.template(templateId)
         val context = getApplication<Application>()
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                PdfExport.exportCvServerFirst(
-                    context = context,
-                    preferences = preferences,
-                    profile = profile,
-                    audit = audit,
-                    templateId = template.id,
-                    summary = "",
-                    bullets = profile.bullets,
-                )
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    PdfExport.exportCvServerFirst(
+                        context = context,
+                        preferences = preferences,
+                        profile = profile,
+                        audit = audit,
+                        templateId = template.id,
+                        summary = "",
+                        bullets = profile.bullets,
+                    )
+                }
+            }
+            val result = outcome.getOrElse { error ->
+                update { it.copy(message = error.message ?: "Export blocked by preflight") }
+                return@launch
             }
             val file = result.file
             val location = withContext(Dispatchers.IO) {

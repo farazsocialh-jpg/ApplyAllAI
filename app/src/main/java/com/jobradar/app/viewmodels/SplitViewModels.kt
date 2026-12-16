@@ -971,19 +971,28 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
         val context = host!!.getApplication<android.app.Application>()
+        val listing = current.ranked(sniper.jobId)?.listing
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                PdfExport.exportCvServerFirst(
-                    context = context,
-                    preferences = host!!.preferences,
-                    profile = profile,
-                    audit = current.audit,
-                    templateId = sniper.templateId,
-                    summary = SniperContent.summary(sniper),
-                    bullets = SniperContent.bullets(sniper),
-                    jobId = sniper.jobId,
-                    skills = SniperContent.skills(sniper),
-                )
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    PdfExport.exportCvServerFirst(
+                        context = context,
+                        preferences = host!!.preferences,
+                        profile = profile,
+                        audit = current.audit,
+                        templateId = sniper.templateId,
+                        summary = SniperContent.summary(sniper),
+                        bullets = SniperContent.bullets(sniper),
+                        jobId = sniper.jobId,
+                        skills = SniperContent.skills(sniper),
+                        extraEvidence = listOfNotNull(listing?.title, listing?.employer, listing?.description) +
+                            listing?.skills.orEmpty(),
+                    )
+                }
+            }
+            val result = outcome.getOrElse { error ->
+                update { it.copy(message = error.message ?: "Export blocked by preflight") }
+                return@launch
             }
             val file = result.file
             val location = withContext(Dispatchers.IO) {
@@ -1011,18 +1020,27 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
         val context = host!!.getApplication<android.app.Application>()
+        val listing = current.ranked(sniper.jobId)?.listing
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                PdfExport.exportCv(
-                    context = context,
-                    profile = profile,
-                    audit = current.audit,
-                    templateId = sniper.templateId,
-                    summary = SniperContent.summary(sniper),
-                    bullets = SniperContent.bullets(sniper),
-                    jobId = sniper.jobId,
-                    skills = SniperContent.skills(sniper),
-                )
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    PdfExport.exportCv(
+                        context = context,
+                        profile = profile,
+                        audit = current.audit,
+                        templateId = sniper.templateId,
+                        summary = SniperContent.summary(sniper),
+                        bullets = SniperContent.bullets(sniper),
+                        jobId = sniper.jobId,
+                        skills = SniperContent.skills(sniper),
+                        extraEvidence = listOfNotNull(listing?.title, listing?.employer, listing?.description) +
+                            listing?.skills.orEmpty(),
+                    )
+                }
+            }
+            val file = outcome.getOrElse { error ->
+                update { it.copy(message = error.message ?: "Export blocked by preflight") }
+                return@launch
             }
             val intent = PdfExport.share(context, file)
             if (intent == null) {
@@ -1045,15 +1063,21 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         val context = host!!.getApplication<android.app.Application>()
         val template = AtsTemplateStudio.template(state.selectedTemplate)
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                PdfExport.exportCv(
-                    context = context,
-                    profile = profile,
-                    audit = audit,
-                    templateId = template.id,
-                    summary = "",
-                    bullets = profile.bullets,
-                )
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    PdfExport.exportCv(
+                        context = context,
+                        profile = profile,
+                        audit = audit,
+                        templateId = template.id,
+                        summary = "",
+                        bullets = profile.bullets,
+                    )
+                }
+            }
+            val file = outcome.getOrElse { error ->
+                update { it.copy(message = error.message ?: "Export blocked by preflight") }
+                return@launch
             }
             val intent = PdfExport.share(context, file)
             if (intent == null) {
@@ -1075,16 +1099,28 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         val sniper = current.sniper ?: return
         val profile = current.profile ?: return
         val context = host!!.getApplication<android.app.Application>()
+        val listing = current.ranked(sniper.jobId)?.listing
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                PdfExport.exportCover(
-                    context = context,
-                    profile = profile,
-                    subject = "Application for ${sniper.jobTitle}",
-                    paragraphs = SniperContent.coverLetter(sniper),
-                    templateId = sniper.templateId,
-                    jobId = sniper.jobId,
-                )
+            val outcome = runCatching {
+                withContext(Dispatchers.IO) {
+                    PdfExport.exportCover(
+                        context = context,
+                        profile = profile,
+                        subject = "Application for ${sniper.jobTitle}",
+                        paragraphs = SniperContent.coverLetter(sniper),
+                        templateId = sniper.templateId,
+                        jobId = sniper.jobId,
+                        extraEvidence = listOfNotNull(
+                            sniper.jobTitle,
+                            listing?.employer,
+                            listing?.description,
+                        ) + listing?.skills.orEmpty(),
+                    )
+                }
+            }
+            val file = outcome.getOrElse { error ->
+                update { it.copy(message = error.message ?: "Export blocked by preflight") }
+                return@launch
             }
             val location = withContext(Dispatchers.IO) {
                 PdfExport.publish(context, file, file.name)

@@ -140,6 +140,108 @@ class FactScope(str, Enum):
     COVER_LETTER = "cover_letter"
 
 
+class ClaimCategory(str, Enum):
+    """The 18 strategic claim categories."""
+
+    NUMBER = "number"
+    PERCENTAGE = "percentage"
+    FINANCIAL_VALUE = "financial_value"
+    DATE = "date"
+    EMPLOYMENT_PERIOD = "employment_period"
+    JOB_TITLE = "job_title"
+    EMPLOYER_NAME = "employer_name"
+    EDUCATION = "education"
+    CERTIFICATION = "certification"
+    TECHNICAL_SKILL = "technical_skill"
+    TOOL = "tool"
+    LEADERSHIP = "leadership"
+    TEAM_SIZE = "team_size"
+    PROJECT_OWNERSHIP = "project_ownership"
+    BUSINESS_IMPACT = "business_impact"
+    CAUSAL = "causal"
+    SCOPE_SCALE = "scope_scale"
+    ACHIEVEMENT = "achievement"
+
+
+_LEADERSHIP_RE = re.compile(
+    r"\b(?:led|managed|mentored|supervised|directed|headed|spearheaded|coached)\b", re.IGNORECASE
+)
+_SENIORITY_RE = re.compile(
+    r"\b(senior|principal|staff|director|manager|junior|intern|associate|chief|head of|vp)\b",
+    re.IGNORECASE,
+)
+_SENIORITY_RANK = {
+    "intern": 0, "junior": 1, "associate": 1, "manager": 3, "senior": 3,
+    "staff": 4, "principal": 4, "head of": 5, "director": 5, "vp": 6, "chief": 6,
+}
+_SUPPORT_ONLY_RE = re.compile(
+    r"\b(?:assisted|supported|helped|contributed|participated|shadowed|coordinated)\b",
+    re.IGNORECASE,
+)
+
+def claim_category(claim: str) -> str:
+    """Classify one claim into the strategic claim categories."""
+    text = claim or ""
+    lower = text.lower()
+    if _CAUSAL_RE.search(text):
+        return ClaimCategory.CAUSAL.value
+    if _LEADERSHIP_RE.search(text):
+        return ClaimCategory.LEADERSHIP.value
+    if _SENIORITY_RE.search(text):
+        return ClaimCategory.JOB_TITLE.value
+    if _PERCENT_RE.search(text):
+        return ClaimCategory.PERCENTAGE.value
+    if _MONEY_RE.search(text):
+        return ClaimCategory.FINANCIAL_VALUE.value
+    if _HEADCOUNT_RE.search(text):
+        return ClaimCategory.TEAM_SIZE.value
+    if _DURATION_RE.search(text):
+        return ClaimCategory.EMPLOYMENT_PERIOD.value
+    if re.search(r"\b(?:19|20)\d{2}\b", text):
+        return ClaimCategory.DATE.value
+    if re.search(r"\b(?:revenue|cost|savings?|conversion|churn|uptime|retention|growth|roi)\b", lower):
+        return ClaimCategory.BUSINESS_IMPACT.value
+    if re.search(r"\b(?:users?|sessions?|customers?|requests?|transactions?|records?)\b", lower):
+        return ClaimCategory.SCOPE_SCALE.value
+    if re.search(r"\b(?:inc|ltd|llc|gmbh|corp|plc|labs|systems)\b", lower):
+        return ClaimCategory.EMPLOYER_NAME.value
+    if re.search(r"\b(?:bsc|msc|phd|mba|bachelor|master|university|college)\b", lower):
+        return ClaimCategory.EDUCATION.value
+    if re.search(r"\b(?:certified|certificate|certification|aws|pmp|scrum|cka)\b", lower):
+        return ClaimCategory.CERTIFICATION.value
+    if any(token in lower for token in _KNOWN_TOOLS):
+        return ClaimCategory.TECHNICAL_SKILL.value
+    if re.search(r"\b\d[\d,]*", text):
+        return ClaimCategory.NUMBER.value
+    return ClaimCategory.NUMBER.value
+
+
+_KNOWN_TOOLS = (
+    "kotlin", "java", "python", "sql", "postgres", "kubernetes", "docker", "kafka", "spark",
+    "aws", "gcp", "azure", "terraform", "react", "typescript", "javascript", "tableau", "power bi",
+)
+
+def semantic_violations(claim: str, evidence: Sequence[str]) -> str | None:
+    """Detect seniority inflation and unsupported leadership claims."""
+    evidence_text = " ".join(evidence)
+    claim_seniority = [m.lower() for m in _SENIORITY_RE.findall(claim or "")]
+    evidence_seniority = [m.lower() for m in _SENIORITY_RE.findall(evidence_text)]
+    if claim_seniority:
+        claim_rank = max(_SENIORITY_RANK.get(term, 0) for term in claim_seniority)
+        known_rank = max((_SENIORITY_RANK.get(term, 0) for term in evidence_seniority), default=-1)
+        if known_rank >= 0 and claim_rank > known_rank:
+            return "seniority_inflation"
+        if "senior" in claim_seniority and "senior" not in evidence_seniority:
+            return "seniority_inflation"
+    claim_leadership = [m.lower() for m in _LEADERSHIP_RE.findall(claim or "")]
+    evidence_leadership = [m.lower() for m in _LEADERSHIP_RE.findall(evidence_text)]
+    if claim_leadership and not evidence_leadership:
+        if _SUPPORT_ONLY_RE.search(evidence_text):
+            return "responsibility_inflation"
+        return "unsupported_leadership"
+    return None
+
+
 def _fmt_number(value: float) -> str:
     if abs(value - round(value)) < 1e-9:
         return str(int(round(value)))
@@ -277,12 +379,20 @@ class ClaimResult:
     similarity: float = 0.0
     triple: CausalTriple | None = None
     scope_violation: bool = False
+    category: str = "number"
+    status: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "claim": self.claim,
             "supported": self.supported,
             "reason": self.reason,
+            "category": self.category or claim_category(self.claim),
+            "status": self.status or (
+                "SUPPORTED" if self.supported else (
+                    "CONTRADICTED" if self.reason == "contradicted" else "UNSUPPORTED"
+                )
+            ),
         }
         if self.matched_evidence is not None:
             payload["matched_evidence"] = self.matched_evidence
@@ -368,6 +478,7 @@ class FactDiffV2:
         *,
         scope: FactScope | str = FactScope.CV,
         role_evidence: Sequence[str] = (),
+        check_semantics: bool = False,
     ) -> DiffReport:
         """Assess every claim against the allowed evidence for ``scope``."""
         scope_key = scope.value if isinstance(scope, FactScope) else str(scope)
@@ -405,6 +516,7 @@ class FactDiffV2:
                 allowed_numbers=allowed_numbers,
                 fuzzy_atoms=fuzzy_atoms,
             )
+            result.category = claim_category(claim)
             if disallowed_atoms and not result.supported:
                 claim_tokens = content_tokens(claim)
                 if claim_tokens and any(
@@ -413,6 +525,21 @@ class FactDiffV2:
                     result.scope_violation = True
                     result.reason = "outside_scope"
                     result.matched_evidence = None
+            if check_semantics:
+                violation = semantic_violations(claim, allowed_atoms)
+                if violation is not None:
+                    result.supported = False
+                    result.reason = violation
+                    result.status = (
+                        "CONTRADICTED" if violation.endswith("inflation") else "UNSUPPORTED"
+                    )
+                    result.matched_evidence = None
+            if not result.status:
+                result.status = (
+                    "SUPPORTED" if result.supported else (
+                        "CONTRADICTED" if result.reason == "contradicted" else "UNSUPPORTED"
+                    )
+                )
             report.results.append(result)
         return report
 
@@ -530,8 +657,9 @@ def assess_claims(
     scope: FactScope | str = FactScope.CV,
     role_evidence: Sequence[str] = (),
     threshold: float = DEFAULT_UNSUPPORTED_THRESHOLD,
+    check_semantics: bool = False,
 ) -> DiffReport:
     """Module-level convenience wrapper around :class:`FactDiffV2`."""
     return FactDiffV2(threshold=threshold).assess(
-        claims, evidence, scope=scope, role_evidence=role_evidence
+        claims, evidence, scope=scope, role_evidence=role_evidence, check_semantics=check_semantics
     )
