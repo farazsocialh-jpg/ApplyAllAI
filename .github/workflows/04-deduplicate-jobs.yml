@@ -1,10 +1,13 @@
 name: "04 - Deduplicate Jobs"
 
 on:
+  workflow_run:
+    workflows: ["03 - Normalize Jobs"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       input_path:
-        description: 'Input normalized jobs JSONL'
+        description: 'Input normalized jobs JSONL (local path; used when no artifact is downloaded)'
         required: false
         default: 'data/normalized_jobs.jsonl'
         type: string
@@ -13,9 +16,15 @@ on:
         required: false
         default: 'data/deduplicated_jobs.jsonl'
         type: string
+      normalize_run_id:
+        description: 'Run ID of "03 - Normalize Jobs" to download normalized-jobs artifact from (optional; defaults to latest successful run)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 concurrency:
   group: deduplicate-jobs
@@ -23,23 +32,69 @@ concurrency:
 
 jobs:
   dedup:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      INPUT_PATH: ${{ inputs.input_path || 'data/normalized_jobs.jsonl' }}
+      OUTPUT_PATH: ${{ inputs.output_path || 'data/deduplicated_jobs.jsonl' }}
+      NORMALIZE_RUN_ID: ${{ inputs.normalize_run_id || '' }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      - name: Resolve normalize run id
+        id: run_id
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGERING_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            echo "run_id=$TRIGGERING_RUN_ID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$NORMALIZE_RUN_ID" ]; then
+            echo "run_id=$NORMALIZE_RUN_ID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run_id=$(gh run list --workflow "03 - Normalize Jobs" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+      - name: Download normalized jobs artifact
+        if: ${{ steps.run_id.outputs.run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: normalized-jobs
+          run-id: ${{ steps.run_id.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: _input/
+        continue-on-error: true
+
+      - name: Resolve input path
+        id: input
+        run: |
+          if [ -f "_input/$(basename "$INPUT_PATH")" ]; then
+            echo "path=_input/$(basename "$INPUT_PATH")" >> "$GITHUB_OUTPUT"
+          elif ls _input/*.jsonl >/dev/null 2>&1; then
+            echo "path=$(ls _input/*.jsonl | head -n 1)" >> "$GITHUB_OUTPUT"
+          elif [ -f "$INPUT_PATH" ]; then
+            echo "path=$INPUT_PATH" >> "$GITHUB_OUTPUT"
+          else
+            echo "No normalized jobs input found (looked in artifact and $INPUT_PATH)." >&2
+            exit 1
+          fi
+
       - name: Deduplicate jobs
         run: |
-          python scripts/deduplicate_jobs.py --input "${{ inputs.input_path }}" --output "${{ inputs.output_path }}"
-      - name: Commit deduplicated jobs
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "${{ inputs.output_path }}"
-          if git diff --cached --quiet; then
-            echo "No changes."
-          else
-            git commit -m "chore: refresh deduplicated jobs"
-            git push
-          fi
+          mkdir -p "$(dirname "$OUTPUT_PATH")"
+          python scripts/deduplicate_jobs.py --input "${{ steps.input.outputs.path }}" --output "$OUTPUT_PATH"
+
+      - name: Upload deduplicated jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: deduplicated-jobs
+          path: ${{ env.OUTPUT_PATH }}
+          retention-days: 7
