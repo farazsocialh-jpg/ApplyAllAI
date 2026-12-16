@@ -86,7 +86,7 @@ class Phase3FactDiffTest {
         assertFalse(result.exportAllowed)
         val rejected = result.rejected.first { it.value == "55%" }
         assertEquals(ClaimStatus.CONTRADICTED, rejected.status)
-        assertEquals(ClaimCategory.BUSINESS_IMPACT, rejected.category)
+        assertEquals(ClaimCategory.PERCENTAGE, rejected.category)
         assertTrue(result.exportBlockers.any { it.contains("55%") })
         assertTrue(result.contradicted.isNotEmpty())
     }
