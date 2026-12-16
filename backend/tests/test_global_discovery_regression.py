@@ -231,3 +231,159 @@ def test_worldwide_country_remote_hybrid_and_onsite_are_distinguished(monkeypatc
         assert item["title"].startswith("Data Analyst")
         if item["work_mode"] == "remote":
             assert item["remote_scope"] in {"WORLDWIDE", "REGION", "COUNTRY"}
+
+
+def test_load_slugs_prefers_verified_boards_and_skips_unverified(monkeypatch, tmp_path):
+    import json
+    import scripts.fetch_sources as fs
+
+    company = {"greenhouse": ["acme"], "lever": ["beta"]}
+    discovered = {"greenhouse": ["discovered1"], "ashby": ["ashby-disc"]}
+    verified = {
+        "boards": [
+            {"ats": "greenhouse", "slug": "acme", "verified_at": "2026-01-01T00:00:00Z", "url": "https://x"},
+            {"ats": "greenhouse", "slug": "verified-only", "verified": True},
+            {"ats": "lever", "slug": "bad-unverified", "verified": False},
+            {"ats": "ashby", "slug": ""},
+            "not-a-dict",
+        ]
+    }
+    (tmp_path / "company_slugs.json").write_text(json.dumps(company))
+    (tmp_path / "discovered_boards.json").write_text(json.dumps(discovered))
+    (tmp_path / "verified_boards.json").write_text(json.dumps(verified))
+
+    monkeypatch.setattr(fs, "SLUGS_PATH", tmp_path / "company_slugs.json")
+    monkeypatch.setattr(fs, "DISCOVERED_PATH", tmp_path / "discovered_boards.json")
+    monkeypatch.setattr(fs, "VERIFIED_BOARDS_PATH", tmp_path / "verified_boards.json")
+
+    slugs = fs.load_slugs()
+    gh = [s for s, _ in slugs.get("greenhouse", [])]
+    lv = [s for s, _ in slugs.get("lever", [])]
+    ashby = [s for s, _ in slugs.get("ashby", [])]
+
+    assert "acme" in gh
+    assert "verified-only" in gh
+    assert "discovered1" not in gh
+    assert "beta" in lv
+    assert "bad-unverified" not in lv
+    assert ashby == []
+
+
+def test_load_slugs_falls_back_to_discovered_when_verified_missing(monkeypatch, tmp_path):
+    import json
+    import scripts.fetch_sources as fs
+
+    (tmp_path / "company_slugs.json").write_text(json.dumps({"greenhouse": ["acme"]}))
+    (tmp_path / "discovered_boards.json").write_text(json.dumps({"greenhouse": ["disc"], "ashby": ["a1"]}))
+
+    monkeypatch.setattr(fs, "SLUGS_PATH", tmp_path / "company_slugs.json")
+    monkeypatch.setattr(fs, "DISCOVERED_PATH", tmp_path / "discovered_boards.json")
+    monkeypatch.setattr(fs, "VERIFIED_BOARDS_PATH", tmp_path / "verified_boards.json")
+
+    slugs = fs.load_slugs()
+    gh = [s for s, _ in slugs.get("greenhouse", [])]
+    assert gh == ["acme", "disc"]
+    assert [s for s, _ in slugs.get("ashby", [])] == ["a1"]
+
+
+def test_fetch_sources_cli_accepts_workflow_inputs():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    src = (root / "scripts" / "fetch_sources.py").read_text(encoding="utf-8")
+    for flag in ["--country", "--source", "--career-family", "--full-refresh", "--incremental"]:
+        assert flag in src
+
+
+def test_regions_include_us_ca_and_gcc_country_mappings():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    cfg = json.loads((root / "data" / "regions.json").read_text(encoding="utf-8"))
+    amer = cfg["regions"]["americas"]["countries"]
+    assert "US" in amer
+    assert "CA" in amer
+    feeds = cfg["regions"]["americas"].get("feeds", [])
+    assert "usajobs" in feeds
+    for cc in ["AE", "SA", "QA", "KW", "BH", "OM"]:
+        assert cc in cfg["regions"]["mena"]["countries"]
+
+
+def test_usajobs_fetch_uses_pagination_and_requires_credentials(monkeypatch):
+    import asyncio
+    import scripts.fetch_sources as fs
+
+    calls = []
+
+    class FakeResp:
+        def __init__(self, payload, status_code=200):
+            self._payload = payload
+            self.status_code = status_code
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"http {self.status_code}")
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+        async def get(self, url, params=None, timeout=None):
+            calls.append((url, params))
+            page = (params or {}).get("Page")
+            if page == 1:
+                return FakeResp({
+                    "SearchResult": {
+                        "SearchResultCountAll": 200,
+                        "SearchResultItems": [{
+                            "MatchedObjectDescriptor": {
+                                "PositionID": "A1",
+                                "PositionTitle": "Analyst",
+                                "OrganizationName": "Agency",
+                                "PositionLocation": [{"LocationName": "Washington, DC"}],
+                                "PositionRemuneration": [{"MinimumRange": "1", "MaximumRange": "2"}],
+                                "PublicationStartDate": "2026-01-01",
+                                "ApplicationCloseDate": "2026-12-31",
+                                "PositionURI": "https://example.com/a1",
+                                "UserArea": {"Details": {"JobSummary": "desc", "TeleworkEligible": True}}
+                            }
+                        }]
+                    }
+                })
+            if page == 2:
+                return FakeResp({
+                    "SearchResult": {
+                        "SearchResultCountAll": 200,
+                        "SearchResultItems": [{
+                            "MatchedObjectDescriptor": {
+                                "PositionID": "A2",
+                                "PositionTitle": "Engineer",
+                                "OrganizationName": "Agency",
+                                "PositionLocation": [{"LocationName": "Remote"}],
+                                "PositionRemuneration": [{"MinimumRange": "3", "MaximumRange": "4"}],
+                                "PublicationStartDate": "2026-01-02",
+                                "ApplicationCloseDate": "2026-12-31",
+                                "PositionURI": "https://example.com/a2",
+                                "UserArea": {"Details": {"JobSummary": "desc2", "TeleworkEligible": False}}
+                            }
+                        }]
+                    }
+                })
+            return FakeResp({"SearchResult": {"SearchResultCountAll": 200, "SearchResultItems": []}})
+
+    monkeypatch.setattr(fs.httpx, "AsyncClient", FakeClient)
+    monkeypatch.delenv("USAJOBS_API_KEY", raising=False)
+    monkeypatch.delenv("USAJOBS_USER_AGENT", raising=False)
+    assert asyncio.run(fs.fetch_usajobs()) == []
+
+    monkeypatch.setenv("USAJOBS_API_KEY", "k")
+    monkeypatch.setenv("USAJOBS_USER_AGENT", "test@example.com")
+    rows = asyncio.run(fs.fetch_usajobs())
+    assert len(rows) == 2
+    assert rows[0]["source"] == "usajobs"
+    assert rows[0]["country"] == "US"
+    assert calls[0][1]["Page"] == 1
+    assert any(p[1]["Page"] == 2 for p in calls)

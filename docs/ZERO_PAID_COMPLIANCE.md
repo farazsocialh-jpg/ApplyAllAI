@@ -92,3 +92,9 @@ at any time; keep polling conservative, cache results, and honor `403/429`.
   `backend/tests/test_zero_paid_compliance.py`.
 - Aggregator rows are the fallback only when no direct employer listing exists;
   disabled paid aggregators cannot be a fallback.
+
+## Phase 1 hardening notes (2026-12-16)
+- USAJOBS is a public API but requires a registered API key/user-agent; it is only called when configured and is never exposed to unrelated publish steps.
+- Verified ATS board ingestion now prefers endpoint-verified boards (`data/verified_boards.json`) over raw discovered candidates.
+- Coverage reporting uses a small manifest (counts/metadata only), not full job descriptions or secrets.
+- No paid aggregators, CAPTCHA bypass, proxy evasion, or unauthorized private endpoints were added.

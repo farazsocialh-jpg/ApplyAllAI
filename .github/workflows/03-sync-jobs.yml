@@ -85,17 +85,54 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install -r requirements.txt
-      - run: >-
-          python scripts/fetch_sources.py
-          --region ${{ matrix.region }}
-          --chunk ${{ matrix.chunk }}
-          --chunks ${{ matrix.chunks }}
-          --lookback-days 3
-          --output fetched_${{ matrix.region }}_${{ matrix.chunk }}.jsonl
+      - name: Fetch jobs
         env:
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
           USAJOBS_USER_AGENT: ${{ secrets.USAJOBS_USER_AGENT }}
           RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
+          INPUT_REGION: ${{ inputs.region || 'all' }}
+          INPUT_COUNTRY: ${{ inputs.country || '' }}
+          INPUT_SOURCE: ${{ inputs.source || 'all' }}
+          INPUT_CAREER_FAMILY: ${{ inputs.career_family || 'all' }}
+          INPUT_FULL_REFRESH: ${{ inputs.full_refresh || 'false' }}
+          INPUT_INCREMENTAL: ${{ inputs.incremental_update || 'true' }}
+          MATRIX_REGION: ${{ matrix.region }}
+        run: |
+          set -euo pipefail
+          REGION="$MATRIX_REGION"
+          if [ -n "${INPUT_REGION}" ] && [ "${INPUT_REGION}" != "all" ]; then
+            # Manual run requested a specific region: skip non-matching matrix entries.
+            if [ "${INPUT_REGION}" != "$MATRIX_REGION" ]; then
+              echo "Skipping matrix region $MATRIX_REGION for requested region $INPUT_REGION"
+              printf '' > "fetched_${MATRIX_REGION}_${{ matrix.chunk }}.jsonl"
+              exit 0
+            fi
+            REGION="${INPUT_REGION}"
+          fi
+
+          LOOKBACK_ARGS="--lookback-days 3 --incremental"
+          if [ "${INPUT_FULL_REFRESH}" = "true" ]; then
+            LOOKBACK_ARGS="--full-refresh"
+          elif [ "${INPUT_INCREMENTAL}" = "false" ]; then
+            LOOKBACK_ARGS="--lookback-days 3"
+          fi
+
+          COUNTRY_ARGS=()
+          if [ -n "${INPUT_COUNTRY}" ]; then
+            COUNTRY_ARGS+=(--country "${INPUT_COUNTRY}")
+          fi
+          SOURCE_ARGS=(--source "${INPUT_SOURCE:-all}")
+          CAREER_ARGS=(--career-family "${INPUT_CAREER_FAMILY:-all}")
+
+          python scripts/fetch_sources.py \
+            --region "$REGION" \
+            --chunk ${{ matrix.chunk }} \
+            --chunks ${{ matrix.chunks }} \
+            $LOOKBACK_ARGS \
+            "${COUNTRY_ARGS[@]}" \
+            "${SOURCE_ARGS[@]}" \
+            "${CAREER_ARGS[@]}" \
+            --output "fetched_${{ matrix.region }}_${{ matrix.chunk }}.jsonl"
       - uses: actions/upload-artifact@v4
         with:
           name: fetched-${{ matrix.region }}-${{ matrix.chunk }}
@@ -119,9 +156,6 @@ jobs:
       - name: Publish jobs to HF
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
-          USAJOBS_USER_AGENT: ${{ secrets.USAJOBS_USER_AGENT }}
-          RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
@@ -129,3 +163,13 @@ jobs:
           else
             python scripts/sync_hf_jobs.py --input-dir fetched_artifacts/
           fi
+      - name: Upload sync manifest artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-manifest
+          path: |
+            sync_manifest.json
+            fetched_artifacts/manifest.json
+          if-no-files-found: ignore
+          retention-days: 7
