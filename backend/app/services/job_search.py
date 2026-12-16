@@ -435,6 +435,8 @@ def _listing(
     if supplied_scope:
         data["remote_scope"] = contracts.remote_scope(supplied_scope).value
         data["remote_countries"] = contracts.country_codes(data.get("remote_countries"))
+        data.setdefault("remote_region", None)
+        data.setdefault("remote_scope_evidence", [])
     else:
         resolved = remote_scope.remote_scope_from_text(
             location_text=str(data.get("location_text") or data.get("location") or ""),

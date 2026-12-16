@@ -230,7 +230,11 @@ fun JobCard(
                         if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
                         if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
                         if (listing.remoteScope != RemoteScope.UNCLEAR) {
-                            RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
+                            RemoteScopeBadge(
+                                listing.remoteScope,
+                                region = listing.remoteRegion,
+                                countries = listing.remoteCountries,
+                            )
                         }
                     }
                 }

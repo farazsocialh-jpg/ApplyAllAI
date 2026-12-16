@@ -39,13 +39,16 @@ fun eligibilityReasonText(code: String): String {
     return code.trim().replace('_', ' ').replaceFirstChar { it.titlecase() }
 }
 
+/** Short labels for each eligibility reason code, without duplicates. */
+fun eligibilityReasonLabels(codes: List<String>): List<String> = codes
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .map(::eligibilityReasonText)
+    .distinct()
+
 /** Label for the whole eligibility decision, which can carry several codes. */
 fun eligibilityBlockerLabel(codes: List<String>): String {
-    val labels = codes
-        .map { it.trim() }
-        .filter { it.isNotEmpty() }
-        .map(::eligibilityReasonText)
-        .distinct()
+    val labels = eligibilityReasonLabels(codes)
     return if (labels.isEmpty()) "Eligibility rule not met" else labels.joinToString(", ")
 }
 

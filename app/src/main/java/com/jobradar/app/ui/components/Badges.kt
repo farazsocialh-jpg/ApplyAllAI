@@ -75,7 +75,12 @@ fun RemoteScopeBadge(scope: RemoteScope, region: String? = null, countries: List
     val extras = LocalRadarColors.current
     val text = when (scope) {
         RemoteScope.WORLDWIDE -> "Worldwide remote"
-        RemoteScope.REGION -> "Region: ${region ?: "region"}"
+        RemoteScope.REGION -> {
+            val label = region?.takeIf { it.isNotBlank() }
+                ?: countries.take(3).joinToString(", ").takeIf { it.isNotBlank() }
+                ?: "region"
+            "Region: $label"
+        }
         RemoteScope.COUNTRY -> "Remote: ${countries.take(3).joinToString(", ")}"
         RemoteScope.UNCLEAR -> "Remote scope unclear"
     }

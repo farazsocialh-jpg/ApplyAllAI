@@ -2465,6 +2465,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     mode = if (allJobs) "all" else "matched",
                     needsSponsorship = snapshot.profile?.needsSponsorship ?: false,
                     allowHttp = allowHttp,
+                    residenceCountry = com.jobradar.app.data.DiscoveryClient
+                        .residenceCountryFromLocation(snapshot.profile?.location),
                 )
                 when (result) {
                     is com.jobradar.app.data.DiscoveryResult.Success -> {

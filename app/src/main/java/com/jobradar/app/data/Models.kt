@@ -77,6 +77,8 @@ data class Listing(
     val firstSeenAt: String? = null,
     /** ISO-8601 instant of the last successful re-check; null means never checked. */
     val lastVerifiedAt: String? = null,
+    /** Region label for REGION remote scope, for example `EMEA`. */
+    val remoteRegion: String? = null,
 )
 
 /** One structured employment entry (spec 1.1 step 6: employer, title, dated interval). */

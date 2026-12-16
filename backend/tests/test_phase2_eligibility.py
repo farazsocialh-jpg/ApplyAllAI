@@ -335,6 +335,102 @@ def test_search_request_builds_a_policy_only_from_stated_facts():
     assert policy.work_authorisations == frozenset({"GB", "IE"})
 
 
+def test_every_eligibility_gate_blocks_with_its_own_reason():
+    # Salary floor.
+    salary = eligibility.evaluate_eligibility(
+        _job(salary_max=50_000), _policy(salary_floor=60_000, residence_country="GB")
+    )
+    assert salary.state == eligibility.NOT_ELIGIBLE
+    assert "below_salary_floor" in salary.blockers
+
+    # Seniority band, both directions.
+    below = eligibility.evaluate_eligibility(
+        _job(seniority_level=2), _policy(seniority_min=4, residence_country="GB")
+    )
+    assert "below_seniority_band" in below.blockers
+    above = eligibility.evaluate_eligibility(
+        _job(seniority_level=6), _policy(seniority_max=3, residence_country="GB")
+    )
+    assert "above_seniority_band" in above.blockers
+
+    # Language requirement.
+    language = eligibility.evaluate_eligibility(
+        _job(languages=["german"]), _policy(languages=frozenset({"english"}), residence_country="GB")
+    )
+    assert language.state == eligibility.NOT_ELIGIBLE
+    assert "language_missing" in language.blockers
+
+    # Hard exclusion.
+    excluded = eligibility.evaluate_eligibility(
+        _job(description="Build crypto trading tools."),
+        _policy(hard_exclusions=frozenset({"crypto"}), residence_country="GB"),
+    )
+    assert excluded.state == eligibility.NOT_ELIGIBLE
+    assert "excluded:crypto" in excluded.blockers
+
+    # Remote role rejected by policy.
+    remote_off = eligibility.evaluate_eligibility(
+        _job(remote=True, work_mode="remote", remote_scope="WORLDWIDE", country=None),
+        _policy(remote_ok=False),
+    )
+    assert remote_off.state == eligibility.NOT_ELIGIBLE
+    assert "remote_not_accepted" in remote_off.blockers
+
+    # Location outside the saved location filter.
+    other_location = eligibility.evaluate_eligibility(
+        _job(location="London, UK"),
+        _policy(locations=frozenset({"berlin"}), residence_country="GB"),
+    )
+    assert other_location.state == eligibility.NOT_ELIGIBLE
+    assert "location_not_in_policy" in other_location.blockers
+
+
+def test_unclear_decision_carries_a_reason_and_evidence():
+    decision = eligibility.evaluate_eligibility(
+        _job(
+            location_text="Remote",
+            remote=True,
+            work_mode="remote",
+            country=None,
+            remote_scope="UNCLEAR",
+            remote_countries=[],
+        ),
+        _policy(residence_country="GB"),
+    )
+    assert decision.state == eligibility.UNCLEAR
+    assert decision.eligible is True, "unclear is not a rejection"
+    assert "remote_scope_unknown" in decision.blockers
+    assert any(e["method"] == "UNKNOWN" for e in decision.evidence)
+
+
+def test_residence_alone_builds_the_policy():
+    policy = job_search.JobSearchRequest(residence_country="qa").eligibility_policy()
+    assert policy is not None
+    assert policy.residence_country == "QA"
+    assert policy.sponsorship_needed is False
+
+
+def test_listing_with_unknown_remote_reach_stays_unclear():
+    listing = job_search._listing(
+        {
+            "id": "job-5",
+            "title": "Data Engineer",
+            "company": "Acme",
+            "description": "Build pipelines.",
+            "job_url": "https://example.com/jobs/5",
+            "location_text": "Remote",
+            "work_mode": "remote",
+            "remote": True,
+            "country": None,
+        },
+        _policy(residence_country="GB"),
+    )
+    assert listing["remote_scope"] == "UNCLEAR"
+    assert listing["eligibility"] == "UNCLEAR"
+    assert "remote_scope_unknown" in listing["eligibility_blockers"]
+    assert listing["eligibility_evidence"]
+
+
 def test_country_filter_keeps_a_worldwide_remote_job():
     from backend.app.services import ranking
 

@@ -169,6 +169,7 @@ object DiscoveryClient {
         mode: String = "matched",
         needsSponsorship: Boolean = false,
         allowHttp: Boolean,
+        residenceCountry: String? = null,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val base = CvImportClient.baseUrl(preferences)
         val parsedUrl = runCatching { URL("$base/api/v1/jobs/search") }.getOrNull()
@@ -192,6 +193,8 @@ object DiscoveryClient {
             put("mode", mode)
             // Eligibility facts: the backend decides, the client only states them.
             put("needs_sponsorship", needsSponsorship)
+            residenceCountry?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { c -> c.isLetter() } }
+                ?.let { put("residence_country", it) }
             location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
             country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
             city?.trim()?.takeIf { it.isNotEmpty() }?.let { put("city", it) }
@@ -289,26 +292,46 @@ object DiscoveryClient {
     private fun regionCodesForSlug(slug: String?): List<String> =
         REGION_COUNTRIES[slug.orEmpty()].orEmpty()
 
+    private val COUNTRY_NAMES: Map<String, String> = mapOf(
+        "united kingdom" to "GB", "great britain" to "GB",
+        "united states" to "US", "usa" to "US",
+        "united arab emirates" to "AE", "uae" to "AE",
+        "saudi arabia" to "SA", "south africa" to "ZA", "south korea" to "KR",
+        "new zealand" to "NZ",
+        "germany" to "DE", "france" to "FR", "spain" to "ES", "italy" to "IT",
+        "netherlands" to "NL", "ireland" to "IE", "portugal" to "PT", "poland" to "PL",
+        "sweden" to "SE", "norway" to "NO", "denmark" to "DK", "finland" to "FI",
+        "switzerland" to "CH", "austria" to "AT", "belgium" to "BE",
+        "qatar" to "QA", "bahrain" to "BH", "kuwait" to "KW", "oman" to "OM",
+        "pakistan" to "PK", "india" to "IN", "canada" to "CA", "australia" to "AU",
+        "singapore" to "SG", "japan" to "JP", "brazil" to "BR", "mexico" to "MX",
+    )
+
     private fun normalizeCountryCode(raw: String?): String? {
         val v = raw?.trim().orEmpty()
         if (v.isEmpty()) return null
         if (v.length == 2 && v.all { it.isLetter() } && !v.equals("uk", ignoreCase = true)) {
             return v.uppercase()
         }
-        return when (v.lowercase()) {
-            "uk", "united kingdom" -> "GB"
-            "germany" -> "DE"
-            "qatar" -> "QA"
-            "pakistan" -> "PK"
-            "united states", "usa" -> "US"
-            "united arab emirates", "uae" -> "AE"
-            "saudi arabia" -> "SA"
-            "india" -> "IN"
-            "canada" -> "CA"
-            "australia" -> "AU"
-            "singapore" -> "SG"
-            else -> null
+        return COUNTRY_NAMES[v.lowercase()]
+    }
+
+    /** Derive an ISO country from a stated profile location, or null when unclear. */
+    internal fun residenceCountryFromLocation(location: String?): String? {
+        val raw = location?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        normalizeCountryCode(raw)?.let { return it }
+        val parts = raw.split(',', '|', '/', '·').map { it.trim() }.filter { it.isNotEmpty() }
+        for (part in parts.asReversed()) {
+            normalizeCountryCode(part)?.let { return it }
         }
+        val lower = raw.lowercase()
+        return COUNTRY_NAMES.entries
+            .filter { it.key.length >= 3 }
+            .firstOrNull { (name, _) ->
+                Regex("(?<![a-z])" + Regex.escape(name) + "(?![a-z])").containsMatchIn(lower)
+            }
+            ?.value
     }
 
     private fun regionCodesInText(text: String): List<String>? {
@@ -910,7 +933,7 @@ object DiscoveryClient {
         )
     }
 
-    private fun parseSearchListing(obj: JsonObject): Listing? {
+    internal fun parseSearchListing(obj: JsonObject): Listing? {
         val title = obj.str("title") ?: return null
         val url = obj.str("job_url") ?: return null
         val source = obj.str("source") ?: "catalog"
@@ -949,6 +972,7 @@ object DiscoveryClient {
                 ?.map { it.trim().uppercase() }
                 ?.filter { it.isNotBlank() }
                 .orEmpty(),
+            remoteRegion = obj.str("remote_region")?.trim()?.takeIf { it.isNotEmpty() },
             eligibility = EligibilityState.fromWire(obj.str("eligibility")),
             eligibilityEvidence = (obj["eligibility_evidence"] as? JsonArray)
                 ?.mapNotNull { item ->

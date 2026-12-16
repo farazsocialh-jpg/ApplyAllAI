@@ -82,12 +82,14 @@ import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.insidetrack.OrgChart
 import com.jobradar.core.jobs.DescriptionBlock
 import com.jobradar.core.jobs.JobDescription
 import com.jobradar.core.jobs.JobDescriptionFormatter
 import com.jobradar.core.match.FitNarrative
 import com.jobradar.core.match.MatchBreakdown
+import com.jobradar.core.match.eligibilityReasonLabels
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
@@ -297,7 +299,24 @@ fun JobDeepDiveScreen(
                         EligibilityBadge(listing.eligibility)
                         SponsorshipBadge(listing.sponsorship)
                         SponsorLicenceBadge(listing.sponsorLicence)
-                        RemoteScopeBadge(listing.remoteScope, countries = listing.remoteCountries)
+                        RemoteScopeBadge(
+                            listing.remoteScope,
+                            region = listing.remoteRegion,
+                            countries = listing.remoteCountries,
+                        )
+                    }
+                    if (listing.eligibility == EligibilityState.UNCLEAR &&
+                        listing.eligibilityBlockers.isNotEmpty()
+                    ) {
+                        Text("Why eligibility is unclear", style = MaterialTheme.typography.titleSmall)
+                        eligibilityReasonLabels(listing.eligibilityBlockers).forEach { line ->
+                            Text("· $line", style = MaterialTheme.typography.bodySmall, color = extras.muted)
+                        }
+                        Text(
+                            "Add your residence country or work authorisation in your profile to check this.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.muted,
+                        )
                     }
                     if (listing.eligibilityEvidence.isNotEmpty()) {
                         Text("Eligibility evidence", style = MaterialTheme.typography.titleSmall)
@@ -305,9 +324,11 @@ fun JobDeepDiveScreen(
                             Text("· $line", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-                    if (listing.eligibilityBlockers.isNotEmpty()) {
+                    if (listing.eligibility == EligibilityState.NOT_ELIGIBLE &&
+                        listing.eligibilityBlockers.isNotEmpty()
+                    ) {
                         Text("Blockers", style = MaterialTheme.typography.titleSmall)
-                        listing.eligibilityBlockers.forEach { line ->
+                        eligibilityReasonLabels(listing.eligibilityBlockers).forEach { line ->
                             Text("! $line", style = MaterialTheme.typography.bodySmall, color = extras.danger)
                         }
                     }

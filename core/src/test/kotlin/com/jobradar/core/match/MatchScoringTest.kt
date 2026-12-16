@@ -100,6 +100,22 @@ class MatchScoringTest {
     }
 
     @Test
+    fun `reason labels translate every code once and keep order`() {
+        assertEquals(
+            listOf("Work authorisation unknown", "Remote scope unknown", "New rule"),
+            eligibilityReasonLabels(
+                listOf(
+                    "work_authorisation_unknown",
+                    "remote_scope_unknown",
+                    "work_authorisation_unknown",
+                    " ",
+                    "new_rule",
+                ),
+            ),
+        )
+    }
+
+    @Test
     fun `unclear eligibility is not blocked`() {
         val gates = HardGates(
             eligibilityMet = true,

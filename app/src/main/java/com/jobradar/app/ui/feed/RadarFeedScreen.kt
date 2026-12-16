@@ -864,7 +864,7 @@ private fun CompactJobCard(
                 if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
                 if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
                 if (listing.remoteScope != RemoteScope.UNCLEAR) {
-                    RemoteScopeBadge(listing.remoteScope, region = null, countries = listing.remoteCountries)
+                    RemoteScopeBadge(listing.remoteScope, region = listing.remoteRegion, countries = listing.remoteCountries)
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
