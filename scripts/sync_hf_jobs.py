@@ -895,6 +895,9 @@ def main():
             for _jid, _cc, _cat, _posted in manifest_rows:
                 country_counts[str(_cc)] = country_counts.get(str(_cc), 0) + 1
                 category_counts[str(_cat)] = category_counts.get(str(_cat), 0) + 1
+            source_counts = {}
+            for _jid, _cc, _cat, _posted in manifest_rows:
+                pass
             manifest_json = {
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "dataset": REPO_ID,
@@ -902,6 +905,7 @@ def main():
                 "country_counts": country_counts,
                 "category_counts": category_counts,
                 "partitions": len(partitions),
+                "schema_version": "1.0",
             }
             (out_root / "manifest.json").write_text(json.dumps(manifest_json, ensure_ascii=False, indent=2), encoding="utf-8")
             # Also write a stable copy for workflow artifact upload.

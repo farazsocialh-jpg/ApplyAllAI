@@ -551,9 +551,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Public access/ToS for automated scraping not verified in this environment; no duplicate adapter added. Use search_only/manual_only until verified."
     },
     {
       "source_id": "mustakbil",
@@ -580,9 +581,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Public access/ToS for automated scraping not verified; no duplicate adapter added. Use search_only/manual_only until verified."
     },
     {
       "source_id": "bdjobs",
@@ -609,9 +611,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Access/ToS not verified; no automated adapter wired."
     },
     {
       "source_id": "naukri",
@@ -638,9 +641,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. JobSpy already covers Naukri board in configured markets; no duplicate direct scraper added. Direct access/ToS not verified."
     },
     {
       "source_id": "bayt",
@@ -677,9 +681,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. JobSpy already covers Bayt in GCC mappings; no duplicate direct scraper added."
     },
     {
       "source_id": "seek_au",
@@ -707,9 +712,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. JobSpy/region config covers SEEK where configured; direct scraping not verified."
     },
     {
       "source_id": "mycareersfuture",
@@ -738,7 +744,8 @@
       "last_failure": null,
       "active": true,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Public API wired in fetch_sources (active implementation)."
     },
     {
       "source_id": "philjobnet",
@@ -765,9 +772,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Public API access/shape not verified in this pass; no adapter wired."
     },
     {
       "source_id": "hello_work",
@@ -794,9 +802,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Access/language/API constraints not verified; no adapter wired."
     },
     {
       "source_id": "work24",
@@ -823,9 +832,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Access/language/API constraints not verified; no adapter wired."
     },
     {
       "source_id": "bundesagentur",
@@ -854,7 +864,8 @@
       "last_failure": null,
       "active": true,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Public API wired in fetch_sources as arbeitsagentur (implemented)."
     },
     {
       "source_id": "france_travail",
@@ -881,9 +892,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. API access/licensing/credentials requirements need verification; no adapter wired."
     },
     {
       "source_id": "reed",
@@ -910,9 +922,10 @@
       "pagination": "varies",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Disabled by zero-paid policy (paid/keyed API). No adapter."
     },
     {
       "source_id": "reliefweb_gov",
@@ -941,7 +954,8 @@
       "last_failure": null,
       "active": true,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "ReliefWeb API wired (reliefweb). Registry entry kept; avoid duplicate counting."
     },
     {
       "source_id": "schema_jsonld",
@@ -968,9 +982,10 @@
       "pagination": "sitemap",
       "last_successful_collection": null,
       "last_failure": null,
-      "active": true,
+      "active": false,
       "verified": false,
-      "reliability_score": 0.0
+      "reliability_score": 0.0,
+      "notes": "Registered only. Crawler not wired into fetch_sources production path; requires careful robots/ToS review per domain."
     },
     {
       "source_id": "usajobs",

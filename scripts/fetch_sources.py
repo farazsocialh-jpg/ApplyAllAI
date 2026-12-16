@@ -9,7 +9,7 @@ import os
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -192,21 +192,31 @@ def normalize_record(rec: Dict[str, Any], source: str) -> Dict[str, Any]:
     location = clean_text(rec.get("location") or rec.get("location_name") or "")
     remote = to_bool(rec.get("remote") if rec.get("remote") is not None else rec.get("is_remote"))
     raw_country = rec.get("country") or rec.get("country_iso") or rec.get("country_code") or rec.get("location_country")
+    country = resolve_country(raw_country, location, remote, apply_url, rec.get("country_hint"))
+    source_job_id = str(rec.get("source_job_id") or rec.get("job_id") or rec.get("id") or job_id)
     return {
         "job_id": str(job_id),
+        "source_job_id": source_job_id,
         "title": title,
         "company": clean_company(rec.get("company") or rec.get("company_name") or rec.get("employer") or "", apply_url),
-        "country": resolve_country(raw_country, location, remote, apply_url, rec.get("country_hint")),
+        "country": country,
+        "country_code": country,
         "category": rec.get("category") or rec.get("job_category") or "",
         "location": location,
         "remote": remote,
+        "work_mode": "remote" if remote else (rec.get("work_mode") or "unknown"),
         "description_text": rec.get("description") or rec.get("description_text") or rec.get("descriptionPlain") or "",
         "salary_min": to_float(rec.get("salary_min")),
         "salary_max": to_float(rec.get("salary_max")),
         "posted_at": normalize_date(rec.get("posted_at") or rec.get("date") or rec.get("published_at") or rec.get("created_at") or rec.get("releasedDate")),
         "closing_date": normalize_date(rec.get("closing_date") or rec.get("application_deadline") or rec.get("deadline")),
         "apply_url": apply_url,
+        "source_url": apply_url,
         "source": source,
+        "source_id": source,
+        "collected_at": datetime.now(timezone.utc).isoformat(),
+        "visa_sponsorship_status": "unknown",
+        "work_authorization_evidence": [],
     }
 
 

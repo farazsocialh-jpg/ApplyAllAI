@@ -38,9 +38,13 @@ concurrency:
   group: sync-jobs-hf
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   fetch:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 8
@@ -143,6 +147,7 @@ jobs:
     needs: fetch
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -173,3 +178,17 @@ jobs:
             fetched_artifacts/manifest.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Publish summary
+        if: always()
+        run: |
+          echo "## Sync Jobs Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Region input: ${{ inputs.region || 'all' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Country input: ${{ inputs.country || '' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Source input: ${{ inputs.source || 'all' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dry run: ${{ inputs.dry_run || 'false' }}" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f sync_manifest.json ]; then
+            echo "- Manifest: present" >> "$GITHUB_STEP_SUMMARY"
+            python -c "import json; m=json.load(open('sync_manifest.json')); print(f\"- Total active jobs: {m.get('total_active_jobs')}\"); print(f\"- Partitions: {m.get('partitions')}\"); print(f\"- Countries in manifest: {len((m.get('country_counts') or {}))}\")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Manifest: not generated" >> "$GITHUB_STEP_SUMMARY"
+          fi
