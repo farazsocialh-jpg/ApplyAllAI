@@ -52,26 +52,59 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           TRIGGERING_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
+          set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_run" ]; then
             echo "run_id=$TRIGGERING_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "Using triggering normalize run: $TRIGGERING_RUN_ID"
             exit 0
           fi
           if [ -n "$NORMALIZE_RUN_ID" ]; then
             echo "run_id=$NORMALIZE_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo "Using requested normalize run: $NORMALIZE_RUN_ID"
             exit 0
           fi
           run_id=$(gh run list --workflow "03 - Normalize Jobs" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Auto-picked latest successful normalize run: ${run_id:-<none>}"
 
       - name: Download normalized jobs artifact
-        if: ${{ steps.run_id.outputs.run_id != '' }}
-        uses: actions/download-artifact@v4
-        with:
-          name: normalized-jobs
-          run-id: ${{ steps.run_id.outputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: _input/
-        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ steps.run_id.outputs.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p _input
+          download() {
+            local rid="$1"
+            [ -n "$rid" ] || return 1
+            echo "Trying normalized-jobs artifact from run $rid..."
+            rm -rf _input/*
+            if gh run download "$rid" -n normalized-jobs -D _input/; then
+              echo "Downloaded normalized-jobs artifact from run $rid"
+              return 0
+            fi
+            return 1
+          }
+
+          if download "$RUN_ID"; then
+            exit 0
+          fi
+
+          echo "Artifact not found for run '${RUN_ID:-<none>}'." >&2
+          # For manual runs, fall back to latest successful normalize run.
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            latest=$(gh run list --workflow "03 - Normalize Jobs" --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$latest" ] && [ "$latest" != "${RUN_ID:-}" ]; then
+              echo "Falling back to latest successful normalize run: $latest" >&2
+              if download "$latest"; then
+                exit 0
+              fi
+            fi
+          fi
+
+          echo "No normalized-jobs artifact could be downloaded." >&2
+          exit 1
 
       - name: Resolve input path
         id: input
