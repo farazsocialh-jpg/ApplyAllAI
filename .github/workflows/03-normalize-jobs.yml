@@ -15,7 +15,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: normalize-jobs
@@ -33,14 +33,9 @@ jobs:
       - name: Normalize jobs
         run: |
           python scripts/fetch_sources.py --region global_snapshot --output "${{ inputs.output_path }}"
-      - name: Commit normalized jobs
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "${{ inputs.output_path }}"
-          if git diff --cached --quiet; then
-            echo "No changes."
-          else
-            git commit -m "chore: refresh normalized jobs"
-            git push
-          fi
+      - name: Upload normalized jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: normalized-jobs
+          path: ${{ inputs.output_path }}
+          retention-days: 7
