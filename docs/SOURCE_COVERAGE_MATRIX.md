@@ -1,33 +1,37 @@
 # Source Coverage Matrix
 
-This matrix reflects the repository's **current implemented and configured** coverage after Phase 1 hardening. It does not claim live job counts without execution evidence.
+This matrix reflects the repository's current implemented and configured coverage after the global market enrichment work. It does not claim live job counts without execution evidence.
 
 ## Status legend
-- **active/implemented**: adapter/fetch path exists in code and is wired.
-- **registered/configured**: present in registry/config but not wired as a dedicated active fetch adapter in `scripts/fetch_sources.py` (or access/terms not verified).
-- **search_only/manual_only/blocked**: not integrated for automated ingestion.
 
-## Priority markets
+- **active/verified**: adapter runs and returned records in live validation.
+- **active/unverified**: adapter runs but credentials or network access are missing.
+- **empty_valid**: adapter runs and returns zero jobs legitimately.
+- **blocked**: adapter exists but external access failed in live validation.
+- **registered only**: present in registry/config but not wired as an active fetch adapter.
 
-| Market | Country/Scope | Existing wired sources | Configured/registered sources | Gap / next safe step |
+## Market coverage
+
+| Market | Country/Scope | Verified live sources | Blocked or limited sources | Gap / next safe step |
 |---|---|---|---|---|
-| Pakistan | PK | Global ATS boards (verified/discovered), Remotive/RemoteOK/WWR/Himalayas/Jobicy/WorkingNomads/TheMuse via global feeds, JobSpy (Indeed/LinkedIn) regional run | Rozee.pk, Mustakbil (registry only) | Verify public/ToS-compliant access before adding adapters; improve PK location normalization and employer ATS discovery. |
-| India | IN | Global ATS, JobSpy (Naukri/Indeed/LinkedIn), global remote feeds | Naukri portal registry entry (portal adapter not wired; JobSpy uses Naukri board) | Avoid duplicate Naukri adapter; only add direct API/feed if legally/technically verified. |
-| GCC | AE,SA,QA,KW,BH,OM (+MENA region) | JobSpy (Bayt/Indeed/LinkedIn where mapped), ReliefWeb, global ATS/remote feeds | Bayt registry entry (JobSpy board used) | Add country-specific official portals only after access/ToS verification; keep country-level mappings explicit. |
-| Europe | UK/IE/DE/FR/NL/BE/CH/AT/Nordics/PL/CZ/RO/GR/HU/ES/IT/PT | Arbeitnow, JobSpy (where enabled), Arbeitsagentur (DE), JobTech (SE), EURES via Stapply snapshot, global ATS/remote feeds | Bundesagentur/France Travail/Reed registry entries (direct API adapters not all wired; Arbeitsagentur wired) | Do not duplicate Stapply/EURES; add direct national APIs only when they provide incremental freshness/fields and access is confirmed. |
-| Canada | CA | Global ATS/remote feeds, JobSpy mapping available; Stapply snapshot may include CA jobs | No dedicated Job Bank adapter wired | Confirm Job Bank coverage in Stapply before adding direct integration; add only if incremental and permitted. |
-| United States | US | USAJOBS API (wired; runs when US region/feed selected or americas region), global ATS/remote feeds, Stapply snapshot | USAJOBS source configured in registry | USAJOBS requires `USAJOBS_API_KEY` + `USAJOBS_USER_AGENT`; JobSpy remains skipped for US by config. Actual record counts not verified in this environment (no live credentials/run). |
+| Pakistan | PK | Mustakbil RSS (500) | Rozee.pk no public API | Keep Mustakbil; do not scrape Rozee |
+| India | IN | Global feeds and JobSpy path | Naukri portal no public API; NCS needs partner approval | Use JobSpy where configured; no direct portal scraper |
+| GCC | AE,SA,QA,KW,BH,OM | Global feeds, ReliefWeb if appname set | Bayt portal no public API | Set `RELIEFWEB_APPNAME`; no Bayt scraper |
+| Europe | DE,SE,NO and others | Arbeitnow (300), JobTech (100), GetOnBrd (321) | Arbeitsagentur 403; NAV empty_valid | Fix Arbeitsagentur origin/API key; keep NAV filter |
+| Canada | CA | Canada Job Bank (25 bounded) | Job Bank is monthly open data; no direct job URL | Use Job Bank search URL as apply URL |
+| United States | US | Global feeds and ATS boards | USAJOBS blocked without credentials | Set `USAJOBS_API_KEY` and `USAJOBS_USER_AGENT` |
+| Global remote | GLOBAL_REMOTE | Remotive, RemoteOK, WeWorkRemotely, Himalayas, Jobicy | WorkingNomads 404, TheMuse 403 | Update endpoints or disable |
+| Employer ATS | Global | Greenhouse (25), Ashby (7) | Verified-board policy fail-closed | 2369 verified boards, generated 2026-12-15 |
 
-## Global/remote sources (wired)
-- Stapply parquet snapshot (`stapply_parquet`) - global snapshot layer.
-- ATS: Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Workday, Personio, Recruitee, BambooHR.
-- Public feeds: Remotive, Arbeitnow, RemoteOK, WeWorkRemotely RSS, GetOnBrd, ReliefWeb.
-- National/global APIs wired: Arbeitsagentur (DE), JobTech (SE), MyCareersFuture (SG), Himalayas, Jobicy, Working Nomads, The Muse.
-- Disabled by zero-paid policy: Jooble, Adzuna, Reed API adapters (kept as explicit disabled stubs).
+## Global snapshot
 
-## Registry-only / not yet safely wired
-Rozee.pk, Mustakbil, Bdjobs, Naukri portal, Bayt portal, SEEK, Hello Work, Work24, France Travail, Reed portal, PhilJobNet, schema_jsonld crawler. These remain registered/configured but are not claimed as active ingestion adapters.
+- Stapply parquet snapshot: 9,205,626 total rows; deterministic six-chunk sharding; 1,534,271 rows per chunk.
+- Stapply is the critical source in the health policy.
 
-## Dedup/provenance
-- Ingestion dedup uses deterministic keys (source+job id/URL hash in fetch normalization) and sync dedup/canonical merge in `scripts/sync_hf_jobs.py`.
-- Original `apply_url`/source URL retained by normalizers.
+## Disabled by policy
+
+Jooble, Adzuna, and Reed adapters return `DISABLED` and are not used. No paid API or aggregator is used.
+
+## Provenance
+
+Every normalized record includes `source_id`, `source_name`, `source_url`, `source_job_id`, `first_seen_at`, `last_seen_at`, `ingested_at`, `country_code`, `career_family`, `content_hash`, and `deduplication_key`. Sync writes these columns to parquet.

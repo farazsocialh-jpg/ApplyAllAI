@@ -3,10 +3,14 @@
 
 import argparse
 import asyncio
+import contextvars
 import csv
+import hashlib
+import io
 import json
 import os
 import re
+import sys
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, date, timezone
@@ -14,15 +18,40 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import httpx
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, quote_plus, urlencode, urlparse, urlunparse
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import career_taxonomy  # noqa: E402
+import source_runtime  # noqa: E402
+from source_runtime import (  # noqa: E402
+    BLOCKED_EXTERNAL,
+    DISABLED,
+    EMPTY_VALID,
+    FAILED,
+    SKIPPED_CONFIGURATION,
+    SKIPPED_RATE_LIMIT,
+    SUCCESS,
+    SUCCESS_WITH_WARNINGS,
+    SourceRun,
+    request_with_retry,
+)
+
 REGIONS_PATH = ROOT / "data" / "regions.json"
 SLUGS_PATH = ROOT / "data" / "company_slugs.json"
 DISCOVERED_PATH = ROOT / "data" / "discovered_boards.json"
 VERIFIED_BOARDS_PATH = ROOT / "data" / "verified_boards.json"
+COUNTRY_REGISTRY_PATH = ROOT / "data" / "country_registry.json"
+STAPPLY_URL = "https://storage.stapply.ai/jobs/v1/all.parquet"
 
 ATS_CONCURRENCY = 20
+SUPPORTED_ATS_TYPES = {
+    "greenhouse", "lever", "ashby", "smartrecruiters", "workable",
+    "workday", "personio", "recruitee", "bamboohr",
+}
+VERIFICATION_MAX_AGE_DAYS = int(os.environ.get("VERIFICATION_MAX_AGE_DAYS", "14"))
+CURRENT_SOURCE_RUN: contextvars.ContextVar = contextvars.ContextVar("current_source_run", default=None)
 
 COUNTRY_NAME_TO_ISO = {
     "united states": "US", "usa": "US", "u.s.": "US", "united kingdom": "GB", "uk": "GB",
@@ -180,41 +209,80 @@ def resolve_country(raw_country: Any, location: str, remote: bool, apply_url: st
     return cc
 
 
+def normalize_job_id(value: Any) -> str:
+    """Normalize an upstream job identifier without inventing one."""
+    if value is None:
+        return ""
+    return re.sub(r"\s+", "", str(value).strip())
+
+
+def compute_content_hash(company: str, title: str, country: str, location: str, description: str) -> str:
+    payload = "|".join(
+        [
+            re.sub(r"\s+", " ", (company or "").strip().lower()),
+            re.sub(r"\s+", " ", (title or "").strip().lower()),
+            (country or "").strip().upper(),
+            re.sub(r"\s+", " ", (location or "").strip().lower()),
+            re.sub(r"\s+", " ", (description or "").strip().lower())[:2000],
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def compute_dedup_key(source: str, source_job_id: str, apply_url: str, content_hash: str) -> str:
+    if source_job_id:
+        return hashlib.sha256(f"{source}:{source_job_id}".encode("utf-8")).hexdigest()[:32]
+    if apply_url:
+        return hashlib.sha256(apply_url.encode("utf-8")).hexdigest()[:32]
+    return content_hash[:32]
+
+
 def normalize_record(rec: Dict[str, Any], source: str) -> Dict[str, Any]:
     apply_url = clean_apply_url(
         rec.get("apply_url") or rec.get("url") or rec.get("absolute_url") or rec.get("hostedUrl") or rec.get("jobUrl") or ""
     )
     title = clean_text(rec.get("title") or rec.get("job_title") or "")
-    job_id = rec.get("job_id") or rec.get("id") or rec.get("global_id") or rec.get("uuid")
-    if not job_id:
-        import hashlib
-        job_id = hashlib.md5(f"{apply_url}|{title}".encode()).hexdigest()
+    raw_job_id = normalize_job_id(rec.get("job_id") or rec.get("id") or rec.get("global_id") or rec.get("uuid"))
+    job_id = raw_job_id or hashlib.md5(f"{apply_url}|{title}".encode()).hexdigest()
     location = clean_text(rec.get("location") or rec.get("location_name") or "")
     remote = to_bool(rec.get("remote") if rec.get("remote") is not None else rec.get("is_remote"))
     raw_country = rec.get("country") or rec.get("country_iso") or rec.get("country_code") or rec.get("location_country")
     country = resolve_country(raw_country, location, remote, apply_url, rec.get("country_hint"))
-    source_job_id = str(rec.get("source_job_id") or rec.get("job_id") or rec.get("id") or job_id)
+    source_job_id = str(rec.get("source_job_id") or raw_job_id or job_id)
+    company = clean_company(rec.get("company") or rec.get("company_name") or rec.get("employer") or "", apply_url)
+    description = rec.get("description") or rec.get("description_text") or rec.get("descriptionPlain") or ""
+    now = datetime.now(timezone.utc).isoformat()
+    content_hash = compute_content_hash(company, title, country, location, str(description))
+    first_seen = rec.get("first_seen_at") or normalize_date(rec.get("posted_at") or rec.get("date") or rec.get("published_at")) or now
     return {
         "job_id": str(job_id),
         "source_job_id": source_job_id,
         "title": title,
-        "company": clean_company(rec.get("company") or rec.get("company_name") or rec.get("employer") or "", apply_url),
+        "company": company,
         "country": country,
         "country_code": country,
         "category": rec.get("category") or rec.get("job_category") or "",
+        "career_family": rec.get("career_family") or "",
         "location": location,
         "remote": remote,
         "work_mode": "remote" if remote else (rec.get("work_mode") or "unknown"),
-        "description_text": rec.get("description") or rec.get("description_text") or rec.get("descriptionPlain") or "",
+        "description_text": description,
         "salary_min": to_float(rec.get("salary_min")),
         "salary_max": to_float(rec.get("salary_max")),
+        "salary_currency": rec.get("salary_currency") or rec.get("currency"),
         "posted_at": normalize_date(rec.get("posted_at") or rec.get("date") or rec.get("published_at") or rec.get("created_at") or rec.get("releasedDate")),
         "closing_date": normalize_date(rec.get("closing_date") or rec.get("application_deadline") or rec.get("deadline")),
         "apply_url": apply_url,
         "source_url": apply_url,
         "source": source,
         "source_id": source,
-        "collected_at": datetime.now(timezone.utc).isoformat(),
+        "source_name": rec.get("source_name") or source,
+        "first_seen_at": first_seen,
+        "last_seen_at": now,
+        "ingested_at": now,
+        "collected_at": now,
+        "content_hash": content_hash,
+        "deduplication_key": compute_dedup_key(source, source_job_id, apply_url, content_hash),
         "visa_sponsorship_status": "unknown",
         "work_authorization_evidence": [],
     }
@@ -234,19 +302,183 @@ def _extract_slug_entries(values):
     return entries
 
 
-def load_slugs():
-    """Merge curated, verified, and discovered board slugs.
+SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+WORKDAY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\|wd\d+\|[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
-    Priority/order:
-    1) Curated seeds from ``company_slugs.json`` (backward compatible).
-    2) Verified boards from ``verified_boards.json`` (only ``verified:true`` or
-       schema-valid verified entries). These are safe, endpoint-checked slugs.
-    3) Discovered candidates from ``discovered_boards.json`` as a fallback when
-       no verified boards file/list is available.
+_LAST_SLUG_LOAD_INFO: dict[str, Any] = {}
 
-    Returns ``{ats: [(slug, country_hint), ...]}`` so ATS fetchers can pass
-    country_hint into normalize_record.
+
+def validate_ats(ats: Any) -> bool:
+    return str(ats or "").strip().lower() in SUPPORTED_ATS_TYPES
+
+
+def validate_slug(ats: str, slug: Any) -> bool:
+    value = str(slug or "").strip()
+    if not value:
+        return False
+    if ats == "workday":
+        return bool(WORKDAY_RE.match(value))
+    return bool(SLUG_RE.match(value))
+
+
+def _parse_iso_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return datetime.fromisoformat(s).replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def evaluate_verification_file(
+    path: Path | str | None = None,
+    *,
+    now: datetime | None = None,
+    max_age_days: int | None = None,
+) -> dict[str, Any]:
+    """Classify ``verified_boards.json`` into an explicit verification state.
+
+    States: MISSING, INVALID_JSON, INVALID_SCHEMA, STALE, VALID_EMPTY,
+    VALID_POPULATED.  Only VALID_POPULATED produces approved boards.
     """
+    target = Path(path) if path else VERIFIED_BOARDS_PATH
+    max_age = VERIFICATION_MAX_AGE_DAYS if max_age_days is None else max_age_days
+    current = now or datetime.now(timezone.utc)
+    info: dict[str, Any] = {
+        "path": str(target),
+        "status": "MISSING",
+        "approved": [],
+        "rejected": [],
+        "raw_count": 0,
+        "approved_count": 0,
+        "rejected_count": 0,
+        "reference_timestamp": None,
+        "age_days": None,
+        "message": "",
+    }
+    if not target.exists():
+        info["message"] = "verification file does not exist"
+        return info
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+        info["status"] = "INVALID_JSON"
+        info["message"] = f"verification file cannot be parsed: {exc}"
+        return info
+    except Exception as exc:  # unreadable file
+        info["status"] = "INVALID_SCHEMA"
+        info["message"] = f"verification file cannot be read: {exc}"
+        return info
+
+    generated_raw = None
+    if isinstance(raw, dict):
+        boards = raw.get("boards")
+        generated_raw = raw.get("generated") or raw.get("generated_at")
+    elif isinstance(raw, list):
+        boards = raw
+    else:
+        boards = None
+    if not isinstance(boards, list):
+        info["status"] = "INVALID_SCHEMA"
+        info["message"] = "verification file has no valid 'boards' list"
+        return info
+    info["raw_count"] = len(boards)
+
+    approved: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    latest_verified: datetime | None = None
+    for index, item in enumerate(boards):
+        if isinstance(item, str):
+            item = {"ats": item.split(":", 1)[0] if ":" in item else "", "slug": item.split(":", 1)[1] if ":" in item else ""}
+        if not isinstance(item, dict):
+            rejected.append({"index": index, "reason": "malformed_entry"})
+            continue
+        ats = str(item.get("ats") or "").strip().lower()
+        slug = str(item.get("slug") or "").strip()
+        if not ats or not slug:
+            rejected.append({"index": index, "ats": ats, "slug": slug, "reason": "missing_required_field"})
+            continue
+        if not validate_ats(ats):
+            rejected.append({"index": index, "ats": ats, "slug": slug, "reason": "unsupported_ats"})
+            continue
+        if not validate_slug(ats, slug):
+            rejected.append({"index": index, "ats": ats, "slug": slug, "reason": "malformed_slug"})
+            continue
+        if item.get("verified") is False:
+            rejected.append({"index": index, "ats": ats, "slug": slug, "reason": "marked_unverified"})
+            continue
+        verified_at = item.get("verified_at") or item.get("last_verified_at")
+        evidence = bool(item.get("verified") is True or verified_at or item.get("url"))
+        if not evidence:
+            rejected.append({"index": index, "ats": ats, "slug": slug, "reason": "no_verification_evidence"})
+            continue
+        key = (ats, slug.lower())
+        if key in seen:
+            rejected.append({"index": index, "ats": ats, "slug": slug, "reason": "duplicate_slug"})
+            continue
+        seen.add(key)
+        dt = _parse_iso_datetime(verified_at)
+        if dt and (latest_verified is None or dt > latest_verified):
+            latest_verified = dt
+        approved.append({"ats": ats, "slug": slug, "country_hint": item.get("country_hint")})
+
+    reference = _parse_iso_datetime(generated_raw) or latest_verified
+    info["approved"] = approved
+    info["rejected"] = rejected
+    info["approved_count"] = len(approved)
+    info["rejected_count"] = len(rejected)
+    if reference is None:
+        info["status"] = "STALE"
+        info["message"] = "verification file has no valid timestamp"
+        return info
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    age_days = (current - reference).total_seconds() / 86400.0
+    info["reference_timestamp"] = reference.isoformat()
+    info["age_days"] = round(age_days, 2)
+    if age_days > max_age:
+        info["status"] = "STALE"
+        info["message"] = f"verification file is stale ({age_days:.1f} days old, max {max_age})"
+        return info
+    if not boards:
+        info["status"] = "VALID_EMPTY"
+        info["message"] = "verification file is valid and approves zero boards"
+        return info
+    if not approved:
+        info["status"] = "INVALID_SCHEMA"
+        info["message"] = "verification file contains no valid approved boards"
+        return info
+    info["status"] = "VALID_POPULATED"
+    info["message"] = f"verification file is valid with {len(approved)} approved boards"
+    return info
+
+
+def load_slugs():
+    """Return production board slugs with fail-closed verification handling.
+
+    Approved boards come only from a valid, fresh ``verified_boards.json``
+    (plus curated seeds in ``company_slugs.json`` when verification is
+    VALID_POPULATED).  The other verification states never silently become a
+    production board list:
+
+    * MISSING / INVALID_JSON / INVALID_SCHEMA / STALE -> fail closed (zero
+      boards) unless ``APPLYALLAI_ALLOW_DISCOVERED_FALLBACK=1`` explicitly
+      enables the controlled fallback to discovered candidates.
+    * VALID_EMPTY -> zero production boards, always.  Discovered candidates are
+      never used as a replacement for a valid empty approval list.
+    * VALID_POPULATED -> curated seeds + verified approved boards.
+
+    Returns ``{ats: [(slug, country_hint), ...]}``.
+    """
+    global _LAST_SLUG_LOAD_INFO
+
     def _add_entries(target, ats, entries, stats):
         if not isinstance(entries, list):
             return
@@ -254,157 +486,374 @@ def load_slugs():
         seen = {item[0].lower() for item in bucket if isinstance(item, tuple) and item}
         for value in entries:
             hint = None
-            slug = None
+            slug_value = None
             if isinstance(value, dict):
-                slug = value.get("slug")
+                slug_value = value.get("slug")
                 hint = value.get("country_hint")
             elif isinstance(value, str):
-                slug = value
-            slug = str(slug or "").strip()
-            if not slug:
+                slug_value = value
+            slug_value = str(slug_value or "").strip()
+            if not slug_value or not validate_ats(ats) or not validate_slug(ats, slug_value):
                 stats["skipped_invalid"] += 1
                 continue
-            key = slug.lower()
+            key = slug_value.lower()
             if key in seen:
                 stats["skipped_duplicate"] += 1
                 continue
-            bucket.append((slug, hint))
+            bucket.append((slug_value, hint))
             seen.add(key)
             stats["accepted"] += 1
 
-    try:
-        merged = json.loads(SLUGS_PATH.read_text(encoding="utf-8"))
-    except Exception as exc:
-        print(f"[slugs] unable to read {SLUGS_PATH}: {exc}")
-        merged = {}
-    if not isinstance(merged, dict):
-        merged = {}
+    verification = evaluate_verification_file()
+    verified_status = verification["status"]
+    fallback_env = str(os.environ.get("APPLYALLAI_ALLOW_DISCOVERED_FALLBACK", "")).strip().lower()
+    fallback_allowed = fallback_env in ("1", "true", "yes")
 
-    normalised = {}
+    normalised: dict[str, list] = {}
     seed_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0}
-    for ats, values in merged.items():
-        normalised.setdefault(ats, [])
-        _add_entries(normalised, str(ats), values if isinstance(values, list) else [], seed_stats)
+    discovered_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0}
+    approved_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0}
 
-    verified_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0, "skipped_unverified": 0}
-    verified_loaded = False
-    verified_boards = []
-    try:
-        verified = json.loads(VERIFIED_BOARDS_PATH.read_text(encoding="utf-8"))
-        verified_loaded = True
-    except FileNotFoundError:
-        verified = None
-    except Exception as exc:
-        print(f"[slugs] unable to read {VERIFIED_BOARDS_PATH}: {exc}")
-        verified = None
-
-    if isinstance(verified, dict):
-        verified_boards = verified.get("boards", [])
-    elif isinstance(verified, list):
-        verified_boards = verified
-
-    if verified_loaded and isinstance(verified_boards, list) and verified_boards:
-        for item in verified_boards:
-            if not isinstance(item, dict):
-                verified_stats["skipped_invalid"] += 1
-                continue
-            ats = str(item.get("ats") or "").strip()
-            slug = str(item.get("slug") or "").strip()
-            if not ats or not slug:
-                verified_stats["skipped_invalid"] += 1
-                continue
-            # Accept explicit verified=true, or schema entries produced by verify_boards.py
-            # which are already endpoint-verified and may omit the boolean flag.
-            verified_flag = item.get("verified")
-            has_verification_evidence = bool(item.get("verified_at") or item.get("url"))
-            if verified_flag is False or (verified_flag is not True and not has_verification_evidence):
-                verified_stats["skipped_unverified"] += 1
-                continue
-            _add_entries(normalised, ats, [{"slug": slug, "country_hint": item.get("country_hint")}], verified_stats)
+    used_discovered_fallback = False
+    if verified_status == "VALID_POPULATED":
+        try:
+            merged = json.loads(SLUGS_PATH.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(f"[slugs] unable to read {SLUGS_PATH}: {exc}")
+            merged = {}
+        if isinstance(merged, dict):
+            for ats, values in merged.items():
+                if validate_ats(ats):
+                    _add_entries(normalised, str(ats).lower(), values if isinstance(values, list) else [], seed_stats)
+                else:
+                    print(f"[slugs] WARNING: skipping unsupported ATS type in curated seeds: {ats}")
+        for entry in verification["approved"]:
+            _add_entries(
+                normalised,
+                entry["ats"],
+                [{"slug": entry["slug"], "country_hint": entry.get("country_hint")}],
+                approved_stats,
+            )
         print(
             "[slugs] verified boards loaded: "
-            f"accepted={verified_stats['accepted']} duplicates={verified_stats['skipped_duplicate']} "
-            f"invalid={verified_stats['skipped_invalid']} unverified={verified_stats['skipped_unverified']}"
+            f"status={verified_status} approved={approved_stats['accepted']} duplicates={approved_stats['skipped_duplicate']} "
+            f"invalid={approved_stats['skipped_invalid'] + verification['rejected_count']} "
+            f"curated={seed_stats['accepted']}"
+        )
+    elif verified_status == "VALID_EMPTY":
+        print(
+            "[slugs] WARNING: verification file is valid but approves zero boards; "
+            "production fetching will use zero ATS boards (discovered fallback refused)"
         )
     else:
-        # Backward-compatible fallback: only use discovered candidates when no verified
-        # board list is available. This avoids letting unverified candidates bypass the
-        # verification gate in normal operation.
-        try:
-            discovered = json.loads(DISCOVERED_PATH.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            discovered = {}
-        except Exception as exc:
-            print(f"[slugs] unable to read {DISCOVERED_PATH}: {exc}")
-            discovered = {}
+        print(f"[slugs] WARNING: verification file is {verified_status}: {verification['message']}")
+        if fallback_allowed and verified_status in ("MISSING", "INVALID_JSON", "INVALID_SCHEMA", "STALE"):
+            used_discovered_fallback = True
+            try:
+                discovered = json.loads(DISCOVERED_PATH.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                discovered = {}
+            except Exception as exc:
+                print(f"[slugs] unable to read {DISCOVERED_PATH}: {exc}")
+                discovered = {}
+            if isinstance(discovered, dict):
+                for ats, values in discovered.items():
+                    if validate_ats(ats):
+                        _add_entries(normalised, str(ats).lower(), values if isinstance(values, list) else [], discovered_stats)
+            print(
+                "[slugs] controlled fallback enabled by APPLYALLAI_ALLOW_DISCOVERED_FALLBACK: "
+                f"discovered accepted={discovered_stats['accepted']}"
+            )
+        else:
+            print("[slugs] fail closed: production ATS fetching will use zero boards")
 
-        discovered_stats = {"accepted": 0, "skipped_duplicate": 0, "skipped_invalid": 0}
-        if isinstance(discovered, dict):
-            for ats, values in discovered.items():
-                _add_entries(normalised, str(ats), values if isinstance(values, list) else [], discovered_stats)
-        if verified_loaded:
-            print("[slugs] verified boards file present but no usable entries; fell back to discovered boards")
-        print(
-            "[slugs] discovered boards loaded: "
-            f"accepted={discovered_stats['accepted']} duplicates={discovered_stats['skipped_duplicate']} invalid={discovered_stats['skipped_invalid']}"
-        )
-
+    _LAST_SLUG_LOAD_INFO = {
+        "verification_status": verified_status,
+        "verification_message": verification["message"],
+        "approved_count": verification["approved_count"],
+        "rejected_count": verification["rejected_count"],
+        "rejected_sample": verification["rejected"][:20],
+        "curated_accepted": seed_stats["accepted"],
+        "used_discovered_fallback": used_discovered_fallback,
+        "discovered_fallback_allowed": fallback_allowed,
+        "total_slugs": sum(len(v) for v in normalised.values()),
+        "reference_timestamp": verification.get("reference_timestamp"),
+        "age_days": verification.get("age_days"),
+    }
     total = sum(len(v) for v in normalised.values())
-    print(f"[slugs] total merged slugs: {total} across {len(normalised)} ATS types")
+    print(f"[slugs] total production slugs: {total} across {len(normalised)} ATS types")
     return normalised
 
 
+def get_last_slug_info() -> dict[str, Any]:
+    return dict(_LAST_SLUG_LOAD_INFO)
+
+
+# ---------- Structured source helper ----------
+def _finish_source(
+    source_id: str,
+    category: str,
+    records: List[Dict[str, Any]],
+    *,
+    error: Any = None,
+    http_status: int | None = None,
+    country: str | None = None,
+    region: str | None = None,
+    discovered: int | None = None,
+    rejected: int = 0,
+    skipped: int = 0,
+    warnings: List[str] | None = None,
+    status: str | None = None,
+    message: str | None = None,
+) -> List[Dict[str, Any]]:
+    """Record one structured source execution and return its records."""
+    run = SourceRun(source_id, category=category, country=country, region=region)
+    for w in warnings or []:
+        run.warning(w)
+    if rejected:
+        run.reject(rejected)
+    if skipped:
+        run.skip(skipped)
+    if http_status is not None:
+        run.http(http_status)
+    if status is not None:
+        run._status = status
+        if message:
+            run._error_message = message
+    if error is not None:
+        if isinstance(error, BaseException):
+            run.fail(error, http_status=http_status)
+        else:
+            run.fail(str(error))
+    return run.finish(records, discovered=discovered)
+
+
+def _http_status_from_exception(exc: BaseException) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return status
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if isinstance(status, int):
+        return status
+    match = re.search(r"HTTP[^0-9]{0,30}(\d{3})", str(exc))
+    if match:
+        return int(match.group(1))
+    return None
+
+
 # ---------- Stapply ----------
-def fetch_stapply(region_countries=None, chunk=0, chunks=1, lookback_days=3):
-    out = []
+STAPPLY_COLUMNS = [
+    "global_id", "title", "company", "location", "country_iso", "is_remote",
+    "salary_min", "salary_max", "description", "posted_at",
+    "application_deadline", "apply_url", "url",
+]
+
+
+def build_stapply_query(
+    *,
+    chunks: int = 1,
+    chunk: int = 0,
+    country_codes: List[str] | None = None,
+    lookback_days: int = 3,
+    available_columns: List[str] | None = None,
+    source_url: str = STAPPLY_URL,
+) -> tuple[str, list[Any]]:
+    """Build a DuckDB-safe, deterministic Stapply sharding query.
+
+    DuckDB does not allow window functions in a WHERE clause.  Sharding is done
+    in a CTE with ``ROW_NUMBER() OVER (ORDER BY ...)`` and filtered in the
+    outer query.  Ordering by the stable job key makes chunks deterministic,
+    mutually exclusive and complete for a given snapshot.
+    """
+    chunks = int(chunks or 1)
+    chunk = int(chunk or 0)
+    if chunks < 1:
+        raise ValueError("chunks must be >= 1")
+    if chunk < 0 or chunk >= chunks:
+        raise ValueError(f"chunk {chunk} is out of range for chunks={chunks}")
+    cols = list(available_columns) if available_columns is not None else list(STAPPLY_COLUMNS)
+    present = set(cols)
+    select_parts = []
+    for col in STAPPLY_COLUMNS:
+        if col in present:
+            select_parts.append(f'"{col}"')
+        else:
+            select_parts.append(f'CAST(NULL AS VARCHAR) AS "{col}"')
+    base = f"SELECT {', '.join(select_parts)} FROM read_parquet('{source_url}') "
+    conditions: list[str] = []
+    params: list[Any] = []
+    if country_codes:
+        placeholders = ",".join(["?"] * len(country_codes))
+        conditions.append(f"upper(country_iso) IN ({placeholders})")
+        params.extend([str(c).upper() for c in country_codes])
+    if lookback_days and lookback_days > 0:
+        conditions.append(f"CAST(posted_at AS DATE) >= CURRENT_DATE - INTERVAL '{int(lookback_days)} days'")
+    if conditions:
+        base += " WHERE " + " AND ".join(conditions)
+    if chunks > 1:
+        query = (
+            "WITH _filtered AS (" + base + "), "
+            "_numbered AS (SELECT *, ROW_NUMBER() OVER ("
+            "ORDER BY COALESCE(CAST(global_id AS VARCHAR), ''), "
+            "COALESCE(CAST(apply_url AS VARCHAR), ''), COALESCE(CAST(url AS VARCHAR), ''), "
+            "COALESCE(CAST(title AS VARCHAR), ''), COALESCE(CAST(company AS VARCHAR), '')"
+            ") - 1 AS _rn FROM _filtered) "
+            "SELECT * EXCLUDE (_rn) FROM _numbered WHERE _rn % ? = ?"
+        )
+        params = params + [chunks, chunk]
+    else:
+        query = base
+    return query, params
+
+
+def _shard_stapply_rows(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    seen: set[str] = set()
+    out: List[Dict[str, Any]] = []
+    for rec in records:
+        key = rec.get("deduplication_key") or rec.get("job_id")
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rec)
+    return out
+
+
+def fetch_stapply(region_countries=None, chunk=0, chunks=1, lookback_days=3, country_filter=None):
+    """Fetch the Stapply public parquet snapshot for one deterministic chunk."""
+    run = SourceRun(
+        "stapply",
+        category="global_snapshot_parquet",
+        country=country_filter,
+        region="global_snapshot",
+        metadata={"chunk": chunk, "chunks": chunks, "lookback_days": lookback_days},
+    )
     try:
         import duckdb
+        chunks = int(chunks or 1)
+        chunk = int(chunk or 0)
+        if chunks < 1 or chunk < 0 or chunk >= chunks:
+            run.fail(f"invalid chunk parameters chunk={chunk} chunks={chunks}")
+            return run.finish([], discovered=0)
         con = duckdb.connect()
         con.execute("INSTALL httpfs; LOAD httpfs;")
-        conditions = []
-        params = []
-        if region_countries:
-            placeholders = ",".join(["?"] * len(region_countries))
-            conditions.append(f"country_iso IN ({placeholders})")
-            params = list(region_countries)
-        if lookback_days and lookback_days > 0:
-            conditions.append(f"CAST(posted_at AS DATE) >= CURRENT_DATE - INTERVAL '{int(lookback_days)} days'")
-        where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
-        base = f"SELECT global_id, title, company, location, country_iso, is_remote, salary_min, salary_max, description, posted_at, application_deadline, apply_url, url FROM read_parquet('https://storage.stapply.ai/jobs/v1/all.parquet'){where}"
-        if chunks and chunks > 1:
-            query = f"SELECT * FROM ({base}) WHERE (row_number() OVER () - 1) % ? = ?"
-            params = params + [chunks, chunk]
-        else:
-            query = base
-        # stream via fetchmany to reduce memory
+        schema_rows = con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{STAPPLY_URL}')"
+        ).fetchall()
+        available = [str(row[0]) for row in schema_rows]
+        missing_core = [c for c in ("global_id", "title") if c not in available]
+        if not any(c in available for c in ("apply_url", "url")):
+            missing_core.append("apply_url|url")
+        if missing_core:
+            run.fail(f"schema change: missing required columns {missing_core}")
+            run._error_type = "schema_changed"
+            return run.finish([], discovered=0)
+        missing_optional = [c for c in STAPPLY_COLUMNS if c not in available]
+        if missing_optional:
+            run.warning(f"missing optional columns: {missing_optional}")
+        country_codes = [country_filter] if country_filter else list(region_countries or [])
+        query, params = build_stapply_query(
+            chunks=chunks,
+            chunk=chunk,
+            country_codes=country_codes or None,
+            lookback_days=lookback_days,
+            available_columns=available,
+            source_url=STAPPLY_URL,
+        )
         res = con.execute(query, params)
         cols = [d[0] for d in res.description]
+        out: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        discovered = accepted = rejected = duplicates = 0
         while True:
             rows = res.fetchmany(5000)
             if not rows:
                 break
-            for r in rows:
-                rec = dict(zip(cols, r))
-                if not rec.get("country_iso"):
-                    rec["country"] = "GLOBAL_REMOTE"
-                else:
-                    rec["country"] = rec.get("country_iso")
-                rec["remote"] = rec.get("is_remote")
-                rec["closing_date"] = rec.get("application_deadline")
-                rec["apply_url"] = rec.get("apply_url") or rec.get("url")
-                out.append(normalize_record(rec, "stapply"))
+            for row in rows:
+                discovered += 1
+                try:
+                    rec = dict(zip(cols, row))
+                    if not rec.get("title") or not str(rec.get("title")).strip():
+                        run.reject()
+                        rejected += 1
+                        continue
+                    if not rec.get("country_iso"):
+                        rec["country"] = "GLOBAL_REMOTE" if to_bool(rec.get("is_remote")) else None
+                    else:
+                        rec["country"] = rec.get("country_iso")
+                    rec["remote"] = rec.get("is_remote")
+                    rec["closing_date"] = rec.get("application_deadline")
+                    rec["apply_url"] = rec.get("apply_url") or rec.get("url")
+                    normalized = normalize_record(rec, "stapply")
+                    key = normalized.get("deduplication_key") or normalized.get("job_id")
+                    if key in seen:
+                        run.duplicate()
+                        duplicates += 1
+                        continue
+                    seen.add(key)
+                    out.append(normalized)
+                    accepted += 1
+                except Exception as rec_exc:  # malformed record: reject, do not abort chunk
+                    run.reject()
+                    rejected += 1
+                    run.warning(f"malformed record rejected: {type(rec_exc).__name__}")
+        run.http(200)
+        result = run.finish(out, discovered=discovered)
+        execution = source_runtime.get_executions()[-1]
+        print(
+            f"[stapply] chunk {chunk}/{chunks} status={execution['status']} "
+            f"discovered={discovered} accepted={accepted} rejected={rejected} duplicates={duplicates}"
+        )
+        return result
     except Exception as e:
-        print(f"[stapply] error: {e}")
-    return out
+        status = _http_status_from_exception(e)
+        run.fail(e, http_status=status)
+        result = run.finish([], discovered=0)
+        execution = source_runtime.get_executions()[-1]
+        print(
+            f"[stapply] chunk {chunk}/{chunks} status={execution['status']} error={execution['error_message']}"
+        )
+        return result
 
 
 # ---------- ATS APIs ----------
+def _note_ats_error(exc: BaseException) -> None:
+    """Record an ATS board failure on the active source run."""
+    run = CURRENT_SOURCE_RUN.get()
+    if run is None:
+        return
+    status = _http_status_from_exception(exc)
+    if status in (404, 410):
+        key = str(status)
+        run.skip()
+    elif status == 403:
+        key = "403"
+        run.warning("http_403_access_denied")
+        run.metadata["blocked"] = True
+    elif status == 429:
+        key = "429"
+        run.warning("http_429_rate_limited")
+        run.metadata["rate_limited"] = True
+    elif status and status >= 500:
+        key = "5xx"
+        run.warning(f"http_{status}_server_error")
+    elif "timeout" in f"{type(exc).__name__} {exc}".lower():
+        key = "timeout"
+        run.warning("timeout")
+    else:
+        key = "other"
+        run.warning(f"error:{type(exc).__name__}")
+    errors = run.metadata.setdefault("board_errors", {})
+    errors[key] = errors.get(key, 0) + 1
+
+
 async def _get(client, url, **kwargs):
     try:
         r = await client.get(url, timeout=30, **kwargs)
         r.raise_for_status()
         return r.json()
     except Exception as e:
+        _note_ats_error(e)
         print(f"[ats] {url} -> {e}")
         return None
 
@@ -752,6 +1201,44 @@ async def fetch_bamboohr(slugs):
     return out
 
 
+async def _run_ats_source(name: str, coro):
+    """Run one ATS fetcher with a structured source result."""
+    run = SourceRun(f"ats_{name}", category="employer_ats", metadata={})
+    token = CURRENT_SOURCE_RUN.set(run)
+    records: List[Dict[str, Any]] = []
+    try:
+        records = await coro
+    except Exception as exc:  # fetch function itself failed
+        run.fail(exc)
+    finally:
+        CURRENT_SOURCE_RUN.reset(token)
+    records = records or []
+    errors = run.metadata.get("board_errors") or {}
+    if records:
+        result = run.finish(records, discovered=len(records) + sum(errors.values()))
+    else:
+        if run._status is None and errors:
+            if run.metadata.get("blocked"):
+                run._status = BLOCKED_EXTERNAL
+                run._error_type = "http_403_access_denied"
+                run._error_message = "all ATS board requests blocked (403)"
+            elif run.metadata.get("rate_limited"):
+                run._status = SKIPPED_RATE_LIMIT
+                run._error_type = "http_429_rate_limited"
+                run._error_message = "ATS board requests rate limited (429)"
+            elif any(k not in ("404", "410") for k in errors):
+                run._status = FAILED
+                run._error_type = "board_errors"
+                run._error_message = f"ATS board errors: {errors}"
+        result = run.finish([], discovered=sum(errors.values()))
+    execution = source_runtime.get_executions()[-1]
+    print(
+        f"[ats:{name}] status={execution['status']} accepted={execution['records_accepted']} "
+        f"skipped={execution['skipped']} errors={errors}"
+    )
+    return result
+
+
 async def fetch_ats_all(slugs, chunk=0, chunks=1):
     """Fetch every ATS board, sliced across ``chunks`` so the global-snapshot
     matrix can poll thousands of boards in parallel without timing out."""
@@ -761,41 +1248,61 @@ async def fetch_ats_all(slugs, chunk=0, chunks=1):
             return items[chunk::chunks]
         return items
 
-    tasks = [
-        fetch_greenhouse(sliced(slugs.get("greenhouse", []))),
-        fetch_lever(sliced(slugs.get("lever", []))),
-        fetch_ashby(sliced(slugs.get("ashby", []))),
-        fetch_workable(sliced(slugs.get("workable", []))),
-        fetch_smartrecruiters(sliced(slugs.get("smartrecruiters", []))),
-        fetch_workday(sliced(slugs.get("workday", []))),
-        fetch_personio(sliced(slugs.get("personio", []))),
-        fetch_recruitee(sliced(slugs.get("recruitee", []))),
-        fetch_bamboohr(sliced(slugs.get("bamboohr", []))),
+    specs = [
+        ("greenhouse", fetch_greenhouse(sliced(slugs.get("greenhouse", [])))),
+        ("lever", fetch_lever(sliced(slugs.get("lever", [])))),
+        ("ashby", fetch_ashby(sliced(slugs.get("ashby", [])))),
+        ("workable", fetch_workable(sliced(slugs.get("workable", [])))),
+        ("smartrecruiters", fetch_smartrecruiters(sliced(slugs.get("smartrecruiters", [])))),
+        ("workday", fetch_workday(sliced(slugs.get("workday", [])))),
+        ("personio", fetch_personio(sliced(slugs.get("personio", [])))),
+        ("recruitee", fetch_recruitee(sliced(slugs.get("recruitee", [])))),
+        ("bamboohr", fetch_bamboohr(sliced(slugs.get("bamboohr", [])))),
     ]
-    return await _gather_board_tasks(tasks, "ats")
+    results = await asyncio.gather(
+        *(_run_ats_source(name, coro) for name, coro in specs), return_exceptions=True
+    )
+    out: List[Dict[str, Any]] = []
+    for result in results:
+        if isinstance(result, list):
+            out.extend(result)
+        elif isinstance(result, Exception):
+            print(f"[ats] {result}")
+    return out
 
 
 # ---------- JobSpy ----------
-def fetch_jobspy(region_name, region_cfg):
-    out = []
+def fetch_jobspy(region_name, region_cfg, country_filter=None, search_terms=None):
+    run = SourceRun("jobspy", category="public_job_board", region=region_name, country=country_filter)
+    out: List[Dict[str, Any]] = []
     try:
         from jobspy import scrape_jobs
     except Exception as e:
-        print(f"[jobspy] import error: {e}")
-        return out
+        run.configure_missing(f"python-jobspy not installed: {e}")
+        return run.finish([])
     import time as _t
     regions = load_regions()
     country_boards = regions.get("country_boards", {})
     default_boards = regions.get("default_country_boards", ["indeed", "linkedin"])
     delay = regions.get("jobspy_delay_seconds", 2)
     skip = set(regions.get("skip_jobspy_countries", []))
-    terms = ["software", "data", "finance", "sales", "engineer", "healthcare"]
-    search_term = terms[int(_t.time() // 21600) % len(terms)]
-    countries = region_cfg.get("countries", [])
+    if search_terms:
+        search_term = str(search_terms[0])
+    else:
+        terms = ["software", "data", "finance", "sales", "engineer", "healthcare"]
+        search_term = terms[int(_t.time() // 21600) % len(terms)]
+    countries = list(region_cfg.get("countries", []))
+    if country_filter:
+        countries = [country_filter.upper()] if country_filter.upper() in {str(c).upper() for c in countries} else [country_filter.upper()]
+    countries = [c for c in countries if c not in skip]
+    if not countries:
+        run._status = SKIPPED_CONFIGURATION
+        run._error_message = "all requested countries are excluded from JobSpy by configuration"
+        return run.finish([])
     country_names = regions.get("jobspy_country_indeed", {})
+    attempts = 0
+    errors: list[str] = []
     for country in countries:
-        if country in skip:
-            continue
         boards = country_boards.get(country, default_boards)
         boards = [b for b in boards if b in (region_cfg.get("jobspy_boards") or boards)]
         if not boards:
@@ -803,6 +1310,7 @@ def fetch_jobspy(region_name, region_cfg):
         indeed_country = country_names.get(country)
         location_query = indeed_country or country
         for board in boards:
+            attempts += 1
             try:
                 kwargs = dict(
                     site_name=[board],
@@ -830,20 +1338,29 @@ def fetch_jobspy(region_name, region_cfg):
                         "closing_date": None,
                         "apply_url": row.get("job_url"),
                     }
+                    if row.get("currency") if "currency" in df.columns else None:
+                        rec["salary_currency"] = row.get("currency")
                     out.append(normalize_record(rec, f"jobspy:{board}"))
                 _t.sleep(delay)
             except Exception as e:
-                print(f"[jobspy] {board}/{country} skipped: {e}")
+                errors.append(f"{board}/{country}: {type(e).__name__}")
+                run.warning(f"{board}/{country} failed: {type(e).__name__}")
+                print(f"[jobspy] {board}/{country} failed: {e}")
                 continue
-    return out
+    if not out and errors and len(errors) >= attempts:
+        run.fail(f"all {attempts} JobSpy board attempts failed: {errors[:3]}")
+    run.http(200)
+    return run.finish(out, discovered=len(out) + len(errors))
 
 
 # ---------- Portals ----------
-async def fetch_remotive():
+async def fetch_remotive(search_terms=None):
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient() as client:
-            r = await client.get("https://remotive.com/api/remote-jobs", timeout=30)
+        params = {"search": str(search_terms[0])} if search_terms else None
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://remotive.com/api/remote-jobs", params=params, timeout=30)
             r.raise_for_status()
             data = r.json()
         for j in data.get("jobs", []):
@@ -864,14 +1381,17 @@ async def fetch_remotive():
             out.append(normalize_record(rec, "remotive"))
     except Exception as e:
         print(f"[remotive] error: {e}")
-    return out
+        return _finish_source("remotive", "public_feed", out, error=e, http_status=getattr(r, "status_code", None))
+    return _finish_source("remotive", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_arbeitnow():
+async def fetch_arbeitnow(search_terms=None):
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient() as client:
-            r = await client.get("https://www.arbeitnow.com/api/job-board-api", timeout=30)
+        params = {"search": str(search_terms[0])} if search_terms else None
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://www.arbeitnow.com/api/job-board-api", params=params, timeout=30)
             r.raise_for_status()
             data = r.json()
         for j in data.get("data", []):
@@ -879,7 +1399,7 @@ async def fetch_arbeitnow():
                 "job_id": j.get("slug"),
                 "title": j.get("title"),
                 "company": j.get("company_name"),
-                "country": None,
+                "country": "DE",
                 "location": j.get("location"),
                 "remote": j.get("remote", False),
                 "description_text": j.get("description"),
@@ -892,14 +1412,16 @@ async def fetch_arbeitnow():
             out.append(normalize_record(rec, "arbeitnow"))
     except Exception as e:
         print(f"[arbeitnow] error: {e}")
-    return out
+        return _finish_source("arbeitnow", "public_feed", out, error=e, http_status=getattr(r, "status_code", None))
+    return _finish_source("arbeitnow", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_remoteok():
+async def fetch_remoteok(search_terms=None):
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get("https://remoteok.com/api", timeout=30)
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://remoteok.com/api", timeout=30)
             r.raise_for_status()
             data = r.json()
         for j in data:
@@ -922,14 +1444,16 @@ async def fetch_remoteok():
             out.append(normalize_record(rec, "remoteok"))
     except Exception as e:
         print(f"[remoteok] error: {e}")
-    return out
+        return _finish_source("remoteok", "public_feed", out, error=e, http_status=getattr(r, "status_code", None))
+    return _finish_source("remoteok", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_weworkremotely_rss():
+async def fetch_weworkremotely_rss(search_terms=None):
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient() as client:
-            r = await client.get("https://weworkremotely.com/remote-jobs.rss", timeout=30)
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://weworkremotely.com/remote-jobs.rss", timeout=30)
             r.raise_for_status()
             root = ET.fromstring(r.text)
         for item in root.findall(".//item"):
@@ -954,17 +1478,19 @@ async def fetch_weworkremotely_rss():
             out.append(normalize_record(rec, "weworkremotely"))
     except Exception as e:
         print(f"[weworkremotely] error: {e}")
-    return out
+        return _finish_source("weworkremotely", "public_feed", out, error=e, http_status=getattr(r, "status_code", None))
+    return _finish_source("weworkremotely", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_reliefweb():
+async def fetch_reliefweb(search_terms=None):
     out = []
     appname = os.environ.get("RELIEFWEB_APPNAME", "applyallai")
+    r = None
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
             for offset in range(0, 1000, 100):
                 url = f"https://api.reliefweb.int/v2/jobs?appname={appname}&limit=100&offset={offset}"
-                r = await client.get(url, timeout=30)
+                r = await request_with_retry(client, "GET", url, timeout=30)
                 r.raise_for_status()
                 data = r.json()
                 page = data.get("data", []) or []
@@ -996,21 +1522,25 @@ async def fetch_reliefweb():
                     break
     except Exception as e:
         print(f"[reliefweb] error: {e}")
-    return out
+        return _finish_source("reliefweb", "public_feed", out, error=e, http_status=getattr(r, "status_code", None))
+    return _finish_source("reliefweb", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_usajobs():
-    """Fetch USAJOBS public API with pagination.
+async def fetch_usajobs(search_terms=None):
+    """Fetch USAJOBS public API with pagination and keyword search.
 
-    Requires USAJOBS_API_KEY and USAJOBS_USER_AGENT. Respects API limits and
-    fails gracefully without affecting other sources.
+    Requires USAJOBS_API_KEY and USAJOBS_USER_AGENT. Missing credentials are
+    reported as SKIPPED_CONFIGURATION, never as a silent empty success.
     """
     out = []
+    run = SourceRun("usajobs", category="government_api", country="US")
     key = os.environ.get("USAJOBS_API_KEY")
     user_agent = os.environ.get("USAJOBS_USER_AGENT")
     if not key or not user_agent:
-        # Missing credentials: skip without pretending source is active.
-        return out
+        run.configure_missing("USAJOBS_API_KEY and USAJOBS_USER_AGENT are required")
+        print("[usajobs] SKIPPED_CONFIGURATION: missing API credentials")
+        return run.finish([])
+    r = None
     try:
         headers = {
             "Authorization-Key": key,
@@ -1018,15 +1548,15 @@ async def fetch_usajobs():
             "Host": "data.usajobs.gov",
         }
         max_pages = 10  # safety cap (1000 results max at 100/page)
-        async with httpx.AsyncClient(headers=headers) as client:
+        async with httpx.AsyncClient(headers=headers, follow_redirects=True) as client:
             for page in range(1, max_pages + 1):
-                r = await client.get(
-                    "https://data.usajobs.gov/api/search",
-                    params={"ResultsPerPage": 100, "Page": page},
-                    timeout=30,
-                )
+                params = {"ResultsPerPage": 100, "Page": page}
+                if search_terms:
+                    params["Keyword"] = str(search_terms[0])
+                r = await request_with_retry(client, "GET", "https://data.usajobs.gov/api/Search", params=params, timeout=30)
                 if r.status_code == 429:
                     print("[usajobs] rate limited (429); stopping pagination")
+                    run.warning("http_429_rate_limited")
                     break
                 r.raise_for_status()
                 data = r.json() or {}
@@ -1059,15 +1589,21 @@ async def fetch_usajobs():
                     break
     except Exception as e:
         print(f"[usajobs] error: {e}")
-    return out
+        run.http(getattr(r, "status_code", None))
+        run.fail(e, http_status=getattr(r, "status_code", None))
+        return run.finish(out)
+    run.http(getattr(r, "status_code", 200))
+    return run.finish(out)
 
 
-async def fetch_getonbrd():
+async def fetch_getonbrd(search_terms=None):
     out = []
+    last_status = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
             for cat in ("programming", "data-science-analytics", "design-ux", "sysadmin-devops-qa"):
-                r = await client.get(f"https://www.getonbrd.com/api/v0/categories/{cat}/jobs?per_page=100", timeout=30)
+                r = await request_with_retry(client, "GET", f"https://www.getonbrd.com/api/v0/categories/{cat}/jobs?per_page=100", timeout=30)
+                last_status = r.status_code
                 if r.status_code != 200:
                     continue
                 for item in r.json().get("data", []):
@@ -1089,52 +1625,62 @@ async def fetch_getonbrd():
                     out.append(normalize_record(rec, "getonbrd"))
     except Exception as e:
         print(f"[getonbrd] error: {e}")
-    return out
+        return _finish_source("getonbrd", "public_feed", out, error=e, http_status=last_status)
+    return _finish_source("getonbrd", "public_feed", out, http_status=last_status or 200)
 
 
-async def fetch_portals(region_cfg):
+async def fetch_portals(region_cfg, country_filter=None, search_terms=None):
     feeds = set(region_cfg.get("feeds", []))
     countries = {str(c).upper() for c in (region_cfg.get("countries", []) or [])}
+    cf = (country_filter or "").strip().upper() or None
     out = []
     tasks = []
     if "remotive" in feeds:
-        tasks.append(fetch_remotive())
+        tasks.append(fetch_remotive(search_terms=search_terms))
     if "arbeitnow" in feeds:
-        tasks.append(fetch_arbeitnow())
+        tasks.append(fetch_arbeitnow(search_terms=search_terms))
     if "remoteok" in feeds:
-        tasks.append(fetch_remoteok())
+        tasks.append(fetch_remoteok(search_terms=search_terms))
     if "weworkremotely" in feeds:
-        tasks.append(fetch_weworkremotely_rss())
+        tasks.append(fetch_weworkremotely_rss(search_terms=search_terms))
     if "reliefweb" in feeds:
-        tasks.append(fetch_reliefweb())
+        tasks.append(fetch_reliefweb(search_terms=search_terms))
     if "getonbrd" in feeds:
-        tasks.append(fetch_getonbrd())
+        tasks.append(fetch_getonbrd(search_terms=search_terms))
     # USAJOBS must run in default US discovery paths (explicit feed or US region).
-    if "usajobs" in feeds or "US" in countries:
-        tasks.append(fetch_usajobs())
+    # When a country filter excludes the US, do not request USAJOBS at all.
+    usajobs_allowed = cf in (None, "US")
+    if usajobs_allowed and ("usajobs" in feeds or "US" in countries):
+        tasks.append(fetch_usajobs(search_terms=search_terms))
     results = await asyncio.gather(*tasks, return_exceptions=True)
     for r in results:
         if isinstance(r, list):
             out.extend(r)
         elif isinstance(r, Exception):
-            print(f"[portals] {r}")
+            print(f"[portals] unexpected exception: {r}")
     return out
 
 
 # ---------- National / global public feeds ----------
-async def fetch_arbeitsagentur():
+async def fetch_arbeitsagentur(search_terms=None):
     """German Bundesagentur fuer Arbeit job board (public API key)."""
     out = []
     ref = None
+    r = None
     try:
         headers = {
             "X-API-Key": "jobboerse-jobsuche",
             "User-Agent": "ApplyAllAI",
         }
-        async with httpx.AsyncClient(headers=headers) as client:
-            r = await client.get(
+        params = {"size": 100}
+        if search_terms:
+            params["was"] = str(search_terms[0])
+        async with httpx.AsyncClient(headers=headers, follow_redirects=True) as client:
+            r = await request_with_retry(
+                client,
+                "GET",
                 "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobs",
-                params={"size": 100},
+                params=params,
                 timeout=30,
             )
             r.raise_for_status()
@@ -1172,17 +1718,24 @@ async def fetch_arbeitsagentur():
             out.append(normalize_record(rec, "arbeitsagentur"))
     except Exception as exc:
         print(f"[arbeitsagentur] error: {exc}")
-    return out
+        return _finish_source("arbeitsagentur", "government_api", out, error=exc, http_status=getattr(r, "status_code", None), country="DE")
+    return _finish_source("arbeitsagentur", "government_api", out, http_status=getattr(r, "status_code", None), country="DE")
 
 
-async def fetch_jobtech():
+async def fetch_jobtech(search_terms=None):
     """Swedish JobTech Dev search API."""
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get(
+        params = {"limit": 100}
+        if search_terms:
+            params["q"] = str(search_terms[0])
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(
+                client,
+                "GET",
                 "https://jobsearch.api.jobtechdev.se/search",
-                params={"limit": 100},
+                params=params,
                 timeout=30,
             )
             r.raise_for_status()
@@ -1198,6 +1751,8 @@ async def fetch_jobtech():
                     country = "SE"
                 else:
                     country = raw_country or None
+            if not country:
+                country = "SE"
             desc = h.get("description") or {}
             application = h.get("application_details") or {}
             headline = h.get("headline")
@@ -1220,17 +1775,24 @@ async def fetch_jobtech():
             out.append(normalize_record(rec, "jobtech"))
     except Exception as exc:
         print(f"[jobtech] error: {exc}")
-    return out
+        return _finish_source("jobtech", "government_api", out, error=exc, http_status=getattr(r, "status_code", None), country="SE")
+    return _finish_source("jobtech", "government_api", out, http_status=getattr(r, "status_code", None), country="SE")
 
 
-async def fetch_mycareersfuture():
+async def fetch_mycareersfuture(search_terms=None):
     """Singapore MyCareersFuture public jobs API."""
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get(
+        params = {"limit": 100}
+        if search_terms:
+            params["search"] = str(search_terms[0])
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(
+                client,
+                "GET",
                 "https://api.mycareersfuture.gov.sg/v2/jobs",
-                params={"limit": 100},
+                params=params,
                 timeout=30,
             )
             r.raise_for_status()
@@ -1272,7 +1834,8 @@ async def fetch_mycareersfuture():
             out.append(normalize_record(rec, "mycareersfuture"))
     except Exception as exc:
         print(f"[mycareersfuture] error: {exc}")
-    return out
+        return _finish_source("mycareersfuture", "government_api", out, error=exc, http_status=getattr(r, "status_code", None), country="SG")
+    return _finish_source("mycareersfuture", "government_api", out, http_status=getattr(r, "status_code", None), country="SG")
 
 
 def _join_locations(value):
@@ -1289,12 +1852,13 @@ def _join_locations(value):
     return ""
 
 
-async def fetch_himalayas():
+async def fetch_himalayas(search_terms=None):
     """Himalayas remote jobs feed."""
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get("https://himalayas.app/jobs/api", timeout=30)
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://himalayas.app/jobs/api", timeout=30)
             r.raise_for_status()
             data = r.json()
         for j in data.get("jobs", []) or []:
@@ -1318,17 +1882,24 @@ async def fetch_himalayas():
             out.append(normalize_record(rec, "himalayas"))
     except Exception as exc:
         print(f"[himalayas] error: {exc}")
-    return out
+        return _finish_source("himalayas", "public_feed", out, error=exc, http_status=getattr(r, "status_code", None))
+    return _finish_source("himalayas", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_jobicy():
+async def fetch_jobicy(search_terms=None):
     """Jobicy remote jobs feed."""
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get(
+        params = {"count": 100}
+        if search_terms:
+            params["tag"] = str(search_terms[0])
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(
+                client,
+                "GET",
                 "https://jobicy.com/api/v2/remote-jobs",
-                params={"count": 100},
+                params=params,
                 timeout=30,
             )
             r.raise_for_status()
@@ -1351,15 +1922,17 @@ async def fetch_jobicy():
             out.append(normalize_record(rec, "jobicy"))
     except Exception as exc:
         print(f"[jobicy] error: {exc}")
-    return out
+        return _finish_source("jobicy", "public_feed", out, error=exc, http_status=getattr(r, "status_code", None))
+    return _finish_source("jobicy", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_workingnomads():
+async def fetch_workingnomads(search_terms=None):
     """Working Nomads remote jobs feed."""
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
-            r = await client.get("https://workingnomads.com/api/external", timeout=30)
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://workingnomads.com/api/external", timeout=30)
             r.raise_for_status()
             data = r.json()
         jobs = data if isinstance(data, list) else data.get("jobs", [])
@@ -1383,17 +1956,21 @@ async def fetch_workingnomads():
             out.append(normalize_record(rec, "workingnomads"))
     except Exception as exc:
         print(f"[workingnomads] error: {exc}")
-    return out
+        return _finish_source("workingnomads", "public_feed", out, error=exc, http_status=getattr(r, "status_code", None))
+    return _finish_source("workingnomads", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
-async def fetch_themuse():
+async def fetch_themuse(search_terms=None):
     """The Muse public jobs API (paginated)."""
     out = []
+    r = None
     try:
-        async with httpx.AsyncClient(headers={"User-Agent": "ApplyAllAI"}) as client:
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
             for page in range(1, 4):
                 try:
-                    r = await client.get(
+                    r = await request_with_retry(
+                        client,
+                        "GET",
                         "https://www.themuse.com/api/public/jobs",
                         params={"page": page},
                         timeout=30,
@@ -1402,6 +1979,8 @@ async def fetch_themuse():
                     data = r.json()
                 except Exception as exc:
                     print(f"[themuse] page {page} -> {exc}")
+                    if page == 1:
+                        raise
                     break
                 results = data.get("results", []) or []
                 for j in results:
@@ -1430,22 +2009,251 @@ async def fetch_themuse():
                     break
     except Exception as exc:
         print(f"[themuse] error: {exc}")
-    return out
+        return _finish_source("themuse", "public_feed", out, error=exc, http_status=getattr(r, "status_code", None))
+    return _finish_source("themuse", "public_feed", out, http_status=getattr(r, "status_code", None))
 
 
 async def fetch_jooble():
     """Jooble aggregator is disabled (zero-paid-API compliance)."""
-    return []
+    return _finish_source("jooble", "paid_api", [], status=DISABLED, message="disabled: paid third-party API")
 
 
 async def fetch_adzuna():
     """Adzuna aggregator is disabled (zero-paid-API compliance)."""
-    return []
+    return _finish_source("adzuna", "paid_api", [], status=DISABLED, message="disabled: paid third-party API")
 
 
 async def fetch_reed():
     """Reed.co.uk API is disabled (zero-paid-API compliance)."""
-    return []
+    return _finish_source("reed", "paid_api", [], status=DISABLED, message="disabled: paid third-party API")
+
+
+# ---------- New legitimate public sources (Phase 3) ----------
+async def fetch_mustakbil_rss(search_terms=None):
+    """Mustakbil.com public Pakistan jobs RSS feed (no API key required)."""
+    out: List[Dict[str, Any]] = []
+    r = None
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            r = await request_with_retry(client, "GET", "https://rss.mustakbil.com/jobs-rss?c=162", timeout=30)
+            r.raise_for_status()
+            root = ET.fromstring(r.content)
+        for item in root.findall(".//item"):
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or item.findtext("guid") or "").strip()
+            company = (item.findtext("company") or "").strip()
+            city = (item.findtext("city") or "").strip()
+            country = (item.findtext("country") or "Pakistan").strip()
+            category = (item.findtext("category") or "").strip()
+            pub = item.findtext("pubDate") or item.findtext("pubdate")
+            desc = item.findtext("description") or ""
+            if not title:
+                continue
+            rec = {
+                "job_id": link.rsplit("/", 1)[-1] if link else None,
+                "title": title,
+                "company": company,
+                "country": "PK",
+                "location": city or country or "Pakistan",
+                "remote": "remote" in f"{title} {desc}".lower(),
+                "description_text": desc,
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": pub,
+                "closing_date": None,
+                "apply_url": link,
+                "category": category,
+                "source_name": "Mustakbil.com",
+            }
+            out.append(normalize_record(rec, "mustakbil"))
+    except Exception as exc:
+        print(f"[mustakbil] error: {exc}")
+        return _finish_source("mustakbil", "regional_job_board", out, error=exc, http_status=getattr(r, "status_code", None), country="PK")
+    return _finish_source("mustakbil", "regional_job_board", out, http_status=getattr(r, "status_code", None), country="PK")
+
+
+async def fetch_nav_feed(search_terms=None):
+    """Norway NAV / Arbeidsplassen public vacancy feed.
+
+    Uses the publicly published experimental bearer token endpoint.  The feed
+    has no upstream filter, so filtering happens downstream and this limitation
+    is recorded.
+    """
+    out: List[Dict[str, Any]] = []
+    token_raw = None
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            tok_resp = await request_with_retry(
+                client, "GET", "https://pam-stilling-feed.nav.no/api/publicToken", timeout=30
+            )
+            tok_resp.raise_for_status()
+            token_raw = tok_resp.text
+            match = re.search(r"eyJ[A-Za-z0-9._-]+", token_raw or "")
+            if not match:
+                return _finish_source("nav", "government_feed", out, error="public token could not be parsed", http_status=tok_resp.status_code, country="NO")
+            token = match.group(0)
+            feed = await request_with_retry(
+                client,
+                "GET",
+                "https://pam-stilling-feed.nav.no/api/v1/feed",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=60,
+            )
+            feed.raise_for_status()
+            data = feed.json() or {}
+        items = data.get("items") or []
+        for item in items:
+            entry = item.get("_feed_entry") or {}
+            if str(entry.get("status") or "").upper() != "ACTIVE":
+                continue
+            uid = item.get("id") or entry.get("uuid")
+            title = item.get("title") or entry.get("title")
+            if not title:
+                continue
+            rec = {
+                "job_id": uid,
+                "title": title,
+                "company": entry.get("businessName") or "",
+                "country": "NO",
+                "location": entry.get("municipal") or "Norway",
+                "remote": "remote" in str(title).lower(),
+                "description_text": item.get("content_text") or "",
+                "salary_min": None,
+                "salary_max": None,
+                "posted_at": item.get("date_modified"),
+                "closing_date": None,
+                "apply_url": f"https://arbeidsplassen.nav.no/stillinger/stilling/{uid}" if uid else "https://arbeidsplassen.nav.no",
+                "source_name": "NAV Arbeidsplassen",
+            }
+            out.append(normalize_record(rec, "nav"))
+    except Exception as exc:
+        print(f"[nav] error: {exc}")
+        return _finish_source("nav", "government_feed", out, error=exc, http_status=_http_status_from_exception(exc), country="NO", warnings=["feed has no upstream country/keyword filter; filtering is downstream"])
+    return _finish_source("nav", "government_feed", out, http_status=200, country="NO", warnings=["feed has no upstream country/keyword filter; filtering is downstream"])
+
+
+CANADA_JOB_BANK_DATASET = "ea639e28-c0fc-48bf-b5dd-b8899bd43072"
+CANADA_JOB_BANK_API = f"https://open.canada.ca/data/api/3/action/package_show?id={CANADA_JOB_BANK_DATASET}"
+
+
+def _find_canada_job_bank_resource(resources: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Pick the newest English CSV resource from the Job Bank open dataset."""
+    candidates = []
+    for res in resources or []:
+        name = str(res.get("name") or "").lower()
+        url = str(res.get("url") or "")
+        fmt = str(res.get("format") or "").upper()
+        if fmt != "CSV" and not url.lower().endswith(".csv"):
+            continue
+        if "-en-" not in url.lower() and "(en)" not in name and "english" not in name:
+            continue
+        candidates.append(res)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda r: str(r.get("last_modified") or r.get("created") or ""), reverse=True)
+    return candidates[0]
+
+
+def parse_canada_job_bank_csv(raw_text: str, limit: int | None = None, lookback_days: int = 0) -> List[Dict[str, Any]]:
+    """Parse the Job Bank open-data TSV/UTF-16 snapshot into normalized records."""
+    rows = raw_text.splitlines()
+    if not rows:
+        return []
+    header = [h.strip() for h in rows[0].split("\t")]
+    idx = {name: i for i, name in enumerate(header)}
+    out: List[Dict[str, Any]] = []
+    cutoff = None
+    if lookback_days and lookback_days > 0:
+        cutoff = (datetime.now(timezone.utc) - __import__("datetime").timedelta(days=int(lookback_days))).date()
+    for line in rows[1:]:
+        if limit is not None and len(out) >= limit:
+            break
+        if not line.strip():
+            continue
+        cells = line.split("\t")
+
+        def cell(name: str) -> str:
+            i = idx.get(name)
+            return cells[i].strip() if i is not None and i < len(cells) else ""
+
+        title = cell("Job Title") or cell("Original Job Title")
+        if not title or title.lower() == "na":
+            continue
+        snapshot_id = cell("WIC Job Location Snapshot ID")
+        if not snapshot_id:
+            continue
+        posted = normalize_date(cell("First Posting Date"))
+        if cutoff and posted:
+            try:
+                if datetime.fromisoformat(posted).date() < cutoff:
+                    continue
+            except ValueError:
+                pass
+        province = cell("Province/Territory")
+        city = cell("City")
+        location = ", ".join(p for p in (city if city != "NA" else "", province if province != "NA" else "", "Canada") if p)
+        search_url = (
+            "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring="
+            + quote_plus(title)
+            + ("&location=" + quote_plus(province) if province and province != "NA" else "")
+        )
+        rec = {
+            "job_id": snapshot_id,
+            "title": title,
+            "company": "",
+            "country": "CA",
+            "location": location,
+            "remote": cell("Employment Term Telework").lower() in ("1", "yes", "true"),
+            "description_text": " ".join(
+                p for p in (cell("NOC21 Code Name"), cell("Employment Type"), cell("Employment Term")) if p and p != "NA"
+            ),
+            "salary_min": None,
+            "salary_max": None,
+            "salary_currency": "CAD",
+            "posted_at": posted,
+            "closing_date": None,
+            "apply_url": search_url,
+            "category": cell("NOC21 Code Name"),
+            "source_name": "Canada Job Bank Open Data",
+        }
+        out.append(normalize_record(rec, "canada_jobbank"))
+    return out
+
+
+async def fetch_canada_jobbank(search_terms=None, limit: int | None = None):
+    """Fetch the official Canada Job Bank monthly open dataset (OGL-Canada).
+
+    The open dataset has no live API; it is the newest monthly English CSV
+    snapshot.  It is tab-separated UTF-16 and includes job title, NOC, province,
+    city, first posting date and salary where present.  It has no direct job
+    URL, so apply_url points to the Job Bank search for the exact title and
+    province.
+    """
+    out: List[Dict[str, Any]] = []
+    max_rows = limit if limit is not None else int(os.environ.get("CANADA_JOBBANK_MAX_ROWS", "4000"))
+    r = None
+    try:
+        async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:
+            meta_resp = await request_with_retry(client, "GET", CANADA_JOB_BANK_API, timeout=60)
+            meta_resp.raise_for_status()
+            meta = meta_resp.json() or {}
+            result = meta.get("result") or {}
+            resource = _find_canada_job_bank_resource(result.get("resources") or [])
+            if not resource or not resource.get("url"):
+                return _finish_source("canada_jobbank", "open_dataset", out, error="no English CSV resource found", country="CA")
+            r = await request_with_retry(client, "GET", resource["url"], timeout=180)
+            r.raise_for_status()
+            raw = r.content
+        try:
+            text = raw.decode("utf-16")
+        except UnicodeDecodeError:
+            text = raw.decode("utf-8", errors="replace")
+        out = parse_canada_job_bank_csv(text, limit=max_rows, lookback_days=0)
+        warnings = ["monthly open dataset (not real-time)", "no direct job URL; apply_url is Job Bank search"]
+    except Exception as exc:
+        print(f"[canada_jobbank] error: {exc}")
+        return _finish_source("canada_jobbank", "open_dataset", out, error=exc, http_status=_http_status_from_exception(exc), country="CA")
+    return _finish_source("canada_jobbank", "open_dataset", out, http_status=getattr(r, "status_code", 200), country="CA", warnings=warnings)
 
 
 # Free zero-key national/global sources only. Jooble, Adzuna and Reed are
@@ -1454,25 +2262,56 @@ NATIONAL_SOURCES = {
     "arbeitsagentur": fetch_arbeitsagentur,
     "jobtech": fetch_jobtech,
     "mycareersfuture": fetch_mycareersfuture,
+    "mustakbil": fetch_mustakbil_rss,
+    "nav": fetch_nav_feed,
+    "canada_jobbank": fetch_canada_jobbank,
     "himalayas": fetch_himalayas,
     "jobicy": fetch_jobicy,
     "workingnomads": fetch_workingnomads,
     "themuse": fetch_themuse,
 }
 
+# Country-specific national sources (used to avoid requests for excluded countries).
+SOURCE_COUNTRIES = {
+    "arbeitsagentur": "DE",
+    "jobtech": "SE",
+    "mycareersfuture": "SG",
+    "mustakbil": "PK",
+    "nav": "NO",
+    "canada_jobbank": "CA",
+}
+
+ATS_SOURCE_NAMES = set(SUPPORTED_ATS_TYPES)
+PORTAL_FEEDS = {"remotive", "arbeitnow", "remoteok", "weworkremotely", "reliefweb", "getonbrd", "usajobs"}
+
 # Run national feeds once for the global snapshot, and a relevant subset when a
 # region is fetched on its own (e.g. manual/scheduled regional runs).
 REGION_NATIONAL_SOURCES = {
     "global_snapshot": list(NATIONAL_SOURCES),
-    "europe": ["arbeitsagentur", "jobtech"],
-    "americas": [],
+    "europe": ["arbeitsagentur", "jobtech", "nav"],
+    "americas": ["canada_jobbank"],
     "mena": [],
-    "apac": ["mycareersfuture"],
+    "apac": ["mycareersfuture", "mustakbil"],
     "africa_remote": [],
 }
 
+# Human-readable access limitations for upstream filtering behaviour.
+SOURCE_FILTER_LIMITATIONS = {
+    "stapply": "country upstream; career family downstream only",
+    "ats": "country downstream only (board catalog is global); career family downstream only",
+    "canada_jobbank": "country upstream (CA only); career family downstream only",
+    "nav": "country upstream (NO only); career family downstream only",
+    "mustakbil": "country upstream (PK only); career family downstream only",
+    "usajobs": "country upstream (US only); career family upstream via Keyword + downstream",
+    "arbeitsagentur": "country upstream (DE only); career family upstream via was + downstream",
+    "jobtech": "country upstream (SE only); career family upstream via q + downstream",
+    "mycareersfuture": "country upstream (SG only); career family downstream only",
+    "remotive": "career family upstream via search + downstream; country downstream only",
+    "arbeitnow": "career family upstream via search + downstream; country downstream only",
+}
 
-async def fetch_national_sources(region_name, chunk=0, chunks=1):
+
+async def fetch_national_sources(region_name, chunk=0, chunks=1, country_filter=None, search_terms=None):
     """Fetch public national/global feeds for a region, isolating failures."""
     names = REGION_NATIONAL_SOURCES.get(region_name, [])
     if not names:
@@ -1482,11 +2321,16 @@ async def fetch_national_sources(region_name, chunk=0, chunks=1):
     if region_name == "global_snapshot" and chunks > 1 and chunk != 0:
         return []
 
+    cf = (country_filter or "").strip().upper() or None
     selected = []
     for name in names:
+        src_country = SOURCE_COUNTRIES.get(name)
+        if cf and src_country and src_country != cf:
+            # Avoid unnecessary requests for excluded countries.
+            continue
         fn = NATIONAL_SOURCES.get(name)
         if fn:
-            selected.append((name, fn()))
+            selected.append((name, fn(search_terms=search_terms)))
     if not selected:
         return []
 
@@ -1498,26 +2342,77 @@ async def fetch_national_sources(region_name, chunk=0, chunks=1):
         if isinstance(result, list):
             out.extend(result)
         elif isinstance(result, Exception):
-            print(f"[{name}] {result}")
+            print(f"[{name}] unexpected exception: {result}")
+            _finish_source(name, "national", [], error=result, country=SOURCE_COUNTRIES.get(name))
     return out
 
 
-async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3, source_filter=None):
+def _record_country_and_family(records, career_family="all"):
+    """Apply country/career-family enrichment and filtering; return (kept, stats)."""
+    kept = []
+    seen_keys = set()
+    duplicates = 0
+    for r in records:
+        if not r.get("country") or r.get("country") == "UNKNOWN":
+            inferred = infer_country_from_location(r.get("location"))
+            if inferred:
+                r["country"] = inferred
+                r["country_code"] = inferred
+            elif not r.get("country"):
+                r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
+                r["country_code"] = r["country"]
+        key = r.get("deduplication_key") or (r.get("source_id"), r.get("job_id"))
+        if key in seen_keys:
+            duplicates += 1
+            continue
+        seen_keys.add(key)
+        kept.append(r)
+    classified, rejected_family = career_taxonomy.filter_records(kept, career_family)
+    return classified, {"duplicates_removed": duplicates, "rejected_by_career_family": rejected_family}
+
+
+async def fetch_region_async(
+    region_name,
+    chunk=0,
+    chunks=1,
+    lookback_days=3,
+    source_filter=None,
+    country_filter=None,
+    career_family="all",
+    apply_filters=True,
+):
     regions = load_regions()
     region_cfg = dict(regions["regions"].get(region_name, {}) or {})
-    source_filter = (source_filter or "all").strip().lower()
+    source_filter = (source_filter or "all").strip().lower() or "all"
+    country = (country_filter or "").strip().upper() or None
+    try:
+        family = career_taxonomy.normalize_family(career_family)
+    except ValueError:
+        family = "all"
+    terms = career_taxonomy.search_terms(family)
     out = []
 
     def _source_enabled(name: str) -> bool:
         return source_filter in ("", "all", name.lower())
 
+    def _ats_requested() -> bool:
+        return source_filter in ("", "all", "ats") or source_filter in ATS_SOURCE_NAMES
+
     if region_name == "global_snapshot":
-        # Layer a: stapply global snapshot (chunkable, incremental)
+        # Layer a: stapply global snapshot (chunkable, incremental, country upstream)
         if _source_enabled("stapply") or _source_enabled("stapply_parquet"):
-            out.extend(fetch_stapply(None, chunk=chunk, chunks=chunks, lookback_days=lookback_days))
+            out.extend(
+                fetch_stapply(
+                    None,
+                    chunk=chunk,
+                    chunks=chunks,
+                    lookback_days=lookback_days,
+                    country_filter=country,
+                )
+            )
         # Layer b: ATS boards are chunkable by slug, so every matrix chunk polls
-        # its own slice of the discovered catalog.
-        if _source_enabled("ats"):
+        # its own slice of the approved catalog.
+        if _ats_requested():
             try:
                 slugs = load_slugs()
                 ats_records = await fetch_ats_all(slugs, chunk=chunk, chunks=chunks)
@@ -1526,60 +2421,76 @@ async def fetch_region_async(region_name, chunk=0, chunks=1, lookback_days=3, so
                 out.extend(ats_records)
             except Exception as e:
                 print(f"[ats] {e}")
+                _finish_source("ats", "employer_ats", [], error=e)
         # Layer c: portals and national APIs are single calls, not chunkable, so
         # run them once in the first chunk instead of hitting them six times.
         if chunk == 0:
-            # Layer c: global remote portals once
-            try:
-                portal_cfg = {"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}
-                portal_records = await fetch_portals(portal_cfg)
-                if source_filter not in ("", "all"):
-                    portal_records = [r for r in portal_records if str(r.get("source", "")).lower() == source_filter]
-                out.extend(portal_records)
-            except Exception as e:
-                print(f"[portals] {e}")
-            try:
-                national_records = await fetch_national_sources(region_name, chunk=chunk, chunks=chunks)
-                if source_filter not in ("", "all"):
-                    national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
-                out.extend(national_records)
-            except Exception as e:
-                print(f"[national] {e}")
+            portal_cfg = {"feeds": ["remotive", "arbeitnow", "remoteok", "weworkremotely"], "countries": []}
+            portal_records = await fetch_portals(portal_cfg, country_filter=country, search_terms=terms)
+            if source_filter not in ("", "all", "portals"):
+                portal_records = [r for r in portal_records if str(r.get("source", "")).lower() == source_filter]
+            elif source_filter in PORTAL_FEEDS and source_filter in {"remotive", "arbeitnow", "remoteok", "weworkremotely"}:
+                pass
+            out.extend(portal_records)
+            national_records = await fetch_national_sources(
+                region_name, chunk=chunk, chunks=chunks, country_filter=country, search_terms=terms
+            )
+            if source_filter not in ("", "all"):
+                national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
+            out.extend(national_records)
     else:
-        # Regional runs: only jobspy + configured portals + regional feeds
+        # Regional runs: jobspy + configured portals + regional national feeds
         if _source_enabled("jobspy"):
-            try:
-                out.extend(fetch_jobspy(region_name, region_cfg))
-            except Exception as e:
-                print(f"[jobspy] {e}")
-        if _source_enabled("portals") or any(_source_enabled(f) for f in region_cfg.get("feeds", [])) or source_filter in ("", "all", "usajobs"):
-            try:
-                portal_records = await fetch_portals(region_cfg)
-                if source_filter not in ("", "all", "portals"):
-                    portal_records = [r for r in portal_records if str(r.get("source", "")).lower() == source_filter]
-                out.extend(portal_records)
-            except Exception as e:
-                print(f"[portals] {e}")
+            out.extend(fetch_jobspy(region_name, region_cfg, country_filter=country, search_terms=terms))
+        feeds = list(region_cfg.get("feeds", []) or [])
+        portal_requested = (
+            _source_enabled("portals")
+            or any(_source_enabled(f) for f in feeds)
+            or source_filter in PORTAL_FEEDS
+            or (country == "US" and source_filter in ("", "all"))
+        )
+        if portal_requested:
+            portal_records = await fetch_portals(region_cfg, country_filter=country, search_terms=terms)
+            if source_filter not in ("", "all", "portals"):
+                portal_records = [r for r in portal_records if str(r.get("source", "")).lower() == source_filter]
+            out.extend(portal_records)
         if chunk == 0:
-            try:
-                national_records = await fetch_national_sources(region_name, chunk=chunk, chunks=chunks)
-                if source_filter not in ("", "all"):
-                    national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
-                out.extend(national_records)
-            except Exception as e:
-                print(f"[national] {e}")
+            national_records = await fetch_national_sources(
+                region_name, chunk=chunk, chunks=chunks, country_filter=country, search_terms=terms
+            )
+            if source_filter not in ("", "all"):
+                national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
+            out.extend(national_records)
 
-    for r in out:
-        if not r.get("country"):
-            inferred = infer_country_from_location(r.get("location"))
-            if inferred:
-                r["country"] = inferred
-            else:
-                r["country"] = "GLOBAL_REMOTE" if r.get("remote") else "UNKNOWN"
+    stats = {"records_before_country_filter": len(out)}
+    if country and apply_filters:
+        before = len(out)
+        out = [r for r in out if str(r.get("country") or "").upper() == country]
+        stats["rejected_by_country"] = before - len(out)
+    if apply_filters:
+        kept, extra = _record_country_and_family(out, family)
+        out = kept
+        stats.update(extra)
+    stats["records_after_filters"] = len(out)
+    fetch_region_async.last_stats = {  # type: ignore[attr-defined]
+        **stats,
+        "country_filter": country,
+        "career_family": family,
+        "search_terms": terms,
+        "filter_limitations": dict(SOURCE_FILTER_LIMITATIONS),
+    }
     return out
 
 
-def fetch_region(region_name, chunk=0, chunks=1, lookback_days=3, source_filter=None):
+def fetch_region(
+    region_name,
+    chunk=0,
+    chunks=1,
+    lookback_days=3,
+    source_filter=None,
+    country_filter=None,
+    career_family="all",
+):
     return asyncio.run(
         fetch_region_async(
             region_name,
@@ -1587,6 +2498,8 @@ def fetch_region(region_name, chunk=0, chunks=1, lookback_days=3, source_filter=
             chunks=chunks,
             lookback_days=lookback_days,
             source_filter=source_filter,
+            country_filter=country_filter,
+            career_family=career_family,
         )
     )
 
@@ -1599,39 +2512,108 @@ def write_jsonl(records, path):
             f.write(json.dumps(r, default=str, ensure_ascii=False) + "\n")
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--region", default="global_snapshot")
-    parser.add_argument("--country", default="", help="Optional ISO country code filter (post-fetch)")
-    parser.add_argument("--source", default="all", help="Optional source filter (e.g. usajobs, greenhouse, ats, portals)")
-    parser.add_argument("--career-family", default="all", help="Accepted for workflow compatibility; fetch stage is source-oriented")
-    parser.add_argument("--chunk", type=int, default=0)
-    parser.add_argument("--chunks", type=int, default=1)
-    parser.add_argument("--lookback-days", type=int, default=3)
-    parser.add_argument("--full-refresh", action="store_true", help="Use full lookback window")
-    parser.add_argument("--incremental", action="store_true", help="Use incremental lookback window")
-    parser.add_argument("--output", default=None)
-    args = parser.parse_args()
+def _known_country_codes() -> set[str]:
+    try:
+        data = json.loads(COUNTRY_REGISTRY_PATH.read_text(encoding="utf-8"))
+        codes = {str(c.get("country_code") or "").upper() for c in data.get("countries", [])}
+        codes.add("GLOBAL_REMOTE")
+        return {c for c in codes if c}
+    except Exception:
+        return set()
+
+
+def _valid_source_values() -> set[str]:
+    values = {"all", "stapply", "stapply_parquet", "ats", "portals", "jobspy"}
+    values.update(NATIONAL_SOURCES.keys())
+    values.update(ATS_SOURCE_NAMES)
+    values.update(PORTAL_FEEDS)
+    return values
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Fetch normalized job records from public sources. "
+            "--country filters upstream where the source supports it and downstream otherwise. "
+            "--career-family passes search terms upstream where supported and classifies/filters downstream."
+        )
+    )
+    parser.add_argument("--region", default="global_snapshot", help="Region key from data/regions.json")
+    parser.add_argument(
+        "--country",
+        default="",
+        help="ISO country code (e.g. PK, IN, QA, CA, US). Applied upstream where supported, downstream otherwise.",
+    )
+    parser.add_argument(
+        "--source",
+        default="all",
+        help="Source filter: all, stapply, ats, portals, jobspy, a national source id, or an ATS type.",
+    )
+    parser.add_argument(
+        "--career-family",
+        default="all",
+        help=(
+            "Career family id or display name (e.g. data-engineering, business-intelligence, all). "
+            "Search terms are passed upstream where supported; records are classified and filtered downstream."
+        ),
+    )
+    parser.add_argument("--chunk", type=int, default=0, help="0-based shard index")
+    parser.add_argument("--chunks", type=int, default=1, help="Total shard count")
+    parser.add_argument("--lookback-days", type=int, default=3, help="Only include records posted within N days (0 = no limit)")
+    parser.add_argument("--full-refresh", action="store_true", help="Disable lookback window filtering")
+    parser.add_argument("--incremental", action="store_true", help="Use --lookback-days incremental window")
+    parser.add_argument("--output", default=None, help="Output JSONL path")
+    parser.add_argument("--manifest", default=None, help="Source execution manifest JSON path (default: alongside output)")
+    parser.add_argument("--no-health-gate", action="store_true", help="Write the manifest but exit 0 regardless of health policy")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     if args.full_refresh and args.incremental:
-        raise SystemExit("Use only one of --full-refresh or --incremental")
+        parser.error("Use only one of --full-refresh or --incremental")
+    if args.chunks < 1 or args.chunk < 0 or args.chunk >= args.chunks:
+        parser.error(f"invalid chunk {args.chunk} for chunks={args.chunks}")
+
+    country = (args.country or "").strip().upper()
+    if country:
+        known = _known_country_codes()
+        if known and country not in known:
+            parser.error(f"invalid --country {args.country!r}: not an ISO country code in data/country_registry.json")
+    else:
+        country = ""
+
+    try:
+        family = career_taxonomy.normalize_family(args.career_family)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    source = (args.source or "all").strip().lower()
+    if source not in _valid_source_values():
+        parser.error(f"invalid --source {args.source!r}; valid values: {', '.join(sorted(_valid_source_values()))}")
+
+    regions_cfg = load_regions()
+    if args.region not in regions_cfg.get("regions", {}):
+        parser.error(f"invalid --region {args.region!r}; valid regions: {', '.join(sorted(regions_cfg.get('regions', {})))} ")
+
     lookback_days = args.lookback_days
     if args.full_refresh:
         lookback_days = 0
     elif args.incremental:
         lookback_days = args.lookback_days
 
+    source_runtime.reset_executions()
     records = fetch_region(
         args.region,
         chunk=args.chunk,
         chunks=args.chunks,
         lookback_days=lookback_days,
-        source_filter=args.source,
+        source_filter=source,
+        country_filter=country or None,
+        career_family=family,
     )
-
-    country = (args.country or "").strip().upper()
-    if country:
-        records = [r for r in records if str(r.get("country") or "").upper() == country]
 
     if args.output:
         out_path = Path(args.output)
@@ -1639,12 +2621,42 @@ def main():
         suffix = f"_{country.lower()}" if country else ""
         out_path = ROOT / "data" / f"fetched_{args.region}{suffix}.jsonl"
     write_jsonl(records, out_path)
+
+    stats = getattr(fetch_region_async, "last_stats", {}) or {}
+    manifest = source_runtime.build_source_manifest(
+        region=args.region,
+        country=country or None,
+        career_family=family,
+        source_filter=source,
+        chunk=args.chunk,
+        chunks=args.chunks,
+        records=records,
+    )
+    manifest["filtering"] = stats
+    manifest["verification"] = get_last_slug_info()
+    policy = dict(source_runtime.DEFAULT_HEALTH_POLICY)
+    manifest["health"] = source_runtime.evaluate_health_policy(manifest, policy)
+    manifest_path = Path(args.manifest) if args.manifest else out_path.with_name("source_manifest.json")
+    source_runtime.write_manifest(manifest, manifest_path)
+
     print(
         f"Fetched {len(records)} records -> {out_path} "
-        f"(region={args.region}, country={country or 'all'}, source={args.source}, "
-        f"career_family={args.career_family}, lookback_days={lookback_days})"
+        f"(region={args.region}, country={country or 'all'}, source={source}, "
+        f"career_family={family}, lookback_days={lookback_days})"
     )
+    print(
+        "Source status summary: "
+        f"attempted={manifest['sources_attempted']} succeeded={manifest['sources_succeeded']} "
+        f"empty_valid={manifest['sources_empty_valid']} failed={manifest['sources_failed']} "
+        f"blocked={manifest['sources_blocked']} skipped={manifest['sources_skipped']}; "
+        f"health={manifest['health']['outcome']}"
+    )
+    for reason in manifest["health"]["reasons"]:
+        print(f"[health] {reason}")
+    if not args.no_health_gate and manifest["health"]["exit_code"] != 0:
+        raise SystemExit(manifest["health"]["exit_code"])
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

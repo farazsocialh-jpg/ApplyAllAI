@@ -25,6 +25,12 @@ BASE_INDEX_COLS = [
     "apply_url",
 ]
 
+PROVENANCE_COLS = [
+    "source_id", "source_name", "source_url", "source_job_id",
+    "first_seen_at", "last_seen_at", "ingested_at", "country_code",
+    "career_family", "content_hash", "deduplication_key",
+]
+
 
 def load_country_to_region():
     try:
@@ -213,7 +219,7 @@ def write_edge_shard(
     return primary
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default=None)
     parser.add_argument("--chunk", type=int, default=0)
@@ -222,8 +228,15 @@ def main():
     parser.add_argument("--input-dir", default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--source-manifest",
+        action="append",
+        default=None,
+        help="Path(s) to fetch stage source_manifest*.json files (aggregated into the publish manifest)",
+    )
+    args = parser.parse_args(argv)
 
+    source_manifests: list[dict] = []
     if args.input or args.input_dir:
         files = []
         if args.input:
@@ -232,17 +245,52 @@ def main():
         if args.input_dir:
             d = Path(args.input_dir)
             files.extend(sorted(d.glob("*.jsonl")))
+            for mp in sorted(d.glob("source_manifest*.json")):
+                try:
+                    source_manifests.append(json.loads(mp.read_text(encoding="utf-8")))
+                except Exception:
+                    pass
+        for mp in args.source_manifest or []:
+            try:
+                source_manifests.append(json.loads(Path(mp).read_text(encoding="utf-8")))
+            except Exception as exc:
+                print(f"Warning: unable to read source manifest {mp}: {exc}")
         records = []
         for f in files:
             records.extend(load_records(f))
     elif args.region:
         import fetch_sources
         records = fetch_sources.fetch_region(args.region, chunk=args.chunk, chunks=args.chunks)
+        try:
+            import source_runtime
+            source_manifests.append(
+                source_runtime.build_source_manifest(
+                    region=args.region, chunk=args.chunk, chunks=args.chunks, records=records
+                )
+            )
+        except Exception:
+            pass
     else:
         records = generate_stub_records()
 
     if not records:
         print("No records to sync.")
+        if args.dry_run:
+            manifest_json = {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "dataset": REPO_ID,
+                "total_active_jobs": 0,
+                "country_counts": {},
+                "category_counts": {},
+                "source_counts": {},
+                "career_family_counts": {},
+                "partitions": 0,
+                "schema_version": "1.1",
+                "note": "no records to sync",
+            }
+            (Path.cwd() / "sync_manifest.json").write_text(
+                json.dumps(manifest_json, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
         return
 
     # Delta sync: skip jobs that the published _manifest.parquet already holds,
@@ -271,6 +319,33 @@ def main():
 
     import classify_jobs
     records = classify_jobs.classify_records(records)
+
+    # Career-family classification + provenance backfill (never invent source
+    # attribution: unknown stays unknown for historical records).
+    try:
+        import career_taxonomy
+        for r in records:
+            if not r.get("career_family"):
+                career_taxonomy.classify_record(r)
+    except Exception as exc:
+        print(f"Warning: career-family classification skipped: {exc}")
+    for r in records:
+        source_id = str(r.get("source_id") or r.get("source") or "unknown").strip() or "unknown"
+        r["source_id"] = source_id
+        if not r.get("source_name"):
+            r["source_name"] = str(r.get("source") or source_id)
+        if not r.get("source_url"):
+            r["source_url"] = str(r.get("apply_url") or "")
+        if not r.get("source_job_id"):
+            r["source_job_id"] = str(r.get("job_id") or "")
+        if not r.get("country_code"):
+            r["country_code"] = str(r.get("country") or "UNKNOWN")
+        if not r.get("first_seen_at"):
+            r["first_seen_at"] = str(r.get("posted_at") or r.get("ingested_at") or datetime.now(timezone.utc).isoformat())
+        if not r.get("last_seen_at"):
+            r["last_seen_at"] = str(r.get("ingested_at") or datetime.now(timezone.utc).isoformat())
+        if not r.get("ingested_at"):
+            r["ingested_at"] = str(r.get("last_seen_at") or datetime.now(timezone.utc).isoformat())
 
     for r in records:
         if r.get("skills_tags") is None:
@@ -358,13 +433,37 @@ def main():
     write_jsonl(records, tmp_json)
 
     con = duckdb.connect()
-    con.execute("CREATE TABLE raw AS SELECT * FROM read_json_auto(?)", [str(tmp_json)])
+    con.execute(
+        "CREATE TABLE raw AS SELECT * FROM read_json_auto(?)", [str(tmp_json)]
+    )
     raw_names = [d[0] for d in con.execute("SELECT * FROM raw LIMIT 0").description]
     if "remote_scope" not in raw_names:
         con.execute("ALTER TABLE raw ADD COLUMN remote_scope VARCHAR DEFAULT 'UNCLEAR'")
+        raw_names.append("remote_scope")
     con.execute("UPDATE raw SET remote_scope = COALESCE(NULLIF(CAST(remote_scope AS VARCHAR), ''), 'UNCLEAR')")
+
+    def _prov(name: str, fallback_sql: str) -> str:
+        if name in raw_names:
+            return f"CAST({name} AS VARCHAR)"
+        return fallback_sql
+
+    src_id_fallback = _prov('source_id', "'unknown'")
+    prov_exprs = {
+        "source_id": f"COALESCE(NULLIF({_prov('source_id', 'NULL')}, ''), NULLIF({_prov('source', 'NULL')}, ''), 'unknown')",
+        "source_name": f"COALESCE(NULLIF({_prov('source_name', 'NULL')}, ''), NULLIF({_prov('source', 'NULL')}, ''), 'unknown')",
+        "source_url": f"COALESCE({_prov('source_url', 'NULL')}, {_prov('apply_url', "''")}, '')",
+        "source_job_id": f"COALESCE({_prov('source_job_id', 'NULL')}, {_prov('job_id', "''")}, '')",
+        "first_seen_at": f"COALESCE({_prov('first_seen_at', 'NULL')}, {_prov('posted_at', 'NULL')}, {_prov('ingested_at', 'NULL')}, '')",
+        "last_seen_at": f"COALESCE({_prov('last_seen_at', 'NULL')}, {_prov('ingested_at', 'NULL')}, {_prov('collected_at', 'NULL')}, '')",
+        "ingested_at": f"COALESCE({_prov('ingested_at', 'NULL')}, {_prov('collected_at', 'NULL')}, {_prov('last_seen_at', 'NULL')}, '')",
+        "country_code": f"COALESCE({_prov('country_code', 'NULL')}, {_prov('country', 'NULL')}, 'UNKNOWN')",
+        "career_family": f"COALESCE(NULLIF({_prov('career_family', 'NULL')}, ''), 'unknown')",
+        "content_hash": f"COALESCE(NULLIF({_prov('content_hash', 'NULL')}, ''), md5(lower(trim(coalesce(CAST(company AS VARCHAR), '')) || '|' || trim(coalesce(CAST(title AS VARCHAR), '')) || '|' || trim(coalesce(CAST(country AS VARCHAR), '')))))",
+        "deduplication_key": f"COALESCE(NULLIF({_prov('deduplication_key', 'NULL')}, ''), md5(coalesce({src_id_fallback}, 'unknown') || ':' || coalesce(CAST(job_id AS VARCHAR), '')))",
+    }
+    prov_select = ",\n            ".join(f"{expr} AS {name}" for name, expr in prov_exprs.items())
     con.execute(
-        """
+        f"""
         CREATE TABLE raw_typed AS
         SELECT
             CAST(job_id AS VARCHAR) AS job_id,
@@ -381,7 +480,8 @@ def main():
             CAST(apply_url AS VARCHAR) AS apply_url,
             CAST(description_text AS VARCHAR) AS description_text,
             CAST(skills_tags AS VARCHAR) AS skills_tags,
-            CAST(remote_scope AS VARCHAR) AS remote_scope
+            CAST(remote_scope AS VARCHAR) AS remote_scope,
+            {prov_select}
         FROM raw
         """
     )
@@ -429,7 +529,10 @@ def main():
                d.salary_min, d.salary_max, d.posted_at, d.closing_date, d.apply_url,
                d.description_text, d.skills_tags,
                COALESCE(m.region, 'global_remote') AS region,
-               COALESCE(d.remote_scope, 'UNCLEAR') AS remote_scope
+               COALESCE(d.remote_scope, 'UNCLEAR') AS remote_scope,
+               d.source_id, d.source_name, d.source_url, d.source_job_id,
+               d.first_seen_at, d.last_seen_at, d.ingested_at, d.country_code,
+               d.career_family, d.content_hash, d.deduplication_key
         FROM deduped d
         LEFT JOIN region_map m ON d.country = m.country
         WHERE NOT (
@@ -446,16 +549,40 @@ def main():
     INDEX_COLS = (
         "job_id, title, company, country, category, location, remote, salary_min, "
         "salary_max, posted_at, closing_date, apply_url, skills_tags, region, "
-        "remote_scope"
+        "remote_scope, source_id, source_name, source_url, source_job_id, "
+        "first_seen_at, last_seen_at, ingested_at, country_code, career_family, "
+        "content_hash, deduplication_key"
     )
 
     def index_select(path):
-        """Select INDEX_COLS from an older partition that may lack the extras."""
+        """Select INDEX_COLS from an older partition that may lack the extras.
+
+        Historical partitions without provenance get explicit ``unknown`` values;
+        source attribution is never fabricated.
+        """
         names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [path]).description]
         parts = list(BASE_INDEX_COLS)
         parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
         parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
         parts.append("COALESCE(remote_scope, 'UNCLEAR') AS remote_scope" if "remote_scope" in names else "'UNCLEAR' AS remote_scope")
+        fallbacks = {
+            "source_id": "'unknown'",
+            "source_name": "'unknown'",
+            "source_url": "COALESCE(apply_url, '')",
+            "source_job_id": "COALESCE(job_id, '')",
+            "first_seen_at": "COALESCE(CAST(posted_at AS VARCHAR), '')",
+            "last_seen_at": "''",
+            "ingested_at": "''",
+            "country_code": "COALESCE(country, 'UNKNOWN')",
+            "career_family": "'unknown'",
+            "content_hash": "''",
+            "deduplication_key": "COALESCE(job_id, '')",
+        }
+        for col in PROVENANCE_COLS:
+            if col in names:
+                parts.append(f"COALESCE({col}, {fallbacks[col]}) AS {col}")
+            else:
+                parts.append(f"{fallbacks[col]} AS {col}")
         return ", ".join(parts)
 
     token = os.environ.get("HF_TOKEN") if not args.dry_run else None
@@ -543,7 +670,8 @@ def main():
 
         manifest_rows.extend(
             con.execute(
-                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR) "
+                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
+                "COALESCE(source_id, 'unknown'), COALESCE(career_family, 'unknown') "
                 "FROM merged_index_dedup"
             ).fetchall()
         )
@@ -860,8 +988,11 @@ def main():
         if not index_path:
             continue
         try:
+            names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [index_path]).description]
+            src_expr = "COALESCE(source_id, 'unknown')" if "source_id" in names else "'unknown'"
+            fam_expr = "COALESCE(career_family, 'unknown')" if "career_family" in names else "'unknown'"
             rows = con.execute(
-                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR) "
+                f"SELECT job_id, country, category, CAST(posted_at AS VARCHAR), {src_expr}, {fam_expr} "
                 "FROM read_parquet(?)",
                 [index_path],
             ).fetchall()
@@ -880,32 +1011,92 @@ def main():
     manifest_rows = _deduped
     try:
         con.execute(
-            "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, posted_at VARCHAR)"
+            "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, "
+            "posted_at VARCHAR, source_id VARCHAR, career_family VARCHAR)"
         )
         if manifest_rows:
-            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?)", manifest_rows)
+            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?)", manifest_rows)
         con.execute(
             "COPY (SELECT * FROM manifest) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
             [str(out_root / "_manifest.parquet")],
         )
         # Small JSON manifest for coverage-report workflow / operators.
+        # Every metric below is computed from actual execution/manifest rows.
         try:
             country_counts = {}
             category_counts = {}
-            for _jid, _cc, _cat, _posted in manifest_rows:
+            source_counts = {}
+            family_counts = {}
+            for _row in manifest_rows:
+                _jid, _cc, _cat, _posted = _row[0], _row[1], _row[2], _row[3]
+                _src = str(_row[4]) if len(_row) > 4 and _row[4] else "unknown"
+                _fam = str(_row[5]) if len(_row) > 5 and _row[5] else "unknown"
                 country_counts[str(_cc)] = country_counts.get(str(_cc), 0) + 1
                 category_counts[str(_cat)] = category_counts.get(str(_cat), 0) + 1
-            source_counts = {}
-            for _jid, _cc, _cat, _posted in manifest_rows:
-                pass
+                source_counts[_src] = source_counts.get(_src, 0) + 1
+                family_counts[_fam] = family_counts.get(_fam, 0) + 1
+
+            executions = []
+            for sm in source_manifests:
+                executions.extend(sm.get("executions") or [])
+            source_health = {}
+            for ex in executions:
+                sid = str(ex.get("source_id") or "unknown")
+                entry = source_health.setdefault(
+                    sid,
+                    {
+                        "attempts": 0,
+                        "successes": 0,
+                        "failures": 0,
+                        "blocked_external": 0,
+                        "last_attempt_at": None,
+                        "last_success_at": None,
+                        "last_error": None,
+                        "records_discovered": 0,
+                        "records_accepted": 0,
+                        "records_rejected": 0,
+                        "duplicates": 0,
+                        "statuses": {},
+                    },
+                )
+                entry["attempts"] += 1
+                status = str(ex.get("status") or "")
+                entry["statuses"][status] = entry["statuses"].get(status, 0) + 1
+                if status in ("SUCCESS", "SUCCESS_WITH_WARNINGS"):
+                    entry["successes"] += 1
+                elif status == "FAILED":
+                    entry["failures"] += 1
+                elif status == "BLOCKED_EXTERNAL":
+                    entry["blocked_external"] += 1
+                if ex.get("finished_at") and (
+                    entry["last_attempt_at"] is None or ex["finished_at"] > entry["last_attempt_at"]
+                ):
+                    entry["last_attempt_at"] = ex["finished_at"]
+                if ex.get("last_success_at") and (
+                    entry["last_success_at"] is None or ex["last_success_at"] > entry["last_success_at"]
+                ):
+                    entry["last_success_at"] = ex["last_success_at"]
+                if ex.get("error_message"):
+                    entry["last_error"] = ex.get("error_message")
+                for fld in ("records_discovered", "records_accepted", "records_rejected", "duplicates"):
+                    entry[fld] += int(ex.get(fld) or 0)
             manifest_json = {
                 "generated_at": datetime.now(timezone.utc).isoformat(),
                 "dataset": REPO_ID,
                 "total_active_jobs": len(manifest_rows),
+                "total_published_records": len(manifest_rows),
                 "country_counts": country_counts,
                 "category_counts": category_counts,
+                "source_counts": source_counts,
+                "career_family_counts": family_counts,
+                "source_health": source_health,
+                "sources_attempted": sum(v["attempts"] for v in source_health.values()),
+                "sources_succeeded": sum(v["successes"] for v in source_health.values()),
+                "sources_failed": sum(v["failures"] for v in source_health.values()),
+                "sources_blocked": sum(v["blocked_external"] for v in source_health.values()),
+                "source_executions": len(executions),
                 "partitions": len(partitions),
-                "schema_version": "1.0",
+                "schema_version": "1.1",
             }
             (out_root / "manifest.json").write_text(json.dumps(manifest_json, ensure_ascii=False, indent=2), encoding="utf-8")
             # Also write a stable copy for workflow artifact upload.

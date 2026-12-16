@@ -22,8 +22,22 @@ jobs:
         run: python scripts/analyze_hf_jobs.py | tee analysis_output.txt
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Analysis summary
+        if: always()
+        run: |
+          {
+            echo "## HF jobs analysis summary"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo ""
+            echo '```'
+            head -n 80 analysis_output.txt 2>/dev/null || echo "no analysis output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: hf-jobs-analysis
           path: analysis_output.txt
+          if-no-files-found: ignore
           retention-days: 7

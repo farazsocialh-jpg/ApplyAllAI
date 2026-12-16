@@ -109,7 +109,13 @@ def test_harvester_mapping_keys():
         "remote", "description_text", "salary_min", "salary_max",
         "posted_at", "closing_date", "apply_url", "source",
     }
-    assert set(record.keys()) == expected_keys
+    assert expected_keys <= set(record.keys())
+    for provenance_key in (
+        "source_id", "source_name", "source_url", "source_job_id",
+        "first_seen_at", "last_seen_at", "ingested_at", "country_code",
+        "content_hash", "deduplication_key",
+    ):
+        assert provenance_key in record
     assert record["source"] == "schema_jsonld"
     assert record["title"] == "Backend Engineer"
     assert record["apply_url"] == "https://example.com/jobs/1"

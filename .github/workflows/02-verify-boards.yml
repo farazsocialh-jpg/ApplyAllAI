@@ -23,6 +23,7 @@ jobs:
   verify:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       LIMIT_PER_ATS: ${{ inputs.limit_per_ats || '0' }}
     steps:
@@ -36,6 +37,34 @@ jobs:
         run: python -m pip install --quiet httpx
       - name: Verify boards
         run: python scripts/verify_boards.py --limit-per-ats "$LIMIT_PER_ATS"
+      - name: Verification summary
+        if: always()
+        run: |
+          {
+            echo "## ATS board verification summary"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo "- Limit per ATS: ${LIMIT_PER_ATS}"
+            echo ""
+            python - <<'PY'
+          import json
+          data = json.load(open('data/verified_boards.json'))
+          boards = data.get('boards') or []
+          by_ats = {}
+          for b in boards:
+              by_ats[b.get('ats')] = by_ats.get(b.get('ats'), 0) + 1
+          print(f"- Verified boards approved: {len(boards)}")
+          print(f"- Generated: {data.get('generated')}")
+          print("")
+          print("| ATS | Verified boards |")
+          print("|---|---|")
+          for ats, n in sorted(by_ats.items()):
+              print(f"| {ats} | {n} |")
+          if not boards:
+              print("")
+              print("**Warning:** zero approved boards. Production fetching fails closed (no ATS boards) until verification succeeds.")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Commit verified boards
         run: |
           git config user.name "github-actions[bot]"

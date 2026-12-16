@@ -7,7 +7,7 @@
 
 ## Discovery/verification
 - `01-discover-boards.yml` discovers ATS boards and uploads `discovered_boards.json`.
-- `02-verify-boards.yml` verifies discovered boards and produces `verified_boards.json`.
+- `02-verify-boards.yml` verifies discovered boards and produces `verified_boards.json`; production fetching fails closed when no boards are approved.
 - `scripts/fetch_sources.py` consumes verified boards first (safe gate), falls back to discovered only when verified file is absent/unusable.
 
 ## Maintenance

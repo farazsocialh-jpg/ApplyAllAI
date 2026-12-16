@@ -15,6 +15,7 @@ concurrency:
 jobs:
   discover:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -27,6 +28,25 @@ jobs:
 
       - name: Discover boards
         run: python scripts/discover_boards.py
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## ATS board discovery summary"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo "- Note: discovered boards are unverified candidates and never enter production fetching without verification approval."
+            echo ""
+            echo "| ATS | Discovered candidates |"
+            echo "|---|---|"
+            python - <<'PY'
+          import json
+          data = json.load(open('data/discovered_boards.json'))
+          for ats, slugs in sorted(data.items()):
+              print(f"| {ats} | {len(slugs) if isinstance(slugs, list) else 0} |")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit discovered boards
         run: |

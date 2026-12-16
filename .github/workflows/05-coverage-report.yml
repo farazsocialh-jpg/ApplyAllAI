@@ -41,6 +41,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
+          set -euo pipefail
           mkdir -p "$(dirname "${{ inputs.output_path || 'data/coverage_report.json' }}")"
           MANIFEST_ARG=""
           if [ -n "${{ inputs.manifest_path }}" ]; then
@@ -51,9 +52,22 @@ jobs:
             MANIFEST_ARG="--manifest ./sync_manifest_artifact/manifest.json"
           fi
           python scripts/coverage_report.py $MANIFEST_ARG --output "${{ inputs.output_path || 'data/coverage_report.json' }}"
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo "## Coverage report summary"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo ""
+            echo '```json'
+            head -c 4000 "${{ inputs.output_path || 'data/coverage_report.json' }}" 2>/dev/null || echo "report not generated"
+            echo ""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
-          path: ${{ inputs.output_path }}
+          path: ${{ inputs.output_path || 'data/coverage_report.json' }}
           retention-days: 30

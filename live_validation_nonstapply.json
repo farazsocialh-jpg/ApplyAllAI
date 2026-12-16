@@ -1,0 +1,300 @@
+{
+  "generated_at": "2026-12-16T06:05:11.072321+00:00",
+  "results": [
+    {
+      "source_id": "mustakbil",
+      "market": "Pakistan",
+      "country": "PK",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 500,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "US Healthcare Recruiter Jobs in Lahore, Pakistan",
+        "company": "Sthenos Technologies",
+        "country": "PK",
+        "source_id": "mustakbil",
+        "posted_at": null
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "canada_jobbank",
+      "market": "Canada",
+      "country": "CA",
+      "status": "SUCCESS_WITH_WARNINGS",
+      "http_status": 200,
+      "records": 25,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "insurance advisor",
+        "company": "Jobbank",
+        "country": "CA",
+        "source_id": "canada_jobbank",
+        "posted_at": "2026-11-02"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "nav",
+      "market": "Europe/Norway",
+      "country": "NO",
+      "status": "EMPTY_VALID",
+      "http_status": 200,
+      "records": 0,
+      "duration_ms": 0,
+      "error": null,
+      "sample": null,
+      "career_family_sample": null
+    },
+    {
+      "source_id": "arbeitsagentur",
+      "market": "Europe/Germany",
+      "country": "DE",
+      "status": "BLOCKED_EXTERNAL",
+      "http_status": 403,
+      "records": 0,
+      "duration_ms": 0,
+      "error": "HTTPStatusError: Client error '403 No match found for request' for url 'https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobs?size=100'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403",
+      "sample": null,
+      "career_family_sample": null
+    },
+    {
+      "source_id": "jobtech",
+      "market": "Europe/Sweden",
+      "country": "SE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 100,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Speciallärare i svenska till Fröviskolan 7-9",
+        "company": "Lindesbergs kommun",
+        "country": "UNKNOWN",
+        "source_id": "jobtech",
+        "posted_at": "2026-12-16"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "arbeitnow",
+      "market": "Europe",
+      "country": "DE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 300,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Störungstechniker / Technischer Support (m/w/d)",
+        "company": "Stadtritter GmbH",
+        "country": "UNKNOWN",
+        "source_id": "arbeitnow",
+        "posted_at": "2026-12-16"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "remotive",
+      "market": "Global remote",
+      "country": "GLOBAL_REMOTE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 11,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Remote Office Assistant",
+        "company": "Coalition Technologies",
+        "country": "GLOBAL_REMOTE",
+        "source_id": "remotive",
+        "posted_at": "2026-12-11"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "remoteok",
+      "market": "Global remote",
+      "country": "GLOBAL_REMOTE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 100,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Hefty (WoW Forever) â Artist / Graphic Designer",
+        "company": "GAMURS Group",
+        "country": "GLOBAL_REMOTE",
+        "source_id": "remoteok",
+        "posted_at": "2026-12-15"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "weworkremotely",
+      "market": "Global remote",
+      "country": "GLOBAL_REMOTE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 100,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Oasis Marketing Solutions: Healthcare Sales Specialist",
+        "company": "Weworkremotely",
+        "country": "GLOBAL_REMOTE",
+        "source_id": "weworkremotely",
+        "posted_at": "2026-12-15"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "himalayas",
+      "market": "Global remote",
+      "country": "GLOBAL_REMOTE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 20,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Lead Narrative Designer",
+        "company": "Crystal Dynamics",
+        "country": "GLOBAL_REMOTE",
+        "source_id": "himalayas",
+        "posted_at": "2026-12-16"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "jobicy",
+      "market": "Global remote",
+      "country": "GLOBAL_REMOTE",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 100,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Developer Advocate",
+        "company": "Elevenlabs",
+        "country": "GLOBAL_REMOTE",
+        "source_id": "jobicy",
+        "posted_at": "2026-12-16"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "workingnomads",
+      "market": "Global remote",
+      "country": "GLOBAL_REMOTE",
+      "status": "FAILED",
+      "http_status": 404,
+      "records": 0,
+      "duration_ms": 0,
+      "error": "HTTPStatusError: Client error '404 Not Found' for url 'https://www.workingnomads.com/api/external'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404",
+      "sample": null,
+      "career_family_sample": null
+    },
+    {
+      "source_id": "themuse",
+      "market": "Global",
+      "country": "GLOBAL",
+      "status": "BLOCKED_EXTERNAL",
+      "http_status": 403,
+      "records": 0,
+      "duration_ms": 0,
+      "error": "HTTPStatusError: Client error '403 Forbidden' for url 'https://www.themuse.com/api/public/jobs?page=1'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403",
+      "sample": null,
+      "career_family_sample": null
+    },
+    {
+      "source_id": "getonbrd",
+      "market": "LATAM/remote",
+      "country": "GLOBAL",
+      "status": "SUCCESS",
+      "http_status": 200,
+      "records": 321,
+      "duration_ms": 0,
+      "error": null,
+      "sample": {
+        "title": "Semi Senior Developer Back-end Golang (Bilingüe)",
+        "company": "Getonbrd",
+        "country": "GLOBAL_REMOTE",
+        "source_id": "getonbrd",
+        "posted_at": "2026-12-15"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "reliefweb",
+      "market": "Global humanitarian",
+      "country": "GLOBAL",
+      "status": "BLOCKED_EXTERNAL",
+      "http_status": 403,
+      "records": 0,
+      "duration_ms": 0,
+      "error": "HTTPStatusError: Client error '403 Forbidden' for url 'https://api.reliefweb.int/v2/jobs?appname=applyallai&limit=100&offset=0'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/403",
+      "sample": null,
+      "career_family_sample": null
+    },
+    {
+      "source_id": "usajobs",
+      "market": "United States",
+      "country": "US",
+      "status": "SKIPPED_CONFIGURATION",
+      "http_status": null,
+      "records": 0,
+      "duration_ms": 0,
+      "error": "USAJOBS_API_KEY and USAJOBS_USER_AGENT are required",
+      "sample": null,
+      "career_family_sample": null
+    },
+    {
+      "source_id": "ats_greenhouse",
+      "market": "Global ATS",
+      "country": "GLOBAL",
+      "status": "UNKNOWN",
+      "http_status": null,
+      "records": 25,
+      "duration_ms": 89,
+      "error": null,
+      "sample": {
+        "title": "AI Red Teamer",
+        "company": "10alabs",
+        "country": "UNKNOWN",
+        "source_id": "greenhouse",
+        "posted_at": "2026-12-14"
+      },
+      "career_family_sample": ""
+    },
+    {
+      "source_id": "ats_ashby",
+      "market": "Global ATS",
+      "country": "GLOBAL",
+      "status": "UNKNOWN",
+      "http_status": null,
+      "records": 7,
+      "duration_ms": 127,
+      "error": null,
+      "sample": {
+        "title": "Controller / Finance Manager",
+        "company": "0g",
+        "country": "SG",
+        "source_id": "ashby",
+        "posted_at": null
+      },
+      "career_family_sample": ""
+    }
+  ],
+  "summary": {
+    "sources_tested": 18,
+    "operational": 11,
+    "failed": 4,
+    "skipped_configuration": 1,
+    "total_records": 1609
+  }
+}

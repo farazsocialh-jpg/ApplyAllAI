@@ -239,14 +239,17 @@ def test_load_slugs_prefers_verified_boards_and_skips_unverified(monkeypatch, tm
 
     company = {"greenhouse": ["acme"], "lever": ["beta"]}
     discovered = {"greenhouse": ["discovered1"], "ashby": ["ashby-disc"]}
+    from datetime import datetime, timezone
+
     verified = {
+        "generated": datetime.now(timezone.utc).date().isoformat(),
         "boards": [
-            {"ats": "greenhouse", "slug": "acme", "verified_at": "2026-01-01T00:00:00Z", "url": "https://x"},
+            {"ats": "greenhouse", "slug": "acme", "verified_at": datetime.now(timezone.utc).isoformat(), "url": "https://x"},
             {"ats": "greenhouse", "slug": "verified-only", "verified": True},
             {"ats": "lever", "slug": "bad-unverified", "verified": False},
             {"ats": "ashby", "slug": ""},
             "not-a-dict",
-        ]
+        ],
     }
     (tmp_path / "company_slugs.json").write_text(json.dumps(company))
     (tmp_path / "discovered_boards.json").write_text(json.dumps(discovered))
@@ -269,7 +272,7 @@ def test_load_slugs_prefers_verified_boards_and_skips_unverified(monkeypatch, tm
     assert ashby == []
 
 
-def test_load_slugs_falls_back_to_discovered_when_verified_missing(monkeypatch, tmp_path):
+def test_load_slugs_fails_closed_when_verified_missing(monkeypatch, tmp_path):
     import json
     import scripts.fetch_sources as fs
 
@@ -279,10 +282,15 @@ def test_load_slugs_falls_back_to_discovered_when_verified_missing(monkeypatch, 
     monkeypatch.setattr(fs, "SLUGS_PATH", tmp_path / "company_slugs.json")
     monkeypatch.setattr(fs, "DISCOVERED_PATH", tmp_path / "discovered_boards.json")
     monkeypatch.setattr(fs, "VERIFIED_BOARDS_PATH", tmp_path / "verified_boards.json")
+    monkeypatch.delenv("APPLYALLAI_ALLOW_DISCOVERED_FALLBACK", raising=False)
 
+    # Fail closed by default: no verified approval file -> zero production boards.
+    assert fs.load_slugs() == {}
+
+    # Explicit safe policy allows a controlled discovered fallback.
+    monkeypatch.setenv("APPLYALLAI_ALLOW_DISCOVERED_FALLBACK", "1")
     slugs = fs.load_slugs()
-    gh = [s for s, _ in slugs.get("greenhouse", [])]
-    assert gh == ["acme", "disc"]
+    assert [s for s, _ in slugs.get("greenhouse", [])] == ["disc"]
     assert [s for s, _ in slugs.get("ashby", [])] == ["a1"]
 
 

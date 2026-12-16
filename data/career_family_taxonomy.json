@@ -1,0 +1,90 @@
+{
+  "version": "1.0",
+  "description": "Career-family search-term mappings. Used for upstream query parameters where a source supports them and for transparent, explainable downstream classification otherwise.",
+  "families": {
+    "data-engineering": {
+      "display_name": "Data Engineering",
+      "search_terms": ["data engineer", "etl developer", "analytics engineer", "data platform"],
+      "title_patterns": ["data engineer", "etl", "analytics engineer", "data platform", "data warehouse", "big data engineer"],
+      "category": "data_ai"
+    },
+    "business-intelligence": {
+      "display_name": "Business Intelligence",
+      "search_terms": ["business intelligence", "bi analyst", "bi developer", "power bi", "tableau"],
+      "title_patterns": ["business intelligence", "bi analyst", "bi developer", "power bi", "tableau", "reporting analyst"],
+      "category": "data_ai"
+    },
+    "data-analytics": {
+      "display_name": "Data Analytics",
+      "search_terms": ["data analyst", "analytics analyst", "product analyst"],
+      "title_patterns": ["data analyst", "analytics", "analyst data", "product analyst", "reporting"],
+      "category": "data_ai"
+    },
+    "data-science": {
+      "display_name": "Data Science",
+      "search_terms": ["data scientist", "machine learning", "ml engineer", "ai engineer"],
+      "title_patterns": ["data scientist", "machine learning", "ml engineer", "ai engineer", "artificial intelligence", "deep learning"],
+      "category": "data_ai"
+    },
+    "software-engineering": {
+      "display_name": "Software Engineering",
+      "search_terms": ["software engineer", "developer", "backend engineer", "frontend engineer"],
+      "title_patterns": ["software engineer", "developer", "programmer", "backend", "frontend", "full stack", "fullstack", "mobile engineer", "android", "ios"],
+      "category": "it_software"
+    },
+    "devops-platform": {
+      "display_name": "DevOps and Platform Engineering",
+      "search_terms": ["devops", "platform engineer", "site reliability", "sre"],
+      "title_patterns": ["devops", "platform engineer", "site reliability", "sre", "infrastructure engineer", "release engineer", "kubernetes"],
+      "category": "it_software"
+    },
+    "cybersecurity": {
+      "display_name": "Cybersecurity",
+      "search_terms": ["cybersecurity", "security engineer", "information security"],
+      "title_patterns": ["cybersecurity", "cyber security", "security engineer", "security analyst", "infosec", "information security", "soc analyst", "penetration tester"],
+      "category": "it_software"
+    },
+    "cloud-engineering": {
+      "display_name": "Cloud Engineering",
+      "search_terms": ["cloud engineer", "cloud architect", "aws engineer", "azure engineer"],
+      "title_patterns": ["cloud engineer", "cloud architect", "aws", "azure", "gcp", "cloud infrastructure"],
+      "category": "it_software"
+    },
+    "product-project-management": {
+      "display_name": "Product and Project Management",
+      "search_terms": ["product manager", "project manager", "program manager", "scrum master"],
+      "title_patterns": ["product manager", "product owner", "project manager", "program manager", "scrum master", "project coordinator", "delivery manager"],
+      "category": "operations_ngo"
+    },
+    "finance": {
+      "display_name": "Finance",
+      "search_terms": ["finance", "accountant", "financial analyst", "auditor"],
+      "title_patterns": ["finance", "financial", "accountant", "accounting", "auditor", "audit", "bookkeeper", "controller", "treasury", "tax"],
+      "category": "finance"
+    },
+    "human-resources": {
+      "display_name": "Human Resources",
+      "search_terms": ["human resources", "hr", "recruiter", "talent acquisition"],
+      "title_patterns": ["human resources", "hr ", " hr", "recruiter", "talent acquisition", "people operations", "payroll specialist"],
+      "category": "operations_ngo"
+    },
+    "marketing": {
+      "display_name": "Marketing",
+      "search_terms": ["marketing", "digital marketing", "growth", "content marketing"],
+      "title_patterns": ["marketing", "growth", "seo", "social media", "content strategist", "brand", "copywriter", "communications"],
+      "category": "sales_marketing"
+    },
+    "operations": {
+      "display_name": "Operations",
+      "search_terms": ["operations", "operations manager", "logistics", "supply chain"],
+      "title_patterns": ["operations", "logistics", "supply chain", "warehouse manager", "production manager", "procurement", "coordinator"],
+      "category": "operations_ngo"
+    },
+    "general": {
+      "display_name": "General/All",
+      "search_terms": [],
+      "title_patterns": [],
+      "category": "general"
+    }
+  }
+}

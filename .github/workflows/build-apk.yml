@@ -38,7 +38,14 @@ jobs:
               - '.github/workflows/build-apk.yml'
             backend:
               - 'backend/**'
-              - '.github/workflows/build-apk.yml'
+              - 'scripts/**'
+              - 'data/**'
+              - 'tests/**'
+              - 'api/**'
+              - 'requirements.txt'
+              - 'pyproject.toml'
+              - 'backend/pyproject.toml'
+              - '.github/workflows/**'
 
   debug-apk:
     name: Build debug APK
