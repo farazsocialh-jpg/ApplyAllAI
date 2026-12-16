@@ -293,7 +293,7 @@ object DiscoveryClient {
         REGION_COUNTRIES[slug.orEmpty()].orEmpty()
 
     private val COUNTRY_NAMES: Map<String, String> = mapOf(
-        "united kingdom" to "GB", "great britain" to "GB",
+        "united kingdom" to "GB", "great britain" to "GB", "uk" to "GB",
         "united states" to "US", "usa" to "US",
         "united arab emirates" to "AE", "uae" to "AE",
         "saudi arabia" to "SA", "south africa" to "ZA", "south korea" to "KR",
