@@ -2274,6 +2274,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun setApiAuthToken(token: String) = screens.authSettings.setApiAuthToken(token)
 
+    fun setRemoteProcessingConsent(enabled: Boolean) =
+        screens.authSettings.setRemoteProcessingConsent(enabled)
+
     fun registerAccount(email: String, password: String, fullName: String) = screens.authSettings.registerAccount(email, password, fullName)
     fun signInAccount(email: String, password: String) = screens.authSettings.signInAccount(email, password)
     fun signOutAccount() = screens.authSettings.signOutAccount()
