@@ -3020,8 +3020,8 @@ NATIONAL_SOURCES = {
     "canada_jobbank": fetch_canada_jobbank,
     "himalayas": fetch_himalayas,
     "jobicy": fetch_jobicy,
-    "workingnomads": fetch_workingnomads,
-    "themuse": fetch_themuse,
+    # workingnomads and themuse endpoints are currently broken (404/403);
+    # disabled to avoid false coverage until repaired.
     "brightspyre": fetch_brightspyre,
     "jobz_pk": fetch_jobz_pk,
     "paperpk": fetch_paperpk,

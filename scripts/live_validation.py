@@ -58,8 +58,7 @@ def build_subjects(selected: list[str] | None = None):
     add("weworkremotely", "Global remote", "GLOBAL_REMOTE", lambda: fs.fetch_weworkremotely_rss())
     add("himalayas", "Global remote", "GLOBAL_REMOTE", lambda: fs.fetch_himalayas())
     add("jobicy", "Global remote", "GLOBAL_REMOTE", lambda: fs.fetch_jobicy())
-    add("workingnomads", "Global remote", "GLOBAL_REMOTE", lambda: fs.fetch_workingnomads())
-    add("themuse", "Global", "GLOBAL", lambda: fs.fetch_themuse())
+    # workingnomads and themuse are disabled (broken endpoints).
     add("getonbrd", "LATAM/remote", "GLOBAL", lambda: fs.fetch_getonbrd())
     add("reliefweb", "Global humanitarian", "GLOBAL", lambda: fs.fetch_reliefweb())
     add("usajobs", "United States", "US", lambda: fs.fetch_usajobs())

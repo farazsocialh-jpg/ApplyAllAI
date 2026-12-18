@@ -468,6 +468,8 @@ def _listing(
     data.setdefault("first_seen_at", None)
     data.setdefault("last_verified_at", None)
     # The client renders and orders results; this score is advisory metadata.
+    # Device FitScoring is the single display authority for fit scores; backend
+    # match_score must never be shown as the user-facing fit score.
     data["match_score_advisory"] = True
     return data
 
