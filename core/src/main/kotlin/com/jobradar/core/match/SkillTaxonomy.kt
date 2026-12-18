@@ -129,7 +129,6 @@ object SkillTaxonomy {
         "SQL" to "Redshift",
         "Python" to "PySpark",
         "Docker" to "Kubernetes",
-        "ETL" to "dbt",
         "ETL" to "Apache NiFi",
         "Data warehouse" to "Snowflake",
         // Phase A related (not synonyms)

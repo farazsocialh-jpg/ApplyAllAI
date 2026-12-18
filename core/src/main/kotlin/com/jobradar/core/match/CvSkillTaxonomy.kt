@@ -308,6 +308,13 @@ object CvSkillTaxonomy {
         .flatMap { term -> (listOf(term.canonical) + term.aliases).map { it to term } }
         .sortedByDescending { (name, _) -> name.length }
 
+    /** Aho-Corasick recogniser over every canonical name and alias. */
+    private val conceptRecogniser: AhoCorasick = AhoCorasick.build(
+        terms.flatMap { term ->
+            (listOf(term.canonical) + term.aliases).map { name -> name to term.canonical }
+        }.distinctBy { it.first.lowercase().trim() },
+    )
+
     /** Returns the canonical concept for an exact skill name or a known synonym. */
     fun find(raw: String): SkillTerm? = byKey[key(raw)]
 
@@ -327,12 +334,11 @@ object CvSkillTaxonomy {
     fun conceptsIn(text: String): List<SkillTerm> {
         if (text.isBlank()) return emptyList()
         val found = linkedMapOf<String, SkillTerm>()
-        for ((name, term) in aliases) {
-            if (name.length < 2) continue
-            val pattern = Regex(
-                """(?i)(?<![A-Za-z0-9])${Regex.escape(name)}(?![A-Za-z0-9])""",
-            )
-            if (pattern.containsMatchIn(text)) found.putIfAbsent(term.canonical.lowercase(), term)
+        val byCanonical = terms.associateBy { it.canonical }
+        for (hit in conceptRecogniser.findWholeWords(text)) {
+            val term = byCanonical[hit.value] ?: continue
+            if (term.canonical.length < 2) continue
+            found.putIfAbsent(term.canonical.lowercase(), term)
         }
         return found.values.toList()
     }

@@ -425,6 +425,7 @@ data class RadarUiState(
     val syncStatus: SyncState = SyncState.IDLE,
     val outboxSyncState: SyncState = SyncState.IDLE,
     val plausibleOptIn: Boolean = true,
+    val strictEligibility: Boolean = false,
     val remoteProcessingConsent: Boolean = false,
     val applyInFlight: Boolean = false,
     val urlCheck: UrlCheck? = null,
@@ -563,6 +564,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             timezone = preferences.getString("timezone", null)?.takeIf { it.isNotBlank() }
                 ?: TimeZone.getDefault().id,
             emailIntelEnabled = preferences.getBoolean("email_intel", false),
+            strictEligibility = preferences.getBoolean("strict_eligibility", false),
             remoteProcessingConsent = com.jobradar.app.data.ProcessingConsentStore
                 .load(preferences).granted.isNotEmpty(),
             onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
@@ -1440,6 +1442,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             search = current.search,
             filter = current.filter,
             showPlausible = current.plausibleOptIn,
+            strictEligibility = current.strictEligibility,
             preferredCity = current.selectedCity.ifBlank {
                 inferCityName(profile.location.ifBlank { current.activePersona.location })
             },
@@ -1511,6 +1514,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setMode(mode: FeedMode) = screens.feed.setMode(mode)
 
     fun setPlausibleOptIn(show: Boolean) = screens.feed.setPlausibleOptIn(show)
+    fun setStrictEligibility(strict: Boolean) {
+        preferences.edit().putBoolean("strict_eligibility", strict).apply()
+        screens.feed.setStrictEligibility(strict)
+    }
 
     fun focusNext() = screens.feed.focusNext()
 

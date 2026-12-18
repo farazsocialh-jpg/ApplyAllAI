@@ -498,6 +498,13 @@ fun RadarFeedScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Filters", style = MaterialTheme.typography.titleLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = state.strictEligibility,
+                        onClick = { vm.setStrictEligibility(!state.strictEligibility) },
+                        label = { Text("Strict eligibility") },
+                    )
+                }
                 Text("Work mode", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(

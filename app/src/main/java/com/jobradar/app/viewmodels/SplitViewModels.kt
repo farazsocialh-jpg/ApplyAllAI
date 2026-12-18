@@ -140,6 +140,7 @@ class RadarFeedViewModel(
     fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
 
     fun setPlausibleOptIn(show: Boolean) = update { refresh(it.copy(plausibleOptIn = show)) }
+    fun setStrictEligibility(strict: Boolean) = update { refresh(it.copy(strictEligibility = strict)) }
 
     fun focusNext() = update {
         if (it.feed.isEmpty()) it else it.copy(focusIndex = (it.focusIndex + 1) % it.feed.size)

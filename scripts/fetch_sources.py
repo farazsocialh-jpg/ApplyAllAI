@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import career_taxonomy  # noqa: E402
 import source_runtime  # noqa: E402
+import html_text  # noqa: E402
 from source_runtime import (  # noqa: E402
     BLOCKED_EXTERNAL,
     DISABLED,
@@ -304,6 +305,10 @@ def normalize_record(rec: Dict[str, Any], source: str) -> Dict[str, Any]:
     source_job_id = str(rec.get("source_job_id") or raw_job_id or job_id)
     company = clean_company(rec.get("company") or rec.get("company_name") or rec.get("employer") or "", apply_url)
     description = rec.get("description") or rec.get("description_text") or rec.get("descriptionPlain") or ""
+    try:
+        description = html_text.html_to_markdown(description)
+    except Exception:
+        description = " ".join(str(description).split())
     now = datetime.now(timezone.utc).isoformat()
     first_seen = rec.get("first_seen_at") or normalize_date(rec.get("posted_at") or rec.get("date") or rec.get("published_at")) or now
     record = {
@@ -712,10 +717,13 @@ def _clean_stapply_description(value: Any, max_chars: int = STAPPLY_DESCRIPTION_
     """Strip markup and cap Stapply descriptions before writing fetched JSONL."""
     if value is None:
         return ""
-    text = str(value)
-    if "<" in text and ">" in text:
-        text = _HTML_TAG_RE.sub(" ", text)
-    text = " ".join(text.split())
+    try:
+        text = html_text.html_to_markdown(value, max_chars=max_chars)
+    except Exception:
+        text = str(value)
+        if "<" in text and ">" in text:
+            text = _HTML_TAG_RE.sub(" ", text)
+        text = " ".join(text.split())
     return text[:max_chars]
 
 

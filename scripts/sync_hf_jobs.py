@@ -17,6 +17,11 @@ from huggingface_hub import HfApi
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+try:
+    import html_text  # noqa: E402
+except Exception:  # pragma: no cover
+    html_text = None
+
 REPO_ID = "Ferax12/applyallai-jobs"
 
 BASE_INDEX_COLS = [
@@ -84,6 +89,11 @@ def write_jsonl(records, path):
 def strip_html(text):
     if not text:
         return ""
+    if html_text is not None:
+        try:
+            return html_text.html_to_markdown(text)
+        except Exception:
+            pass
     return BeautifulSoup(str(text), "html.parser").get_text(" ", strip=True)
 
 
@@ -306,12 +316,13 @@ def main(argv=None):
     parser.add_argument("--input-dir", default=None)
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument(
-        "--source-manifest",
+    parser.add_argument("--source-manifest",
         action="append",
         default=None,
         help="Path(s) to fetch stage source_manifest*.json files",
     )
+    parser.add_argument("--quarantine", default=None, help="Path to write quarantined (dropped) records JSONL")
+    parser.add_argument("--health-json", default=None, help="Path to write ingestion health JSON summary")
     args = parser.parse_args(argv)
 
     source_manifests: list[dict] = []
@@ -539,6 +550,23 @@ def main(argv=None):
         """
     )
 
+    # Content-hash dedup: collapse rows sharing a content hash.
+    con.execute(
+        """
+        CREATE TABLE deduped_ch AS
+        SELECT * EXCLUDE (rn) FROM (
+            SELECT *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY CASE WHEN content_hash IS NULL OR TRIM(content_hash) = '' THEN job_id ELSE content_hash END
+                    ORDER BY posted_at DESC NULLS LAST
+                ) AS rn
+            FROM deduped
+        ) WHERE rn = 1
+        """
+    )
+    con.execute("DROP TABLE deduped")
+    con.execute("ALTER TABLE deduped_ch RENAME TO deduped")
+
     con.execute("CREATE TABLE region_map (country VARCHAR, region VARCHAR)")
     if COUNTRY_TO_REGION:
         con.executemany("INSERT INTO region_map VALUES (?, ?)", list(COUNTRY_TO_REGION.items()))
@@ -564,6 +592,49 @@ def main(argv=None):
         )
         """
     )
+
+    # Quarantine records dropped during dedup / expiry filtering.
+    quarantined_count = 0
+    quarantined_by_source: dict = {}
+    try:
+        quarantine_path = Path(args.quarantine) if getattr(args, "quarantine", None) else (out_root / "quarantine.jsonl")
+        quarantine_path.parent.mkdir(parents=True, exist_ok=True)
+        quarantined: list[dict] = []
+        try:
+            cols = [d[0] for d in con.execute("SELECT * FROM raw LIMIT 0").description]
+            rows = con.execute("SELECT * FROM raw WHERE job_id NOT IN (SELECT job_id FROM deduped)").fetchall()
+            for r in rows:
+                rec = dict(zip(cols, r))
+                rec["_quarantine_reason"] = "deduplicated"
+                rec["_quarantined_at"] = datetime.now(timezone.utc).isoformat()
+                quarantined.append(rec)
+        except Exception:
+            pass
+        try:
+            cols = [d[0] for d in con.execute("SELECT * FROM deduped LIMIT 0").description]
+            rows = con.execute("SELECT * FROM deduped WHERE job_id NOT IN (SELECT job_id FROM active)").fetchall()
+            for r in rows:
+                rec = dict(zip(cols, r))
+                rec["_quarantine_reason"] = "expired_or_filtered"
+                rec["_quarantined_at"] = datetime.now(timezone.utc).isoformat()
+                quarantined.append(rec)
+        except Exception:
+            pass
+        for rec in quarantined:
+            sid = str(rec.get("source_id") or "unknown")
+            quarantined_by_source[sid] = quarantined_by_source.get(sid, 0) + 1
+        if str(quarantine_path).endswith(".gz"):
+            import gzip as _gzip
+            _fh = _gzip.open(quarantine_path, "wt", encoding="utf-8")
+        else:
+            _fh = quarantine_path.open("w", encoding="utf-8")
+        with _fh as f:
+            for rec in quarantined:
+                f.write(json.dumps(rec, default=str, ensure_ascii=False) + "\n")
+        quarantined_count = len(quarantined)
+        print(f"Wrote {quarantined_count} quarantined records to {quarantine_path}", flush=True)
+    except Exception as exc:
+        print(f"Warning: quarantine write failed: {exc}", flush=True)
 
     partitions = con.execute(
         "SELECT DISTINCT country, category FROM active ORDER BY country, category"
@@ -1037,6 +1108,24 @@ def main(argv=None):
 
     total = con.execute("SELECT COUNT(*) FROM active").fetchone()[0]
     print(f"Prepared {total} active jobs into {out_root} ({len(partitions)} partitions)", flush=True)
+
+    # Emit a health JSON summary.
+    try:
+        health_path = Path(args.health_json) if getattr(args, "health_json", None) else (out_root / "health.json")
+        health_path.parent.mkdir(parents=True, exist_ok=True)
+        health_summary = {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "dataset": REPO_ID,
+            "records_active": int(total),
+            "records_quarantined": int(quarantined_count),
+            "quarantined_by_source": quarantined_by_source,
+            "partitions": len(partitions),
+            "dry_run": bool(args.dry_run),
+        }
+        health_path.write_text(json.dumps(health_summary, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"Wrote health summary to {health_path}", flush=True)
+    except Exception as exc:
+        print(f"Warning: health JSON write failed: {exc}", flush=True)
 
     if args.dry_run:
         print("Dry run: skipping Hugging Face upload.", flush=True)

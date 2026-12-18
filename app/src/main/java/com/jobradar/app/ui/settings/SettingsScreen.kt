@@ -388,6 +388,18 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Strict eligibility", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Hide jobs whose eligibility is unclear instead of showing them.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extras.muted,
+                            )
+                        }
+                        Switch(checked = state.strictEligibility, onCheckedChange = { vm.setStrictEligibility(it) })
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Anonymous Discovery", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         Switch(checked = anonymousDiscovery, onCheckedChange = { anonymousDiscovery = it })
                     }
