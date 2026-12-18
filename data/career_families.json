@@ -1,0 +1,367 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-15",
+  "count": 30,
+  "families": [
+    {
+      "id": "CF01",
+      "name": "Software and IT",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Software and IT"
+      ]
+    },
+    {
+      "id": "CF02",
+      "name": "Data engineering, analytics and BI",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Data engineering, analytics and BI"
+      ]
+    },
+    {
+      "id": "CF03",
+      "name": "Artificial intelligence and machine learning",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Artificial intelligence and machine learning"
+      ]
+    },
+    {
+      "id": "CF04",
+      "name": "Engineering and manufacturing",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Engineering and manufacturing"
+      ]
+    },
+    {
+      "id": "CF05",
+      "name": "Environmental science and chemistry",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Environmental science and chemistry"
+      ]
+    },
+    {
+      "id": "CF06",
+      "name": "Energy and renewable energy",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Energy and renewable energy"
+      ]
+    },
+    {
+      "id": "CF07",
+      "name": "Healthcare and medicine",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Healthcare and medicine"
+      ]
+    },
+    {
+      "id": "CF08",
+      "name": "Life sciences and biotechnology",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Life sciences and biotechnology"
+      ]
+    },
+    {
+      "id": "CF09",
+      "name": "Academic teaching and research",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Academic teaching and research"
+      ]
+    },
+    {
+      "id": "CF10",
+      "name": "Education and training",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Education and training"
+      ]
+    },
+    {
+      "id": "CF11",
+      "name": "Finance, accounting and banking",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Finance, accounting and banking"
+      ]
+    },
+    {
+      "id": "CF12",
+      "name": "Legal and compliance",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Legal and compliance"
+      ]
+    },
+    {
+      "id": "CF13",
+      "name": "Business and management",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Business and management"
+      ]
+    },
+    {
+      "id": "CF14",
+      "name": "Human resources and recruitment",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Human resources and recruitment"
+      ]
+    },
+    {
+      "id": "CF15",
+      "name": "Sales and marketing",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Sales and marketing"
+      ]
+    },
+    {
+      "id": "CF16",
+      "name": "Construction and architecture",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Construction and architecture"
+      ]
+    },
+    {
+      "id": "CF17",
+      "name": "Agriculture and food production",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Agriculture and food production"
+      ]
+    },
+    {
+      "id": "CF18",
+      "name": "Logistics and supply chain",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Logistics and supply chain"
+      ]
+    },
+    {
+      "id": "CF19",
+      "name": "Hospitality and tourism",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Hospitality and tourism"
+      ]
+    },
+    {
+      "id": "CF20",
+      "name": "Retail and customer service",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Retail and customer service"
+      ]
+    },
+    {
+      "id": "CF21",
+      "name": "Government and public administration",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Government and public administration"
+      ]
+    },
+    {
+      "id": "CF22",
+      "name": "Non-profit and humanitarian work",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Non-profit and humanitarian work"
+      ]
+    },
+    {
+      "id": "CF23",
+      "name": "Mining and natural resources",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Mining and natural resources"
+      ]
+    },
+    {
+      "id": "CF24",
+      "name": "Telecommunications",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Telecommunications"
+      ]
+    },
+    {
+      "id": "CF25",
+      "name": "Media, arts and design",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Media, arts and design"
+      ]
+    },
+    {
+      "id": "CF26",
+      "name": "Skilled trades and technical services",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Skilled trades and technical services"
+      ]
+    },
+    {
+      "id": "CF27",
+      "name": "Security and safety",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Security and safety"
+      ]
+    },
+    {
+      "id": "CF28",
+      "name": "Procurement and operations",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Procurement and operations"
+      ]
+    },
+    {
+      "id": "CF29",
+      "name": "Research and development",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Research and development"
+      ]
+    },
+    {
+      "id": "CF30",
+      "name": "Other professional occupations",
+      "synonyms": [],
+      "local_titles": {},
+      "related_occupations": [],
+      "industry_skills": [],
+      "abbreviations": [],
+      "search_phrases": [
+        "Other professional occupations"
+      ]
+    }
+  ]
+}

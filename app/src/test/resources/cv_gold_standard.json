@@ -1,0 +1,22 @@
+[
+  {
+    "id": "cv_data_bi_01",
+    "text": "Amina Tariq\namina.tariq.example@mail.invalid | +92-300-5550191 | Islamabad, Pakistan\nSUMMARY\nSenior BI Engineer with 6 years building Power BI, SQL, and dbt pipelines.\nEXPERIENCE\nSenior BI Engineer | Insight Analytics | 2022-01 - Present\nBuilt Snowflake and BigQuery semantic models.\nEDUCATION\nBS Computer Science | NUST | 2014-09 - 2018-06\nSKILLS\nSQL, Power BI, Python, Snowflake, BigQuery, dbt",
+    "expected": {
+      "fullName": "Amina Tariq",
+      "email": "amina.tariq.example@mail.invalid",
+      "skills": ["SQL", "Power BI", "Python", "Snowflake", "BigQuery", "dbt"],
+      "domain": "DATA_BI"
+    }
+  },
+  {
+    "id": "cv_env_hse_02",
+    "text": "Dr. Lukas Weber\nlukas.weber.example@mail.invalid | +49-170-5550142 | Munich, Germany\nSUMMARY\nEnvironmental Chemist specializing in wastewater remediation, HPLC, and OHSMS.\nEXPERIENCE\nEnvironmental Chemist | EuroLab GmbH | 2020-03 - Present\nLed GC-MS microplastic water quality monitoring.\nEDUCATION\nPhD Environmental Chemistry | TUM | 2015-10 - 2019-12\nSKILLS\nHPLC, GC-MS, FTIR, ArcGIS, Wastewater, OHSMS",
+    "expected": {
+      "fullName": "Dr. Lukas Weber",
+      "email": "lukas.weber.example@mail.invalid",
+      "skills": ["HPLC", "GC-MS", "FTIR", "ArcGIS", "Wastewater", "OHSMS"],
+      "domain": "ENVIRONMENTAL_HSE"
+    }
+  }
+]

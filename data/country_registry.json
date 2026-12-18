@@ -1,0 +1,5816 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-15",
+  "source": "UN M49 via tmrk gist",
+  "count": 248,
+  "countries": [
+    {
+      "country_code": "AD",
+      "country_name": "Andorra",
+      "alpha3": "AND",
+      "m49_code": 20,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "ca"
+      ],
+      "supported_languages": [
+        "ca"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AE",
+      "country_name": "United Arab Emirates",
+      "alpha3": "ARE",
+      "m49_code": 784,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AF",
+      "country_name": "Afghanistan",
+      "alpha3": "AFG",
+      "m49_code": 4,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ps",
+        "fa"
+      ],
+      "supported_languages": [
+        "ps",
+        "fa"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AG",
+      "country_name": "Antigua and Barbuda",
+      "alpha3": "ATG",
+      "m49_code": 28,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AI",
+      "country_name": "Anguilla",
+      "alpha3": "AIA",
+      "m49_code": 660,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "AL",
+      "country_name": "Albania",
+      "alpha3": "ALB",
+      "m49_code": 8,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "sq"
+      ],
+      "supported_languages": [
+        "sq"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AM",
+      "country_name": "Armenia",
+      "alpha3": "ARM",
+      "m49_code": 51,
+      "region": "Caucasus",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "hy",
+        "ru"
+      ],
+      "supported_languages": [
+        "hy",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AO",
+      "country_name": "Angola",
+      "alpha3": "AGO",
+      "m49_code": 24,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "pt"
+      ],
+      "supported_languages": [
+        "pt"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AQ",
+      "country_name": "Antarctica",
+      "alpha3": "ATA",
+      "m49_code": 10,
+      "region": "Oceania",
+      "subregion": "",
+      "un_region_code": null,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AR",
+      "country_name": "Argentina",
+      "alpha3": "ARG",
+      "m49_code": 32,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AS",
+      "country_name": "American Samoa",
+      "alpha3": "ASM",
+      "m49_code": 16,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AT",
+      "country_name": "Austria",
+      "alpha3": "AUT",
+      "m49_code": 40,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "de"
+      ],
+      "supported_languages": [
+        "de"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AU",
+      "country_name": "Australia",
+      "alpha3": "AUS",
+      "m49_code": 36,
+      "region": "Oceania",
+      "subregion": "Australia and New Zealand",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AW",
+      "country_name": "Aruba",
+      "alpha3": "ABW",
+      "m49_code": 533,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "AX",
+      "country_name": "Åland Islands",
+      "alpha3": "ALA",
+      "m49_code": 248,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "AZ",
+      "country_name": "Azerbaijan",
+      "alpha3": "AZE",
+      "m49_code": 31,
+      "region": "Caucasus",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "az",
+        "ru"
+      ],
+      "supported_languages": [
+        "az",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BA",
+      "country_name": "Bosnia and Herzegovina",
+      "alpha3": "BIH",
+      "m49_code": 70,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "bs",
+        "hr",
+        "sr"
+      ],
+      "supported_languages": [
+        "bs",
+        "hr",
+        "sr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BB",
+      "country_name": "Barbados",
+      "alpha3": "BRB",
+      "m49_code": 52,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BD",
+      "country_name": "Bangladesh",
+      "alpha3": "BGD",
+      "m49_code": 50,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "bn"
+      ],
+      "supported_languages": [
+        "bn"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BE",
+      "country_name": "Belgium",
+      "alpha3": "BEL",
+      "m49_code": 56,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "nl",
+        "fr",
+        "de"
+      ],
+      "supported_languages": [
+        "nl",
+        "fr",
+        "de"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BF",
+      "country_name": "Burkina Faso",
+      "alpha3": "BFA",
+      "m49_code": 854,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BG",
+      "country_name": "Bulgaria",
+      "alpha3": "BGR",
+      "m49_code": 100,
+      "region": "Balkans",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "bg"
+      ],
+      "supported_languages": [
+        "bg"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BH",
+      "country_name": "Bahrain",
+      "alpha3": "BHR",
+      "m49_code": 48,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BI",
+      "country_name": "Burundi",
+      "alpha3": "BDI",
+      "m49_code": 108,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BJ",
+      "country_name": "Benin",
+      "alpha3": "BEN",
+      "m49_code": 204,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BL",
+      "country_name": "Saint Barthélemy",
+      "alpha3": "BLM",
+      "m49_code": 652,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "BM",
+      "country_name": "Bermuda",
+      "alpha3": "BMU",
+      "m49_code": 60,
+      "region": "North America",
+      "subregion": "Northern America",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "BN",
+      "country_name": "Brunei Darussalam",
+      "alpha3": "BRN",
+      "m49_code": 96,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BO",
+      "country_name": "Bolivia (Plurinational State of)",
+      "alpha3": "BOL",
+      "m49_code": 68,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BQ",
+      "country_name": "Bonaire, Sint Eustatius and Saba",
+      "alpha3": "BES",
+      "m49_code": 535,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "BR",
+      "country_name": "Brazil",
+      "alpha3": "BRA",
+      "m49_code": 76,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "pt"
+      ],
+      "supported_languages": [
+        "pt"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BS",
+      "country_name": "Bahamas",
+      "alpha3": "BHS",
+      "m49_code": 44,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BT",
+      "country_name": "Bhutan",
+      "alpha3": "BTN",
+      "m49_code": 64,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BV",
+      "country_name": "Bouvet Island",
+      "alpha3": "BVT",
+      "m49_code": 74,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BW",
+      "country_name": "Botswana",
+      "alpha3": "BWA",
+      "m49_code": 72,
+      "region": "Southern Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BY",
+      "country_name": "Belarus",
+      "alpha3": "BLR",
+      "m49_code": 112,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "be",
+        "ru"
+      ],
+      "supported_languages": [
+        "be",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "BZ",
+      "country_name": "Belize",
+      "alpha3": "BLZ",
+      "m49_code": 84,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CA",
+      "country_name": "Canada",
+      "alpha3": "CAN",
+      "m49_code": 124,
+      "region": "North America",
+      "subregion": "Northern America",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en",
+        "fr"
+      ],
+      "supported_languages": [
+        "en",
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CC",
+      "country_name": "Cocos (Keeling) Islands",
+      "alpha3": "CCK",
+      "m49_code": 166,
+      "region": "Oceania",
+      "subregion": "Australia and New Zealand",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CD",
+      "country_name": "Democratic Republic of the Congo",
+      "alpha3": "COD",
+      "m49_code": 180,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CF",
+      "country_name": "Central African Republic",
+      "alpha3": "CAF",
+      "m49_code": 140,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CG",
+      "country_name": "Congo",
+      "alpha3": "COG",
+      "m49_code": 178,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CH",
+      "country_name": "Switzerland",
+      "alpha3": "CHE",
+      "m49_code": 756,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "de",
+        "fr",
+        "it"
+      ],
+      "supported_languages": [
+        "de",
+        "fr",
+        "it"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CI",
+      "country_name": "Côte d’Ivoire",
+      "alpha3": "CIV",
+      "m49_code": 384,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CK",
+      "country_name": "Cook Islands",
+      "alpha3": "COK",
+      "m49_code": 184,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CL",
+      "country_name": "Chile",
+      "alpha3": "CHL",
+      "m49_code": 152,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CM",
+      "country_name": "Cameroon",
+      "alpha3": "CMR",
+      "m49_code": 120,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "fr",
+        "en"
+      ],
+      "supported_languages": [
+        "fr",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CN",
+      "country_name": "China",
+      "alpha3": "CHN",
+      "m49_code": 156,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "zh"
+      ],
+      "supported_languages": [
+        "zh"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CO",
+      "country_name": "Colombia",
+      "alpha3": "COL",
+      "m49_code": 170,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CR",
+      "country_name": "Costa Rica",
+      "alpha3": "CRI",
+      "m49_code": 188,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CU",
+      "country_name": "Cuba",
+      "alpha3": "CUB",
+      "m49_code": 192,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CV",
+      "country_name": "Cabo Verde",
+      "alpha3": "CPV",
+      "m49_code": 132,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CW",
+      "country_name": "Curaçao",
+      "alpha3": "CUW",
+      "m49_code": 531,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "CX",
+      "country_name": "Christmas Island",
+      "alpha3": "CXR",
+      "m49_code": 162,
+      "region": "Oceania",
+      "subregion": "Australia and New Zealand",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CY",
+      "country_name": "Cyprus",
+      "alpha3": "CYP",
+      "m49_code": 196,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "el",
+        "tr"
+      ],
+      "supported_languages": [
+        "el",
+        "tr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "CZ",
+      "country_name": "Czechia",
+      "alpha3": "CZE",
+      "m49_code": 203,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "cs"
+      ],
+      "supported_languages": [
+        "cs"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "DE",
+      "country_name": "Germany",
+      "alpha3": "DEU",
+      "m49_code": 276,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "de"
+      ],
+      "supported_languages": [
+        "de"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "DJ",
+      "country_name": "Djibouti",
+      "alpha3": "DJI",
+      "m49_code": 262,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "DK",
+      "country_name": "Denmark",
+      "alpha3": "DNK",
+      "m49_code": 208,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "da"
+      ],
+      "supported_languages": [
+        "da"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "DM",
+      "country_name": "Dominica",
+      "alpha3": "DMA",
+      "m49_code": 212,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "DO",
+      "country_name": "Dominican Republic",
+      "alpha3": "DOM",
+      "m49_code": 214,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "DZ",
+      "country_name": "Algeria",
+      "alpha3": "DZA",
+      "m49_code": 12,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "ar",
+        "fr"
+      ],
+      "supported_languages": [
+        "ar",
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "EC",
+      "country_name": "Ecuador",
+      "alpha3": "ECU",
+      "m49_code": 218,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "EE",
+      "country_name": "Estonia",
+      "alpha3": "EST",
+      "m49_code": 233,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "et"
+      ],
+      "supported_languages": [
+        "et"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "EG",
+      "country_name": "Egypt",
+      "alpha3": "EGY",
+      "m49_code": 818,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "EH",
+      "country_name": "Western Sahara",
+      "alpha3": "ESH",
+      "m49_code": 732,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "ER",
+      "country_name": "Eritrea",
+      "alpha3": "ERI",
+      "m49_code": 232,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ES",
+      "country_name": "Spain",
+      "alpha3": "ESP",
+      "m49_code": 724,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ET",
+      "country_name": "Ethiopia",
+      "alpha3": "ETH",
+      "m49_code": 231,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "am"
+      ],
+      "supported_languages": [
+        "am"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "FI",
+      "country_name": "Finland",
+      "alpha3": "FIN",
+      "m49_code": 246,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "fi",
+        "sv"
+      ],
+      "supported_languages": [
+        "fi",
+        "sv"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "FJ",
+      "country_name": "Fiji",
+      "alpha3": "FJI",
+      "m49_code": 242,
+      "region": "Central Pacific",
+      "subregion": "Melanesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "FK",
+      "country_name": "Falkland Islands (Malvinas)",
+      "alpha3": "FLK",
+      "m49_code": 238,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "FM",
+      "country_name": "Micronesia (Federated States of)",
+      "alpha3": "FSM",
+      "m49_code": 583,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "FO",
+      "country_name": "Faroe Islands",
+      "alpha3": "FRO",
+      "m49_code": 234,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "FR",
+      "country_name": "France",
+      "alpha3": "FRA",
+      "m49_code": 250,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "fr"
+      ],
+      "supported_languages": [
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GA",
+      "country_name": "Gabon",
+      "alpha3": "GAB",
+      "m49_code": 266,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GB",
+      "country_name": "United Kingdom of Great Britain and Northern Ireland",
+      "alpha3": "GBR",
+      "m49_code": 826,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GD",
+      "country_name": "Grenada",
+      "alpha3": "GRD",
+      "m49_code": 308,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GE",
+      "country_name": "Georgia",
+      "alpha3": "GEO",
+      "m49_code": 268,
+      "region": "Caucasus",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ka",
+        "ru"
+      ],
+      "supported_languages": [
+        "ka",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GF",
+      "country_name": "French Guiana",
+      "alpha3": "GUF",
+      "m49_code": 254,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "GG",
+      "country_name": "Guernsey",
+      "alpha3": "GGY",
+      "m49_code": 831,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "GH",
+      "country_name": "Ghana",
+      "alpha3": "GHA",
+      "m49_code": 288,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GI",
+      "country_name": "Gibraltar",
+      "alpha3": "GIB",
+      "m49_code": 292,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "GL",
+      "country_name": "Greenland",
+      "alpha3": "GRL",
+      "m49_code": 304,
+      "region": "North America",
+      "subregion": "Northern America",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "GM",
+      "country_name": "Gambia",
+      "alpha3": "GMB",
+      "m49_code": 270,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GN",
+      "country_name": "Guinea",
+      "alpha3": "GIN",
+      "m49_code": 324,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GP",
+      "country_name": "Guadeloupe",
+      "alpha3": "GLP",
+      "m49_code": 312,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "GQ",
+      "country_name": "Equatorial Guinea",
+      "alpha3": "GNQ",
+      "m49_code": 226,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GR",
+      "country_name": "Greece",
+      "alpha3": "GRC",
+      "m49_code": 300,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "el"
+      ],
+      "supported_languages": [
+        "el"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GS",
+      "country_name": "South Georgia and the South Sandwich Islands",
+      "alpha3": "SGS",
+      "m49_code": 239,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GT",
+      "country_name": "Guatemala",
+      "alpha3": "GTM",
+      "m49_code": 320,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GU",
+      "country_name": "Guam",
+      "alpha3": "GUM",
+      "m49_code": 316,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "GW",
+      "country_name": "Guinea-Bissau",
+      "alpha3": "GNB",
+      "m49_code": 624,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "GY",
+      "country_name": "Guyana",
+      "alpha3": "GUY",
+      "m49_code": 328,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "HK",
+      "country_name": "China, Hong Kong Special Administrative Region",
+      "alpha3": "HKG",
+      "m49_code": 344,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "zh",
+        "en"
+      ],
+      "supported_languages": [
+        "zh",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "HM",
+      "country_name": "Heard Island and McDonald Islands",
+      "alpha3": "HMD",
+      "m49_code": 334,
+      "region": "Oceania",
+      "subregion": "Australia and New Zealand",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "HN",
+      "country_name": "Honduras",
+      "alpha3": "HND",
+      "m49_code": 340,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "HR",
+      "country_name": "Croatia",
+      "alpha3": "HRV",
+      "m49_code": 191,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "hr"
+      ],
+      "supported_languages": [
+        "hr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "HT",
+      "country_name": "Haiti",
+      "alpha3": "HTI",
+      "m49_code": 332,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "HU",
+      "country_name": "Hungary",
+      "alpha3": "HUN",
+      "m49_code": 348,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "hu"
+      ],
+      "supported_languages": [
+        "hu"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ID",
+      "country_name": "Indonesia",
+      "alpha3": "IDN",
+      "m49_code": 360,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "id"
+      ],
+      "supported_languages": [
+        "id"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IE",
+      "country_name": "Ireland",
+      "alpha3": "IRL",
+      "m49_code": 372,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en",
+        "ga"
+      ],
+      "supported_languages": [
+        "en",
+        "ga"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IL",
+      "country_name": "Israel",
+      "alpha3": "ISR",
+      "m49_code": 376,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "he",
+        "ar"
+      ],
+      "supported_languages": [
+        "he",
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IM",
+      "country_name": "Isle of Man",
+      "alpha3": "IMN",
+      "m49_code": 833,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "IN",
+      "country_name": "India",
+      "alpha3": "IND",
+      "m49_code": 356,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "hi",
+        "en"
+      ],
+      "supported_languages": [
+        "hi",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IO",
+      "country_name": "British Indian Ocean Territory",
+      "alpha3": "IOT",
+      "m49_code": 86,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IQ",
+      "country_name": "Iraq",
+      "alpha3": "IRQ",
+      "m49_code": 368,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar",
+        "ku"
+      ],
+      "supported_languages": [
+        "ar",
+        "ku"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IR",
+      "country_name": "Iran (Islamic Republic of)",
+      "alpha3": "IRN",
+      "m49_code": 364,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "fa"
+      ],
+      "supported_languages": [
+        "fa"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IS",
+      "country_name": "Iceland",
+      "alpha3": "ISL",
+      "m49_code": 352,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "is"
+      ],
+      "supported_languages": [
+        "is"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "IT",
+      "country_name": "Italy",
+      "alpha3": "ITA",
+      "m49_code": 380,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "it"
+      ],
+      "supported_languages": [
+        "it"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "JE",
+      "country_name": "Jersey",
+      "alpha3": "JEY",
+      "m49_code": 832,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "JM",
+      "country_name": "Jamaica",
+      "alpha3": "JAM",
+      "m49_code": 388,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "JO",
+      "country_name": "Jordan",
+      "alpha3": "JOR",
+      "m49_code": 400,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "JP",
+      "country_name": "Japan",
+      "alpha3": "JPN",
+      "m49_code": 392,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ja"
+      ],
+      "supported_languages": [
+        "ja"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KE",
+      "country_name": "Kenya",
+      "alpha3": "KEN",
+      "m49_code": 404,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en",
+        "sw"
+      ],
+      "supported_languages": [
+        "en",
+        "sw"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KG",
+      "country_name": "Kyrgyzstan",
+      "alpha3": "KGZ",
+      "m49_code": 417,
+      "region": "Central Asia",
+      "subregion": "Central Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ky",
+        "ru"
+      ],
+      "supported_languages": [
+        "ky",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KH",
+      "country_name": "Cambodia",
+      "alpha3": "KHM",
+      "m49_code": 116,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "km"
+      ],
+      "supported_languages": [
+        "km"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KI",
+      "country_name": "Kiribati",
+      "alpha3": "KIR",
+      "m49_code": 296,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KM",
+      "country_name": "Comoros",
+      "alpha3": "COM",
+      "m49_code": 174,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KN",
+      "country_name": "Saint Kitts and Nevis",
+      "alpha3": "KNA",
+      "m49_code": 659,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KP",
+      "country_name": "Democratic People's Republic of Korea",
+      "alpha3": "PRK",
+      "m49_code": 408,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ko"
+      ],
+      "supported_languages": [
+        "ko"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KR",
+      "country_name": "Republic of Korea",
+      "alpha3": "KOR",
+      "m49_code": 410,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ko"
+      ],
+      "supported_languages": [
+        "ko"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KW",
+      "country_name": "Kuwait",
+      "alpha3": "KWT",
+      "m49_code": 414,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "KY",
+      "country_name": "Cayman Islands",
+      "alpha3": "CYM",
+      "m49_code": 136,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "KZ",
+      "country_name": "Kazakhstan",
+      "alpha3": "KAZ",
+      "m49_code": 398,
+      "region": "Central Asia",
+      "subregion": "Central Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "kk",
+        "ru"
+      ],
+      "supported_languages": [
+        "kk",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LA",
+      "country_name": "Lao People's Democratic Republic",
+      "alpha3": "LAO",
+      "m49_code": 418,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "lo"
+      ],
+      "supported_languages": [
+        "lo"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LB",
+      "country_name": "Lebanon",
+      "alpha3": "LBN",
+      "m49_code": 422,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar",
+        "fr"
+      ],
+      "supported_languages": [
+        "ar",
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LC",
+      "country_name": "Saint Lucia",
+      "alpha3": "LCA",
+      "m49_code": 662,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LI",
+      "country_name": "Liechtenstein",
+      "alpha3": "LIE",
+      "m49_code": 438,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LK",
+      "country_name": "Sri Lanka",
+      "alpha3": "LKA",
+      "m49_code": 144,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "si",
+        "ta"
+      ],
+      "supported_languages": [
+        "si",
+        "ta"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LR",
+      "country_name": "Liberia",
+      "alpha3": "LBR",
+      "m49_code": 430,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LS",
+      "country_name": "Lesotho",
+      "alpha3": "LSO",
+      "m49_code": 426,
+      "region": "Southern Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LT",
+      "country_name": "Lithuania",
+      "alpha3": "LTU",
+      "m49_code": 440,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "lt"
+      ],
+      "supported_languages": [
+        "lt"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LU",
+      "country_name": "Luxembourg",
+      "alpha3": "LUX",
+      "m49_code": 442,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "lb",
+        "fr",
+        "de"
+      ],
+      "supported_languages": [
+        "lb",
+        "fr",
+        "de"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LV",
+      "country_name": "Latvia",
+      "alpha3": "LVA",
+      "m49_code": 428,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "lv"
+      ],
+      "supported_languages": [
+        "lv"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "LY",
+      "country_name": "Libya",
+      "alpha3": "LBY",
+      "m49_code": 434,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MA",
+      "country_name": "Morocco",
+      "alpha3": "MAR",
+      "m49_code": 504,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "ar",
+        "fr"
+      ],
+      "supported_languages": [
+        "ar",
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MC",
+      "country_name": "Monaco",
+      "alpha3": "MCO",
+      "m49_code": 492,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MD",
+      "country_name": "Republic of Moldova",
+      "alpha3": "MDA",
+      "m49_code": 498,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "ro",
+        "ru"
+      ],
+      "supported_languages": [
+        "ro",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ME",
+      "country_name": "Montenegro",
+      "alpha3": "MNE",
+      "m49_code": 499,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "sr",
+        "me"
+      ],
+      "supported_languages": [
+        "sr",
+        "me"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MF",
+      "country_name": "Saint Martin (French Part)",
+      "alpha3": "MAF",
+      "m49_code": 663,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MG",
+      "country_name": "Madagascar",
+      "alpha3": "MDG",
+      "m49_code": 450,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "mg",
+        "fr"
+      ],
+      "supported_languages": [
+        "mg",
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MH",
+      "country_name": "Marshall Islands",
+      "alpha3": "MHL",
+      "m49_code": 584,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MK",
+      "country_name": "North Macedonia",
+      "alpha3": "MKD",
+      "m49_code": 807,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ML",
+      "country_name": "Mali",
+      "alpha3": "MLI",
+      "m49_code": 466,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "fr"
+      ],
+      "supported_languages": [
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MM",
+      "country_name": "Myanmar",
+      "alpha3": "MMR",
+      "m49_code": 104,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "my"
+      ],
+      "supported_languages": [
+        "my"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MN",
+      "country_name": "Mongolia",
+      "alpha3": "MNG",
+      "m49_code": 496,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "mn"
+      ],
+      "supported_languages": [
+        "mn"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MO",
+      "country_name": "China, Macao Special Administrative Region",
+      "alpha3": "MAC",
+      "m49_code": 446,
+      "region": "East Asia",
+      "subregion": "Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MP",
+      "country_name": "Northern Mariana Islands",
+      "alpha3": "MNP",
+      "m49_code": 580,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "MQ",
+      "country_name": "Martinique",
+      "alpha3": "MTQ",
+      "m49_code": 474,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "MR",
+      "country_name": "Mauritania",
+      "alpha3": "MRT",
+      "m49_code": 478,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MS",
+      "country_name": "Montserrat",
+      "alpha3": "MSR",
+      "m49_code": 500,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "MT",
+      "country_name": "Malta",
+      "alpha3": "MLT",
+      "m49_code": 470,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "mt",
+        "en"
+      ],
+      "supported_languages": [
+        "mt",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MU",
+      "country_name": "Mauritius",
+      "alpha3": "MUS",
+      "m49_code": 480,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MV",
+      "country_name": "Maldives",
+      "alpha3": "MDV",
+      "m49_code": 462,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "dv"
+      ],
+      "supported_languages": [
+        "dv"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MW",
+      "country_name": "Malawi",
+      "alpha3": "MWI",
+      "m49_code": 454,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MX",
+      "country_name": "Mexico",
+      "alpha3": "MEX",
+      "m49_code": 484,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MY",
+      "country_name": "Malaysia",
+      "alpha3": "MYS",
+      "m49_code": 458,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ms",
+        "en"
+      ],
+      "supported_languages": [
+        "ms",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "MZ",
+      "country_name": "Mozambique",
+      "alpha3": "MOZ",
+      "m49_code": 508,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "pt"
+      ],
+      "supported_languages": [
+        "pt"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NA",
+      "country_name": "Namibia",
+      "alpha3": "NAM",
+      "m49_code": 516,
+      "region": "Southern Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NC",
+      "country_name": "New Caledonia",
+      "alpha3": "NCL",
+      "m49_code": 540,
+      "region": "Central Pacific",
+      "subregion": "Melanesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "NE",
+      "country_name": "Niger",
+      "alpha3": "NER",
+      "m49_code": 562,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "fr"
+      ],
+      "supported_languages": [
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NF",
+      "country_name": "Norfolk Island",
+      "alpha3": "NFK",
+      "m49_code": 574,
+      "region": "Oceania",
+      "subregion": "Australia and New Zealand",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "NG",
+      "country_name": "Nigeria",
+      "alpha3": "NGA",
+      "m49_code": 566,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NI",
+      "country_name": "Nicaragua",
+      "alpha3": "NIC",
+      "m49_code": 558,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NL",
+      "country_name": "Netherlands",
+      "alpha3": "NLD",
+      "m49_code": 528,
+      "region": "Western Europe",
+      "subregion": "Western Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "nl"
+      ],
+      "supported_languages": [
+        "nl"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NO",
+      "country_name": "Norway",
+      "alpha3": "NOR",
+      "m49_code": 578,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "no"
+      ],
+      "supported_languages": [
+        "no"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NP",
+      "country_name": "Nepal",
+      "alpha3": "NPL",
+      "m49_code": 524,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ne"
+      ],
+      "supported_languages": [
+        "ne"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NR",
+      "country_name": "Nauru",
+      "alpha3": "NRU",
+      "m49_code": 520,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "NU",
+      "country_name": "Niue",
+      "alpha3": "NIU",
+      "m49_code": 570,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "NZ",
+      "country_name": "New Zealand",
+      "alpha3": "NZL",
+      "m49_code": 554,
+      "region": "Oceania",
+      "subregion": "Australia and New Zealand",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en",
+        "mi"
+      ],
+      "supported_languages": [
+        "en",
+        "mi"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "OM",
+      "country_name": "Oman",
+      "alpha3": "OMN",
+      "m49_code": 512,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PA",
+      "country_name": "Panama",
+      "alpha3": "PAN",
+      "m49_code": 591,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PE",
+      "country_name": "Peru",
+      "alpha3": "PER",
+      "m49_code": 604,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PF",
+      "country_name": "French Polynesia",
+      "alpha3": "PYF",
+      "m49_code": 258,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PG",
+      "country_name": "Papua New Guinea",
+      "alpha3": "PNG",
+      "m49_code": 598,
+      "region": "Central Pacific",
+      "subregion": "Melanesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en",
+        "tpi"
+      ],
+      "supported_languages": [
+        "en",
+        "tpi"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PH",
+      "country_name": "Philippines",
+      "alpha3": "PHL",
+      "m49_code": 608,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en",
+        "fil"
+      ],
+      "supported_languages": [
+        "en",
+        "fil"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PK",
+      "country_name": "Pakistan",
+      "alpha3": "PAK",
+      "m49_code": 586,
+      "region": "South Asia",
+      "subregion": "Southern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ur",
+        "en"
+      ],
+      "supported_languages": [
+        "ur",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PL",
+      "country_name": "Poland",
+      "alpha3": "POL",
+      "m49_code": 616,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "pl"
+      ],
+      "supported_languages": [
+        "pl"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PM",
+      "country_name": "Saint Pierre and Miquelon",
+      "alpha3": "SPM",
+      "m49_code": 666,
+      "region": "North America",
+      "subregion": "Northern America",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PN",
+      "country_name": "Pitcairn",
+      "alpha3": "PCN",
+      "m49_code": 612,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PR",
+      "country_name": "Puerto Rico",
+      "alpha3": "PRI",
+      "m49_code": 630,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "PS",
+      "country_name": "State of Palestine",
+      "alpha3": "PSE",
+      "m49_code": 275,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PT",
+      "country_name": "Portugal",
+      "alpha3": "PRT",
+      "m49_code": 620,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "pt"
+      ],
+      "supported_languages": [
+        "pt"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PW",
+      "country_name": "Palau",
+      "alpha3": "PLW",
+      "m49_code": 585,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "PY",
+      "country_name": "Paraguay",
+      "alpha3": "PRY",
+      "m49_code": 600,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es",
+        "gn"
+      ],
+      "supported_languages": [
+        "es",
+        "gn"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "QA",
+      "country_name": "Qatar",
+      "alpha3": "QAT",
+      "m49_code": 634,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "RE",
+      "country_name": "Réunion",
+      "alpha3": "REU",
+      "m49_code": 638,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "RO",
+      "country_name": "Romania",
+      "alpha3": "ROU",
+      "m49_code": 642,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "ro"
+      ],
+      "supported_languages": [
+        "ro"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "RS",
+      "country_name": "Serbia",
+      "alpha3": "SRB",
+      "m49_code": 688,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "sr"
+      ],
+      "supported_languages": [
+        "sr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "RU",
+      "country_name": "Russian Federation",
+      "alpha3": "RUS",
+      "m49_code": 643,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "ru"
+      ],
+      "supported_languages": [
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "RW",
+      "country_name": "Rwanda",
+      "alpha3": "RWA",
+      "m49_code": 646,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "rw",
+        "fr",
+        "en"
+      ],
+      "supported_languages": [
+        "rw",
+        "fr",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SA",
+      "country_name": "Saudi Arabia",
+      "alpha3": "SAU",
+      "m49_code": 682,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SB",
+      "country_name": "Solomon Islands",
+      "alpha3": "SLB",
+      "m49_code": 90,
+      "region": "Central Pacific",
+      "subregion": "Melanesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SC",
+      "country_name": "Seychelles",
+      "alpha3": "SYC",
+      "m49_code": 690,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SD",
+      "country_name": "Sudan",
+      "alpha3": "SDN",
+      "m49_code": 729,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SE",
+      "country_name": "Sweden",
+      "alpha3": "SWE",
+      "m49_code": 752,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "sv"
+      ],
+      "supported_languages": [
+        "sv"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SG",
+      "country_name": "Singapore",
+      "alpha3": "SGP",
+      "m49_code": 702,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en",
+        "ms",
+        "zh",
+        "ta"
+      ],
+      "supported_languages": [
+        "en",
+        "ms",
+        "zh",
+        "ta"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SH",
+      "country_name": "Saint Helena",
+      "alpha3": "SHN",
+      "m49_code": 654,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "SI",
+      "country_name": "Slovenia",
+      "alpha3": "SVN",
+      "m49_code": 705,
+      "region": "Balkans",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "sl"
+      ],
+      "supported_languages": [
+        "sl"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SJ",
+      "country_name": "Svalbard and Jan Mayen Islands",
+      "alpha3": "SJM",
+      "m49_code": 744,
+      "region": "Northern Europe",
+      "subregion": "Northern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SK",
+      "country_name": "Slovakia",
+      "alpha3": "SVK",
+      "m49_code": 703,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "sk"
+      ],
+      "supported_languages": [
+        "sk"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SL",
+      "country_name": "Sierra Leone",
+      "alpha3": "SLE",
+      "m49_code": 694,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SM",
+      "country_name": "San Marino",
+      "alpha3": "SMR",
+      "m49_code": 674,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SN",
+      "country_name": "Senegal",
+      "alpha3": "SEN",
+      "m49_code": 686,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "fr"
+      ],
+      "supported_languages": [
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SO",
+      "country_name": "Somalia",
+      "alpha3": "SOM",
+      "m49_code": 706,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "so",
+        "ar"
+      ],
+      "supported_languages": [
+        "so",
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SR",
+      "country_name": "Suriname",
+      "alpha3": "SUR",
+      "m49_code": 740,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SS",
+      "country_name": "South Sudan",
+      "alpha3": "SSD",
+      "m49_code": 728,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ST",
+      "country_name": "Sao Tome and Principe",
+      "alpha3": "STP",
+      "m49_code": 678,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SV",
+      "country_name": "El Salvador",
+      "alpha3": "SLV",
+      "m49_code": 222,
+      "region": "Central America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SX",
+      "country_name": "Sint Maarten (Dutch part)",
+      "alpha3": "SXM",
+      "m49_code": 534,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "SY",
+      "country_name": "Syrian Arab Republic",
+      "alpha3": "SYR",
+      "m49_code": 760,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "SZ",
+      "country_name": "Eswatini",
+      "alpha3": "SWZ",
+      "m49_code": 748,
+      "region": "Southern Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TC",
+      "country_name": "Turks and Caicos Islands",
+      "alpha3": "TCA",
+      "m49_code": 796,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "TD",
+      "country_name": "Chad",
+      "alpha3": "TCD",
+      "m49_code": 148,
+      "region": "Central Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TF",
+      "country_name": "French Southern Territories",
+      "alpha3": "ATF",
+      "m49_code": 260,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TG",
+      "country_name": "Togo",
+      "alpha3": "TGO",
+      "m49_code": 768,
+      "region": "West Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TH",
+      "country_name": "Thailand",
+      "alpha3": "THA",
+      "m49_code": 764,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "th"
+      ],
+      "supported_languages": [
+        "th"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TJ",
+      "country_name": "Tajikistan",
+      "alpha3": "TJK",
+      "m49_code": 762,
+      "region": "Central Asia",
+      "subregion": "Central Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TK",
+      "country_name": "Tokelau",
+      "alpha3": "TKL",
+      "m49_code": 772,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TL",
+      "country_name": "Timor-Leste",
+      "alpha3": "TLS",
+      "m49_code": 626,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TM",
+      "country_name": "Turkmenistan",
+      "alpha3": "TKM",
+      "m49_code": 795,
+      "region": "Central Asia",
+      "subregion": "Central Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TN",
+      "country_name": "Tunisia",
+      "alpha3": "TUN",
+      "m49_code": 788,
+      "region": "North Africa",
+      "subregion": "Northern Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "ar",
+        "fr"
+      ],
+      "supported_languages": [
+        "ar",
+        "fr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TO",
+      "country_name": "Tonga",
+      "alpha3": "TON",
+      "m49_code": 776,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TR",
+      "country_name": "Türkiye",
+      "alpha3": "TUR",
+      "m49_code": 792,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "tr"
+      ],
+      "supported_languages": [
+        "tr"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TT",
+      "country_name": "Trinidad and Tobago",
+      "alpha3": "TTO",
+      "m49_code": 780,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TV",
+      "country_name": "Tuvalu",
+      "alpha3": "TUV",
+      "m49_code": 798,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "TZ",
+      "country_name": "United Republic of Tanzania",
+      "alpha3": "TZA",
+      "m49_code": 834,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "sw",
+        "en"
+      ],
+      "supported_languages": [
+        "sw",
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "UA",
+      "country_name": "Ukraine",
+      "alpha3": "UKR",
+      "m49_code": 804,
+      "region": "Eastern Europe",
+      "subregion": "Eastern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "uk",
+        "ru"
+      ],
+      "supported_languages": [
+        "uk",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "UG",
+      "country_name": "Uganda",
+      "alpha3": "UGA",
+      "m49_code": 800,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en",
+        "sw"
+      ],
+      "supported_languages": [
+        "en",
+        "sw"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "UM",
+      "country_name": "United States Minor Outlying Islands",
+      "alpha3": "UMI",
+      "m49_code": 581,
+      "region": "Central Pacific",
+      "subregion": "Micronesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "US",
+      "country_name": "United States of America",
+      "alpha3": "USA",
+      "m49_code": 840,
+      "region": "North America",
+      "subregion": "Northern America",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "UY",
+      "country_name": "Uruguay",
+      "alpha3": "URY",
+      "m49_code": 858,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "UZ",
+      "country_name": "Uzbekistan",
+      "alpha3": "UZB",
+      "m49_code": 860,
+      "region": "Central Asia",
+      "subregion": "Central Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "uz",
+        "ru"
+      ],
+      "supported_languages": [
+        "uz",
+        "ru"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "VA",
+      "country_name": "Holy See",
+      "alpha3": "VAT",
+      "m49_code": 336,
+      "region": "Southern Europe",
+      "subregion": "Southern Europe",
+      "un_region_code": 150,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "VC",
+      "country_name": "Saint Vincent and the Grenadines",
+      "alpha3": "VCT",
+      "m49_code": 670,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "VE",
+      "country_name": "Venezuela (Bolivarian Republic of)",
+      "alpha3": "VEN",
+      "m49_code": 862,
+      "region": "South America",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "es"
+      ],
+      "supported_languages": [
+        "es"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "VG",
+      "country_name": "British Virgin Islands",
+      "alpha3": "VGB",
+      "m49_code": 92,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "VI",
+      "country_name": "United States Virgin Islands",
+      "alpha3": "VIR",
+      "m49_code": 850,
+      "region": "Caribbean",
+      "subregion": "Latin America and the Caribbean",
+      "un_region_code": 19,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "VN",
+      "country_name": "Viet Nam",
+      "alpha3": "VNM",
+      "m49_code": 704,
+      "region": "Southeast Asia",
+      "subregion": "South-Eastern Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "vi"
+      ],
+      "supported_languages": [
+        "vi"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "VU",
+      "country_name": "Vanuatu",
+      "alpha3": "VUT",
+      "m49_code": 548,
+      "region": "Central Pacific",
+      "subregion": "Melanesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "WF",
+      "country_name": "Wallis and Futuna Islands",
+      "alpha3": "WLF",
+      "m49_code": 876,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "WS",
+      "country_name": "Samoa",
+      "alpha3": "WSM",
+      "m49_code": 882,
+      "region": "Central Pacific",
+      "subregion": "Polynesia",
+      "un_region_code": 9,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "YE",
+      "country_name": "Yemen",
+      "alpha3": "YEM",
+      "m49_code": 887,
+      "region": "Middle East",
+      "subregion": "Western Asia",
+      "un_region_code": 142,
+      "primary_languages": [
+        "ar"
+      ],
+      "supported_languages": [
+        "ar"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "YT",
+      "country_name": "Mayotte",
+      "alpha3": "MYT",
+      "m49_code": 175,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": true
+    },
+    {
+      "country_code": "ZA",
+      "country_name": "South Africa",
+      "alpha3": "ZAF",
+      "m49_code": 710,
+      "region": "Southern Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en",
+        "af",
+        "zu"
+      ],
+      "supported_languages": [
+        "en",
+        "af",
+        "zu"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ZM",
+      "country_name": "Zambia",
+      "alpha3": "ZMB",
+      "m49_code": 894,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    },
+    {
+      "country_code": "ZW",
+      "country_name": "Zimbabwe",
+      "alpha3": "ZWE",
+      "m49_code": 716,
+      "region": "East Africa",
+      "subregion": "Sub-Saharan Africa",
+      "un_region_code": 2,
+      "primary_languages": [
+        "en"
+      ],
+      "supported_languages": [
+        "en"
+      ],
+      "currency": null,
+      "employment_sources": [],
+      "government_sources": [],
+      "university_sources": [],
+      "ats_sources": [],
+      "remote_policy": "UNKNOWN",
+      "coverage_status": "NOT_DISCOVERED",
+      "is_territory": false
+    }
+  ]
+}

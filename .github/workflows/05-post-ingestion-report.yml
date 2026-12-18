@@ -1,0 +1,141 @@
+name: "05 - Post-Ingestion Report"
+
+on:
+  workflow_run:
+    workflows: ["03 - Sync Jobs", "03 - Harvest Career Pages"]
+    types: [completed]
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      manifest_path:
+        description: 'Path to manifest.json (optional)'
+        required: false
+        default: ''
+        type: string
+      output_path:
+        description: 'Output report path'
+        required: false
+        default: 'data/coverage_report.json'
+        type: string
+      run_id:
+        description: 'Sync workflow run id for exact manifest retrieval (optional)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: post-ingestion-report
+  cancel-in-progress: false
+
+jobs:
+  coverage-report:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install report dependencies
+        run: python -m pip install --quiet huggingface_hub
+      - name: Resolve sync run id
+        id: runid
+        run: |
+          if [ -n "${{ inputs.run_id }}" ]; then
+            echo "id=${{ inputs.run_id }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "id=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Download sync manifest artifact
+        if: ${{ steps.runid.outputs.id != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: sync-manifest
+          path: ./sync_manifest_artifact
+          run-id: ${{ steps.runid.outputs.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download sync manifest artifact (latest)
+        if: ${{ steps.runid.outputs.id == '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: sync-manifest
+          path: ./sync_manifest_artifact
+      - name: Generate coverage report
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "${{ inputs.output_path || 'data/coverage_report.json' }}")"
+          MANIFEST_ARG=""
+          if [ -n "${{ inputs.manifest_path }}" ]; then
+            MANIFEST_ARG="--manifest ${{ inputs.manifest_path }}"
+          elif [ -f "./sync_manifest_artifact/sync_manifest.json" ]; then
+            MANIFEST_ARG="--manifest ./sync_manifest_artifact/sync_manifest.json"
+          elif [ -f "./sync_manifest_artifact/manifest.json" ]; then
+            MANIFEST_ARG="--manifest ./sync_manifest_artifact/manifest.json"
+          fi
+          python scripts/coverage_report.py $MANIFEST_ARG --output "${{ inputs.output_path || 'data/coverage_report.json' }}"
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo "## Coverage report summary"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo "- Source sync run: ${{ steps.runid.outputs.id || 'latest' }}"
+            echo ""
+            echo '```json'
+            head -c 4000 "${{ inputs.output_path || 'data/coverage_report.json' }}" 2>/dev/null || echo "report not generated"
+            echo ""
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-report
+          path: ${{ inputs.output_path || 'data/coverage_report.json' }}
+          retention-days: 30
+
+  analyze-hf-jobs:
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --quiet -r requirements.txt
+      - name: Run DuckDB aggregation
+        run: python scripts/analyze_hf_jobs.py | tee analysis_output.txt
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      - name: Analysis summary
+        if: always()
+        run: |
+          {
+            echo "## HF jobs analysis summary"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo ""
+            echo '```'
+            head -n 80 analysis_output.txt 2>/dev/null || echo "no analysis output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hf-jobs-analysis
+          path: analysis_output.txt
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,1071 @@
+#!/usr/bin/env python3
+"""Sync active job records into a partitioned Hugging Face dataset."""
+
+import argparse
+import gzip
+import json
+import os
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import duckdb
+from bs4 import BeautifulSoup
+from huggingface_hub import HfApi
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+REPO_ID = "Ferax12/applyallai-jobs"
+
+BASE_INDEX_COLS = [
+    "job_id", "title", "company", "country", "category", "location",
+    "remote", "salary_min", "salary_max", "posted_at", "closing_date",
+    "apply_url",
+]
+
+PROVENANCE_COLS = [
+    "source_id", "source_name", "source_url", "source_job_id",
+    "first_seen_at", "last_seen_at", "ingested_at", "country_code",
+    "career_family", "content_hash", "deduplication_key",
+]
+
+
+def load_country_to_region():
+    try:
+        cfg = json.loads((ROOT / "data" / "regions.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    mapping = {}
+    for rname, rcfg in (cfg.get("regions") or {}).items():
+        for cc in (rcfg or {}).get("countries") or []:
+            mapping[str(cc).upper()] = rname
+    return mapping
+
+
+COUNTRY_TO_REGION = load_country_to_region()
+
+
+def load_records(path):
+    path = Path(path)
+    records = []
+    if path.suffix.lower() == ".jsonl":
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    records.append(json.loads(line))
+    elif path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = data.get("jobs", data.get("records", []))
+        records = data
+    elif path.suffix.lower() == ".csv":
+        import csv
+        with path.open(newline="", encoding="utf-8") as f:
+            records = [r for r in csv.DictReader(f)]
+    elif path.suffix.lower() == ".parquet":
+        con = duckdb.connect()
+        rows = con.execute("SELECT * FROM read_parquet(?)", [str(path)]).fetchall()
+        cols = [d[0] for d in con.description]
+        records = [dict(zip(cols, r)) for r in rows]
+    return records
+
+
+def write_jsonl(records, path):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for r in records:
+            f.write(json.dumps(r, default=str, ensure_ascii=False) + "\n")
+
+
+def strip_html(text):
+    if not text:
+        return ""
+    return BeautifulSoup(str(text), "html.parser").get_text(" ", strip=True)
+
+
+def write_sync_manifest(manifest_rows, source_manifests, partitions_count, out_root=None):
+    country_counts = {}
+    category_counts = {}
+    source_counts = {}
+    family_counts = {}
+    for _row in manifest_rows:
+        _cc = str(_row[1]) if len(_row) > 1 else "unknown"
+        _cat = str(_row[2]) if len(_row) > 2 else "unknown"
+        _src = str(_row[4]) if len(_row) > 4 and _row[4] else "unknown"
+        _fam = str(_row[5]) if len(_row) > 5 and _row[5] else "unknown"
+        country_counts[_cc] = country_counts.get(_cc, 0) + 1
+        category_counts[_cat] = category_counts.get(_cat, 0) + 1
+        source_counts[_src] = source_counts.get(_src, 0) + 1
+        family_counts[_fam] = family_counts.get(_fam, 0) + 1
+
+    executions = []
+    for sm in source_manifests:
+        executions.extend(sm.get("executions") or [])
+    source_health = {}
+    for ex in executions:
+        sid = str(ex.get("source_id") or "unknown")
+        entry = source_health.setdefault(
+            sid,
+            {
+                "attempts": 0, "successes": 0, "failures": 0,
+                "blocked_external": 0, "last_attempt_at": None,
+                "last_success_at": None, "last_error": None,
+                "records_discovered": 0, "records_accepted": 0,
+                "records_rejected": 0, "duplicates": 0, "statuses": {},
+            },
+        )
+        entry["attempts"] += 1
+        status = str(ex.get("status") or "")
+        entry["statuses"][status] = entry["statuses"].get(status, 0) + 1
+        if status in ("SUCCESS", "SUCCESS_WITH_WARNINGS"):
+            entry["successes"] += 1
+        elif status == "FAILED":
+            entry["failures"] += 1
+        elif status == "BLOCKED_EXTERNAL":
+            entry["blocked_external"] += 1
+        if ex.get("finished_at") and (
+            entry["last_attempt_at"] is None or ex["finished_at"] > entry["last_attempt_at"]
+        ):
+            entry["last_attempt_at"] = ex["finished_at"]
+        if ex.get("last_success_at") and (
+            entry["last_success_at"] is None or ex["last_success_at"] > entry["last_success_at"]
+        ):
+            entry["last_success_at"] = ex["last_success_at"]
+        if ex.get("error_message"):
+            entry["last_error"] = ex.get("error_message")
+        for fld in ("records_discovered", "records_accepted", "records_rejected", "duplicates"):
+            entry[fld] += int(ex.get(fld) or 0)
+
+    manifest_json = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "dataset": REPO_ID,
+        "total_active_jobs": len(manifest_rows),
+        "total_published_records": len(manifest_rows),
+        "country_counts": country_counts,
+        "category_counts": category_counts,
+        "source_counts": source_counts,
+        "career_family_counts": family_counts,
+        "source_health": source_health,
+        "sources_attempted": sum(v["attempts"] for v in source_health.values()),
+        "sources_succeeded": sum(v["successes"] for v in source_health.values()),
+        "sources_failed": sum(v["failures"] for v in source_health.values()),
+        "sources_blocked": sum(v["blocked_external"] for v in source_health.values()),
+        "source_executions": len(executions),
+        "partitions": partitions_count,
+        "schema_version": "1.1",
+    }
+    text = json.dumps(manifest_json, ensure_ascii=False, indent=2)
+    if out_root is not None:
+        (Path(out_root) / "manifest.json").write_text(text, encoding="utf-8")
+    (Path.cwd() / "sync_manifest.json").write_text(text, encoding="utf-8")
+    return manifest_json
+
+
+def generate_stub_records():
+    return [
+        {
+            "job_id": "1",
+            "title": "Backend Engineer",
+            "company": "Acme Corp",
+            "country": "US",
+            "category": "engineering",
+            "location": "Remote",
+            "remote": True,
+            "salary_min": 120000,
+            "salary_max": 160000,
+            "posted_at": "2026-11-01",
+            "closing_date": "2026-12-31",
+            "apply_url": "https://example.com/jobs/1",
+            "description_text": "<p>Build APIs.</p>",
+        },
+        {
+            "job_id": "2",
+            "title": "Data Analyst",
+            "company": "Globex",
+            "country": "US",
+            "category": "data",
+            "location": "New York",
+            "remote": False,
+            "salary_min": 90000,
+            "salary_max": 110000,
+            "posted_at": "2026-10-15",
+            "closing_date": None,
+            "apply_url": "https://example.com/jobs/2",
+            "description_text": "<div>Analyze data.</div>",
+        },
+    ]
+
+
+SHARD_PAGE_SIZE = 400
+SHARD_MAX_PAGES = 10
+
+
+def _shard_filename(category: str, page: int) -> str:
+    suffix = "" if page == 0 else f"_p{page}"
+    return f"{category}{suffix}.json.gz"
+
+
+def _build_listings(rows) -> list:
+    cols = [
+        "id", "title", "company", "country", "category", "location_text",
+        "remote", "salary_min", "salary_max", "posted_at", "closing_at",
+        "job_url", "description", "region", "skills_tags", "remote_scope",
+    ]
+    listings = []
+    for row in rows:
+        item = dict(zip(cols, row))
+        item["source"] = "huggingface"
+        item["work_mode"] = "remote" if item.pop("remote", False) else "unknown"
+        item.setdefault("employment_type", "full-time")
+        skills = [s for s in str(item.pop("skills_tags", "") or "").split(",") if s]
+        item["skills"] = skills
+        item.setdefault("salary_currency", None)
+        item.setdefault("remote_scope", "UNCLEAR")
+        if not item.get("remote_scope"):
+            item["remote_scope"] = "UNCLEAR"
+        listings.append(item)
+    return listings
+
+
+def write_edge_shard(
+    con,
+    *,
+    country: str,
+    category: str,
+    out_root: Path,
+    where_sql: str,
+    params: list,
+    max_rows: int = SHARD_PAGE_SIZE,
+    max_pages: int = SHARD_MAX_PAGES,
+    namespaces: list = None,
+) -> Path:
+    """Write paginated gzipped JSON shards for instant Android CDN hydration.
+
+    Page 0 keeps the legacy path (``shards/<cc>/<cat>.json.gz``) so older
+    clients continue to work, and is duplicated under the newer
+    ``shards/countries/<cc>/<cat>.json.gz`` layout. Later pages use the
+    ``<cat>_p<N>.json.gz`` suffix that the Android client already requests.
+    """
+    if namespaces is None:
+        # Legacy country layout (Android <= 0.3) plus the newer countries/ tree.
+        namespaces = [str(country), f"countries/{country}"]
+
+    total = con.execute(
+        f"SELECT COUNT(*) FROM active_with_desc WHERE {where_sql}",
+        params,
+    ).fetchone()[0]
+    page_count = min(max_pages, (total + max_rows - 1) // max_rows) if total else 1
+
+    primary = None
+    for page in range(page_count):
+        rows = con.execute(
+            f"""
+            SELECT job_id, title, company, country, category, location, remote,
+                   salary_min, salary_max, CAST(posted_at AS VARCHAR) AS posted_at,
+                   CAST(closing_date AS VARCHAR) AS closing_date, apply_url,
+                   LEFT(COALESCE(description_text, ''), 2500) AS description,
+                   COALESCE(region, '') AS region,
+                   COALESCE(skills_tags, '') AS skills_tags,
+                   COALESCE(remote_scope, 'UNCLEAR') AS remote_scope
+            FROM active_with_desc
+            WHERE {where_sql}
+            ORDER BY posted_at DESC NULLS LAST, job_id ASC
+            LIMIT ? OFFSET ?
+            """,
+            [*params, max_rows, page * max_rows],
+        ).fetchall()
+        listings = _build_listings(rows)
+
+        for namespace in namespaces:
+            shard_dir = out_root / "shards" / namespace
+            shard_dir.mkdir(parents=True, exist_ok=True)
+            shard_path = shard_dir / _shard_filename(category, page)
+            with gzip.open(shard_path, "wt", encoding="utf-8") as gz:
+                json.dump(
+                    {"listings": listings},
+                    gz,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                )
+            if primary is None:
+                primary = shard_path
+
+    return primary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--region", default=None)
+    parser.add_argument("--chunk", type=int, default=0)
+    parser.add_argument("--chunks", type=int, default=1)
+    parser.add_argument("--input", nargs="+", default=None)
+    parser.add_argument("--input-dir", default=None)
+    parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--source-manifest",
+        action="append",
+        default=None,
+        help="Path(s) to fetch stage source_manifest*.json files",
+    )
+    args = parser.parse_args(argv)
+
+    source_manifests: list[dict] = []
+    if args.input or args.input_dir:
+        files = []
+        if args.input:
+            for p in args.input:
+                files.append(Path(p))
+        if args.input_dir:
+            d = Path(args.input_dir)
+            files.extend(sorted(d.glob("*.jsonl")))
+            for mp in sorted(d.glob("source_manifest*.json")):
+                try:
+                    source_manifests.append(json.loads(mp.read_text(encoding="utf-8")))
+                except Exception:
+                    pass
+        for mp in args.source_manifest or []:
+            try:
+                source_manifests.append(json.loads(Path(mp).read_text(encoding="utf-8")))
+            except Exception:
+                pass
+        records = []
+        for f in files:
+            records.extend(load_records(f))
+    elif args.region:
+        import fetch_sources
+        records = fetch_sources.fetch_region(args.region, chunk=args.chunk, chunks=args.chunks)
+    else:
+        records = generate_stub_records()
+
+    if not records:
+        print("No records to sync.", flush=True)
+        write_sync_manifest([], source_manifests, 0, None)
+        return
+
+    # Delta sync: skip jobs that the published _manifest.parquet already holds,
+    # so unchanged rows never reach HTML stripping or classification.
+    if not args.dry_run and os.environ.get("HF_TOKEN"):
+        try:
+            from huggingface_hub import hf_hub_download
+            manifest_path = hf_hub_download(
+                repo_id=REPO_ID, filename="_manifest.parquet",
+                repo_type="dataset", token=os.environ.get("HF_TOKEN"),
+            )
+            seen = {
+                str(row[0])
+                for row in duckdb.connect()
+                .execute("SELECT job_id FROM read_parquet(?)", [manifest_path])
+                .fetchall()
+            }
+            before = len(records)
+            records = [r for r in records if str(r.get("job_id")) not in seen]
+            print(f"Manifest: skipped {before - len(records)} jobs already published", flush=True)
+            if not records:
+                print("No new jobs to sync.", flush=True)
+                return
+        except Exception:
+            pass
+
+    import classify_jobs
+    records = classify_jobs.classify_records(records)
+    import career_taxonomy
+    records = career_taxonomy.classify_records(records)
+
+    for r in records:
+        if r.get("skills_tags") is None:
+            r["skills_tags"] = ""
+
+    # strip html
+    for r in records:
+        r["description_text"] = strip_html(r.get("description_text"))
+
+    # ensure job_id
+    import hashlib
+    for r in records:
+        if not r.get("job_id"):
+            base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
+            r["job_id"] = hashlib.md5(base.encode()).hexdigest()
+        if not r.get("country"):
+            try:
+                import fetch_sources
+                inferred = fetch_sources.infer_country_from_location(r.get("location"))
+            except Exception:
+                inferred = None
+            if inferred:
+                r["country"] = inferred
+            else:
+                # Worldwide eligibility is NOT the same as "remote".  Only jobs
+                # whose documented geographic eligibility is genuinely worldwide
+                # are published under the GLOBAL_REMOTE namespace; other remote
+                # jobs keep an explicit (or unknown) country.
+                worldwide = False
+                remote_scope = "UNCLEAR"
+                try:
+                    from backend.app.services.remote_eligibility import classify_remote
+                    elig = classify_remote(
+                        r.get("description_text") or r.get("description"),
+                        r.get("work_mode") or ("remote" if r.get("remote") else None),
+                    )
+                    worldwide = bool(getattr(elig, "worldwide", False))
+                    if elig.arrangement.value in ("fully_remote", "flexible") and worldwide:
+                        remote_scope = "WORLDWIDE"
+                    elif elig.arrangement.value in ("fully_remote", "flexible"):
+                        if getattr(elig, "allowed_countries", None):
+                            remote_scope = "COUNTRY"
+                        else:
+                            remote_scope = "UNCLEAR"
+                    else:
+                        remote_scope = "ONSITE"
+                except Exception:
+                    import re as _re
+                    _txt = (r.get("description_text") or r.get("description") or "").lower()
+                    worldwide = bool(_re.search(r"worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere|location independent", _txt))
+                    remote_scope = "WORLDWIDE" if worldwide else "UNCLEAR"
+                r["remote_scope"] = remote_scope
+                if r.get("remote") and worldwide:
+                    r["country"] = "GLOBAL_REMOTE"
+                else:
+                    r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
+
+    if args.output_dir:
+        out_root = Path(args.output_dir)
+    else:
+        out_root = Path(tempfile.mkdtemp(prefix="hf_jobs_"))
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    # Tell Hugging Face datasets-server to index only index.parquet as the
+    # train split. Without this README, the mixed schemas (index.parquet,
+    # descriptions.parquet, shards/*.json.gz) make the viewer fail to infer
+    # the split.
+    (out_root / "README.md").write_text(
+        "---\n"
+        "configs:\n"
+        "  - config_name: default\n"
+        "    data_files:\n"
+        "      - split: train\n"
+        "        path: \"*/*/index.parquet\"\n"
+        "---\n"
+        "\n"
+        "# ApplyAllAI Jobs\n"
+        "\n"
+        "Partitioned job catalog. Each ``country/category/index.parquet`` file\n"
+        "holds the indexed rows consumed by the datasets-server search endpoint.\n",
+        encoding="utf-8",
+    )
+
+    tmp_json = Path(tempfile.mktemp(suffix=".jsonl"))
+    write_jsonl(records, tmp_json)
+
+    con = duckdb.connect()
+    con.execute(
+        "CREATE TABLE raw AS SELECT * FROM read_json_auto(?, sample_size=-1, maximum_object_size=33554432)",
+        [str(tmp_json)],
+    )
+    raw_names = [d[0] for d in con.execute("SELECT * FROM raw LIMIT 0").description]
+    if "remote_scope" not in raw_names:
+        con.execute("ALTER TABLE raw ADD COLUMN remote_scope VARCHAR DEFAULT 'UNCLEAR'")
+    con.execute("UPDATE raw SET remote_scope = COALESCE(NULLIF(CAST(remote_scope AS VARCHAR), ''), 'UNCLEAR')")
+    for col in PROVENANCE_COLS:
+        if col not in raw_names:
+            con.execute(f"ALTER TABLE raw ADD COLUMN {col} VARCHAR DEFAULT ''")
+    con.execute(
+        """
+        CREATE TABLE raw_typed AS
+        SELECT
+            CAST(job_id AS VARCHAR) AS job_id,
+            CAST(title AS VARCHAR) AS title,
+            CAST(company AS VARCHAR) AS company,
+            CAST(country AS VARCHAR) AS country,
+            CAST(category AS VARCHAR) AS category,
+            CAST(location AS VARCHAR) AS location,
+            CAST(remote AS BOOLEAN) AS remote,
+            CAST(salary_min AS DOUBLE) AS salary_min,
+            CAST(salary_max AS DOUBLE) AS salary_max,
+            CAST(posted_at AS DATE) AS posted_at,
+            CAST(closing_date AS DATE) AS closing_date,
+            CAST(apply_url AS VARCHAR) AS apply_url,
+            CAST(description_text AS VARCHAR) AS description_text,
+            CAST(skills_tags AS VARCHAR) AS skills_tags,
+            CAST(remote_scope AS VARCHAR) AS remote_scope,
+            COALESCE(CAST(source_id AS VARCHAR), '') AS source_id,
+            COALESCE(CAST(source_name AS VARCHAR), '') AS source_name,
+            COALESCE(CAST(source_url AS VARCHAR), '') AS source_url,
+            COALESCE(CAST(source_job_id AS VARCHAR), '') AS source_job_id,
+            COALESCE(CAST(first_seen_at AS VARCHAR), '') AS first_seen_at,
+            COALESCE(CAST(last_seen_at AS VARCHAR), '') AS last_seen_at,
+            COALESCE(CAST(ingested_at AS VARCHAR), '') AS ingested_at,
+            COALESCE(CAST(country_code AS VARCHAR), '') AS country_code,
+            COALESCE(CAST(career_family AS VARCHAR), '') AS career_family,
+            COALESCE(CAST(content_hash AS VARCHAR), '') AS content_hash,
+            COALESCE(CAST(deduplication_key AS VARCHAR), '') AS deduplication_key
+        FROM raw
+        """
+    )
+    con.execute("DROP TABLE raw")
+    con.execute("ALTER TABLE raw_typed RENAME TO raw")
+
+    con.execute(
+        """
+        CREATE TABLE canon_deduped AS
+        SELECT * EXCLUDE (rn) FROM (
+            SELECT *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY md5(lower(trim(coalesce(company, '')) || '|' || trim(coalesce(title, '')) || '|' || trim(coalesce(country, ''))))
+                    ORDER BY posted_at DESC NULLS LAST
+                ) AS rn
+            FROM raw
+        ) WHERE rn = 1
+        """
+    )
+
+    # Global job_id deduplication: collapse duplicate job_id rows across
+    # partitions, keeping the newest posted_at.
+    con.execute(
+        """
+        CREATE TABLE deduped AS
+        SELECT * EXCLUDE (rn) FROM (
+            SELECT *,
+                ROW_NUMBER() OVER (
+                    PARTITION BY job_id
+                    ORDER BY posted_at DESC NULLS LAST
+                ) AS rn
+            FROM canon_deduped
+        ) WHERE rn = 1
+        """
+    )
+
+    con.execute("CREATE TABLE region_map (country VARCHAR, region VARCHAR)")
+    if COUNTRY_TO_REGION:
+        con.executemany("INSERT INTO region_map VALUES (?, ?)", list(COUNTRY_TO_REGION.items()))
+
+    con.execute(
+        """
+        CREATE TABLE active AS
+        SELECT d.job_id, d.title, d.company, d.country, d.category, d.location, d.remote,
+               d.salary_min, d.salary_max, d.posted_at, d.closing_date, d.apply_url,
+               d.description_text, d.skills_tags,
+               COALESCE(m.region, 'global_remote') AS region,
+               COALESCE(d.remote_scope, 'UNCLEAR') AS remote_scope,
+               COALESCE(NULLIF(d.source_id, ''), 'unknown') AS source_id,
+               d.source_name, d.source_url, d.source_job_id,
+               d.first_seen_at, d.last_seen_at, d.ingested_at, d.country_code,
+               COALESCE(NULLIF(d.career_family, ''), 'unknown') AS career_family,
+               d.content_hash, d.deduplication_key
+        FROM deduped d
+        LEFT JOIN region_map m ON d.country = m.country
+        WHERE NOT (
+            (d.closing_date IS NOT NULL AND d.closing_date < CURRENT_DATE)
+            OR (d.closing_date IS NULL AND d.posted_at IS NOT NULL AND d.posted_at < CURRENT_DATE - INTERVAL '30 days')
+        )
+        """
+    )
+
+    partitions = con.execute(
+        "SELECT DISTINCT country, category FROM active ORDER BY country, category"
+    ).fetchall()
+
+    INDEX_COLS = (
+        "job_id, title, company, country, category, location, remote, salary_min, "
+        "salary_max, posted_at, closing_date, apply_url, skills_tags, region, "
+        "remote_scope, source_id, source_name, source_url, source_job_id, "
+        "first_seen_at, last_seen_at, ingested_at, country_code, career_family, "
+        "content_hash, deduplication_key"
+    )
+
+    def index_select(path):
+        """Select INDEX_COLS from an older partition that may lack the extras."""
+        names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [path]).description]
+        parts = list(BASE_INDEX_COLS)
+        parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
+        parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
+        parts.append("COALESCE(remote_scope, 'UNCLEAR') AS remote_scope" if "remote_scope" in names else "'UNCLEAR' AS remote_scope")
+        for col in PROVENANCE_COLS:
+            if col in names:
+                parts.append(f"COALESCE(CAST({col} AS VARCHAR), '') AS {col}")
+            elif col in ("source_id", "career_family"):
+                parts.append(f"'unknown' AS {col}")
+            else:
+                parts.append(f"'' AS {col}")
+        return ", ".join(parts)
+
+    token = os.environ.get("HF_TOKEN") if not args.dry_run else None
+
+    def try_download(rel):
+        if not token:
+            return None
+        try:
+            from huggingface_hub import hf_hub_download
+            return hf_hub_download(repo_id=REPO_ID, filename=rel, repo_type="dataset", token=token)
+        except Exception:
+            return None
+
+    CANON = "md5(lower(trim(coalesce(company, '')) || '|' || trim(coalesce(title, '')) || '|' || trim(coalesce(country, ''))))"
+
+    any_changed = False
+    partition_sources = []
+    manifest_rows = []
+    for country, category in partitions:
+        folder = out_root / str(country) / str(category)
+        folder.mkdir(parents=True, exist_ok=True)
+        index_path = folder / "index.parquet"
+        desc_path = folder / "descriptions.parquet"
+
+        existing_index = try_download(f"{country}/{category}/index.parquet")
+        existing_desc = try_download(f"{country}/{category}/descriptions.parquet")
+
+        # existing signature for no-op detection
+        existing_sig = set()
+        if existing_index:
+            try:
+                rows = con.execute("SELECT job_id, posted_at FROM read_parquet(?)", [existing_index]).fetchall()
+                existing_sig = set((str(r[0]), str(r[1])) for r in rows)
+            except Exception:
+                existing_sig = set()
+
+        # merged_index with _prio
+        if existing_index:
+            try:
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {index_select(existing_index)}, 0 AS _prio FROM read_parquet(?)", [existing_index])
+            except Exception:
+                con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM active WHERE 1=0")
+        else:
+            con.execute(f"CREATE OR REPLACE TABLE merged_index AS SELECT {INDEX_COLS}, 0 AS _prio FROM active WHERE 1=0")
+        con.execute(
+            f"INSERT INTO merged_index ({INDEX_COLS}, _prio) SELECT {INDEX_COLS}, 1 FROM active WHERE country = ? AND category = ?",
+            [country, category],
+        )
+        # canonical dedup
+        con.execute(
+            f"""
+            CREATE OR REPLACE TABLE merged_index_dedup AS
+            SELECT {INDEX_COLS} FROM (
+                SELECT *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY {CANON}
+                        ORDER BY posted_at DESC NULLS LAST, _prio DESC
+                    ) AS _rn
+                FROM merged_index
+            ) WHERE _rn = 1
+            """
+        )
+        # global job_id dedup across partitions
+        con.execute(
+            f"""
+            CREATE OR REPLACE TABLE merged_index_dedup AS
+            SELECT {INDEX_COLS} FROM (
+                SELECT *,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY job_id
+                        ORDER BY posted_at DESC NULLS LAST
+                    ) AS _rn
+                FROM merged_index_dedup
+            ) WHERE _rn = 1
+            """
+        )
+        # prune expired
+        con.execute(
+            """
+            DELETE FROM merged_index_dedup
+            WHERE (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
+               OR (closing_date IS NULL AND posted_at IS NOT NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+            """
+        )
+
+        manifest_rows.extend(
+            con.execute(
+                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
+                "COALESCE(NULLIF(source_id, ''), 'unknown'), "
+                "COALESCE(NULLIF(career_family, ''), 'unknown') "
+                "FROM merged_index_dedup"
+            ).fetchall()
+        )
+
+        # new signature
+        new_rows = con.execute("SELECT job_id, posted_at FROM merged_index_dedup").fetchall()
+        new_sig = set((str(r[0]), str(r[1])) for r in new_rows)
+
+        changed = existing_index is None or new_sig != existing_sig
+        if changed:
+            any_changed = True
+
+            con.execute(
+                f"""
+                COPY (
+                    SELECT {INDEX_COLS}
+                    FROM merged_index_dedup
+                    ORDER BY country, category, posted_at DESC NULLS LAST
+                ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 10000)
+                """,
+                [str(index_path)],
+            )
+
+            # descriptions merge (prefer new)
+            con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text, 0 AS _prio FROM active WHERE 1=0")
+            if existing_desc:
+                try:
+                    con.execute("INSERT INTO merged_desc (job_id, description_text, _prio) SELECT job_id, description_text, 0 FROM read_parquet(?)", [existing_desc])
+                except Exception:
+                    pass
+            con.execute(
+                "INSERT INTO merged_desc (job_id, description_text, _prio) SELECT job_id, description_text, 1 FROM active WHERE country = ? AND category = ?",
+                [country, category],
+            )
+            con.execute(
+                """
+                CREATE OR REPLACE TABLE merged_desc_dedup AS
+                SELECT job_id, description_text FROM (
+                    SELECT job_id, description_text,
+                           ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY _prio DESC, (description_text IS NULL) ASC) AS _rn
+                    FROM merged_desc
+                ) WHERE _rn = 1
+                """
+            )
+            # keep descriptions 1:1 with merged_index_dedup
+            con.execute(
+                """
+                DELETE FROM merged_desc_dedup
+                WHERE job_id NOT IN (SELECT job_id FROM merged_index_dedup)
+                """
+            )
+            con.execute(
+                "CREATE OR REPLACE TABLE shard_desc AS "
+                "SELECT job_id, description_text FROM merged_desc_dedup"
+            )
+
+            con.execute(
+                """
+                COPY (
+                    SELECT job_id, description_text
+                    FROM merged_desc_dedup
+                ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
+                """,
+                [str(desc_path)],
+            )
+        else:
+            # Unchanged partition: reuse the already-published description file.
+            if existing_desc:
+                con.execute(
+                    "CREATE OR REPLACE TABLE shard_desc AS "
+                    "SELECT job_id, description_text FROM read_parquet(?)",
+                    [existing_desc],
+                )
+            else:
+                con.execute(
+                    "CREATE OR REPLACE TABLE shard_desc AS "
+                    "SELECT CAST(NULL AS VARCHAR) AS job_id, "
+                    "CAST(NULL AS VARCHAR) AS description_text WHERE 1=0"
+                )
+
+        # Edge shards are cheap (max 10 x 400 rows) and must exist in both the
+        # legacy and the new directory layout, even when Parquet is unchanged.
+        con.execute(
+            """
+            CREATE OR REPLACE TABLE active_with_desc AS
+            SELECT m.*, COALESCE(d.description_text, '') AS description_text
+            FROM merged_index_dedup m
+            LEFT JOIN shard_desc d ON m.job_id = d.job_id
+            """
+        )
+        write_edge_shard(
+            con, country=country, category=category, out_root=out_root,
+            where_sql="country = ? AND category = ?", params=[country, category],
+        )
+
+        partition_sources.append((
+            country,
+            category,
+            index_path if changed else existing_index,
+            desc_path if changed else existing_desc,
+        ))
+
+    # A country's "all" shard must cover every category, not only the ones that
+    # received new rows in this run. One repo listing tells us which untouched
+    # partitions exist; they are downloaded on demand for the touched countries.
+    repo_files = []
+    if token:
+        try:
+            repo_files = HfApi(token=token).list_repo_files(REPO_ID, repo_type="dataset")
+        except Exception as exc:
+            print(f"Warning: unable to list repo files: {exc}", flush=True)
+
+    processed = {(c, cat): (idx, desc) for (c, cat, idx, desc) in partition_sources}
+
+    def country_sources(cc):
+        sources = []
+        seen_categories = set()
+        for (c, cat), (idx, desc) in processed.items():
+            if c == cc and idx:
+                sources.append((idx, desc))
+                seen_categories.add(cat)
+        for name in repo_files:
+            parts = name.split("/")
+            if len(parts) != 3 or parts[0] != cc or parts[2] != "index.parquet":
+                continue
+            category = parts[1]
+            if category in seen_categories:
+                continue
+            index = try_download(name)
+            if not index:
+                continue
+            descriptions = try_download(f"{cc}/{category}/descriptions.parquet")
+            sources.append((index, descriptions))
+            seen_categories.add(category)
+        return sources
+
+    # Build country-wide "all" shards (page 0 + _pN) from the union of all
+    # categories per country, using newly written and already-published files.
+    countries_written = sorted({c for (c, _cat) in partitions})
+    for cc in countries_written:
+        sources = country_sources(cc)
+        if not sources:
+            continue
+        idx_paths = [str(s[0]) for s in sources]
+        desc_paths = [str(s[1]) for s in sources if s[1]]
+        try:
+            if desc_paths:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, d.description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths, desc_paths],
+                )
+            else:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, CAST(NULL AS VARCHAR) AS description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths],
+                )
+            write_edge_shard(
+                con, country=cc, category="all", out_root=out_root,
+                where_sql="country = ?", params=[cc],
+            )
+        except Exception as exc:
+            print(f"Warning: failed to build {cc}/all shards: {exc}", flush=True)
+
+    # Region shards: shards/regions/<REGION>/<cat>[_pN].json.gz
+    try:
+        regions_cfg = json.loads(
+            (ROOT / "data" / "regions.json").read_text(encoding="utf-8")
+        )
+    except Exception as exc:
+        print(f"Warning: unable to read regions.json: {exc}", flush=True)
+        regions_cfg = {}
+    region_map = regions_cfg.get("regions", {}) if isinstance(regions_cfg, dict) else {}
+
+    for region_name, region_cfg in region_map.items():
+        countries = set((region_cfg or {}).get("countries") or [])
+        if not countries:
+            continue
+        sources = []
+        for cc in sorted(countries):
+            sources.extend(country_sources(cc))
+        if not sources:
+            continue
+        idx_paths = [str(s[0]) for s in sources]
+        desc_paths = [str(s[1]) for s in sources if s[1]]
+        try:
+            if desc_paths:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, d.description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths, desc_paths],
+                )
+            else:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, CAST(NULL AS VARCHAR) AS description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths],
+                )
+            categories = [
+                row[0]
+                for row in con.execute(
+                    "SELECT DISTINCT category FROM active_with_desc "
+                    "WHERE category IS NOT NULL AND category <> '' ORDER BY category"
+                ).fetchall()
+            ]
+            region_namespaces = [f"regions/{region_name}"]
+            for category in categories:
+                write_edge_shard(
+                    con, country=region_name, category=category,
+                    out_root=out_root, where_sql="category = ?", params=[category],
+                    namespaces=region_namespaces,
+                )
+            write_edge_shard(
+                con, country=region_name, category="all",
+                out_root=out_root, where_sql="TRUE", params=[],
+                namespaces=region_namespaces,
+            )
+        except Exception as exc:
+            print(f"Warning: failed to build region {region_name} shards: {exc}", flush=True)
+
+    # GLOBAL_REMOTE shards: shards/GLOBAL_REMOTE/<cat>[_pN].json.gz
+    # Contains only jobs whose documented geographic eligibility is genuinely
+    # worldwide (country == GLOBAL_REMOTE).  Country-restricted remote jobs are
+    # deliberately excluded so worldwide mode does not leak them.
+    try:
+        sources = country_sources("GLOBAL_REMOTE")
+        if sources:
+            idx_paths = [str(s[0]) for s in sources]
+            desc_paths = [str(s[1]) for s in sources if s[1]]
+            if desc_paths:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, d.description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths, desc_paths],
+                )
+            else:
+                con.execute(
+                    """
+                    CREATE OR REPLACE TABLE active_with_desc AS
+                    SELECT i.*, CAST(NULL AS VARCHAR) AS description_text
+                    FROM read_parquet(?, union_by_name=true) i
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
+                    """,
+                    [idx_paths],
+                )
+            categories = [
+                row[0]
+                for row in con.execute(
+                    "SELECT DISTINCT category FROM active_with_desc "
+                    "WHERE category IS NOT NULL AND category <> '' ORDER BY category"
+                ).fetchall()
+            ]
+            gr_namespaces = ["GLOBAL_REMOTE"]
+            for category in categories:
+                write_edge_shard(
+                    con, country="GLOBAL_REMOTE", category=category,
+                    out_root=out_root,
+                    where_sql="country = ? AND category = ?",
+                    params=["GLOBAL_REMOTE", category],
+                    namespaces=gr_namespaces,
+                )
+            write_edge_shard(
+                con, country="GLOBAL_REMOTE", category="all",
+                out_root=out_root,
+                where_sql="country = ?",
+                params=["GLOBAL_REMOTE"],
+                namespaces=gr_namespaces,
+            )
+            print("Built GLOBAL_REMOTE shards", flush=True)
+    except Exception as exc:
+        print(f"Warning: failed to build GLOBAL_REMOTE shards: {exc}", flush=True)
+
+    try:
+        tmp_json.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    # _manifest.parquet lets the next run skip jobs that are already published.
+    # Keep rows from untouched partitions (published but not re-fetched this run)
+    # so the delta sync does not reprocess them next time.
+    processed_keys = {(c, cat) for (c, cat, _i, _d) in partition_sources}
+    for name in (repo_files or []):
+        parts = name.split("/")
+        if len(parts) != 3 or parts[2] != "index.parquet":
+            continue
+        cc, category = parts[0], parts[1]
+        if (cc, category) in processed_keys:
+            continue
+        index_path = try_download(name)
+        if not index_path:
+            continue
+        try:
+            names = [d[0] for d in con.execute(
+                "SELECT * FROM read_parquet(?) LIMIT 0", [index_path]
+            ).description]
+            src_expr = "COALESCE(source_id, 'unknown')" if "source_id" in names else "'unknown'"
+            fam_expr = "COALESCE(career_family, 'unknown')" if "career_family" in names else "'unknown'"
+            rows = con.execute(
+                f"SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
+                f"{src_expr}, {fam_expr} FROM read_parquet(?)",
+                [index_path],
+            ).fetchall()
+            manifest_rows.extend(rows)
+        except Exception:
+            pass
+    # Dedupe manifest rows by job_id.
+    _seen = set()
+    _deduped = []
+    for _row in manifest_rows:
+        _jid = str(_row[0])
+        if _jid in _seen:
+            continue
+        _seen.add(_jid)
+        _deduped.append(_row)
+    manifest_rows = _deduped
+    try:
+        con.execute(
+            "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, "
+            "posted_at VARCHAR, source_id VARCHAR, career_family VARCHAR)"
+        )
+        if manifest_rows:
+            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?)", manifest_rows)
+        con.execute(
+            "COPY (SELECT * FROM manifest) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
+            [str(out_root / "_manifest.parquet")],
+        )
+        write_sync_manifest(manifest_rows, source_manifests, len(partitions), out_root)
+    except Exception as exc:
+        print(f"Warning: failed to write _manifest.parquet: {exc}", flush=True)
+
+    total = con.execute("SELECT COUNT(*) FROM active").fetchone()[0]
+    print(f"Prepared {total} active jobs into {out_root} ({len(partitions)} partitions)", flush=True)
+
+    if args.dry_run:
+        print("Dry run: skipping Hugging Face upload.", flush=True)
+        return
+
+    if not any_changed:
+        # Edge shards are cheap and can change layout (the countries/ and
+        # regions/ trees) even when no Parquet partition changed. Refresh them
+        # anyway; upload_folder only commits files whose bytes changed, so an
+        # unchanged run is effectively a no-op.
+        print("No Parquet partitions changed; refreshing published edge shards only.", flush=True)
+
+    token = os.environ.get("HF_TOKEN")
+    if not token:
+        if any_changed:
+            raise RuntimeError("HF_TOKEN environment variable is required")
+        print("HF_TOKEN not set; skipping edge-shard refresh.", flush=True)
+        return
+
+    api = HfApi(token=token)
+    api.create_repo(REPO_ID, repo_type="dataset", private=False, exist_ok=True)
+    api.upload_folder(
+        folder_path=str(out_root),
+        repo_id=REPO_ID,
+        repo_type="dataset",
+        commit_message="Sync active jobs",
+    )
+    print(f"Uploaded partitioned dataset from {out_root}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

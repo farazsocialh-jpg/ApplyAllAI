@@ -1,0 +1,547 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-15",
+  "count": 20,
+  "languages": {
+    "en": {
+      "name": "en",
+      "title_terms": [
+        "engineer",
+        "manager",
+        "analyst",
+        "developer",
+        "designer",
+        "consultant",
+        "director",
+        "specialist",
+        "coordinator",
+        "administrator"
+      ],
+      "search_terms": [
+        "engineer",
+        "manager",
+        "analyst",
+        "developer",
+        "designer",
+        "consultant",
+        "director",
+        "specialist",
+        "coordinator",
+        "administrator"
+      ]
+    },
+    "ar": {
+      "name": "ar",
+      "title_terms": [
+        "مهندس",
+        "مدير",
+        "محلل",
+        "مطور",
+        "مصمم",
+        "استشاري",
+        "مدير",
+        "أخصائي",
+        "منسق",
+        "مسؤول"
+      ],
+      "search_terms": [
+        "مهندس",
+        "مدير",
+        "محلل",
+        "مطور",
+        "مصمم",
+        "استشاري",
+        "مدير",
+        "أخصائي",
+        "منسق",
+        "مسؤول"
+      ]
+    },
+    "fr": {
+      "name": "fr",
+      "title_terms": [
+        "ingénieur",
+        "manager",
+        "analyste",
+        "développeur",
+        "designer",
+        "consultant",
+        "directeur",
+        "spécialiste",
+        "coordinateur",
+        "administrateur"
+      ],
+      "search_terms": [
+        "ingénieur",
+        "manager",
+        "analyste",
+        "développeur",
+        "designer",
+        "consultant",
+        "directeur",
+        "spécialiste",
+        "coordinateur",
+        "administrateur"
+      ]
+    },
+    "de": {
+      "name": "de",
+      "title_terms": [
+        "ingenieur",
+        "manager",
+        "analyst",
+        "entwickler",
+        "designer",
+        "berater",
+        "direktor",
+        "spezialist",
+        "koordinator",
+        "administrator"
+      ],
+      "search_terms": [
+        "ingenieur",
+        "manager",
+        "analyst",
+        "entwickler",
+        "designer",
+        "berater",
+        "direktor",
+        "spezialist",
+        "koordinator",
+        "administrator"
+      ]
+    },
+    "es": {
+      "name": "es",
+      "title_terms": [
+        "ingeniero",
+        "gerente",
+        "analista",
+        "desarrollador",
+        "diseñador",
+        "consultor",
+        "director",
+        "especialista",
+        "coordinador",
+        "administrador"
+      ],
+      "search_terms": [
+        "ingeniero",
+        "gerente",
+        "analista",
+        "desarrollador",
+        "diseñador",
+        "consultor",
+        "director",
+        "especialista",
+        "coordinador",
+        "administrador"
+      ]
+    },
+    "pt": {
+      "name": "pt",
+      "title_terms": [
+        "engenheiro",
+        "gerente",
+        "analista",
+        "desenvolvedor",
+        "designer",
+        "consultor",
+        "diretor",
+        "especialista",
+        "coordenador",
+        "administrador"
+      ],
+      "search_terms": [
+        "engenheiro",
+        "gerente",
+        "analista",
+        "desenvolvedor",
+        "designer",
+        "consultor",
+        "diretor",
+        "especialista",
+        "coordenador",
+        "administrador"
+      ]
+    },
+    "it": {
+      "name": "it",
+      "title_terms": [
+        "ingegnere",
+        "manager",
+        "analista",
+        "sviluppatore",
+        "designer",
+        "consulente",
+        "direttore",
+        "specialista",
+        "coordinatore",
+        "amministratore"
+      ],
+      "search_terms": [
+        "ingegnere",
+        "manager",
+        "analista",
+        "sviluppatore",
+        "designer",
+        "consulente",
+        "direttore",
+        "specialista",
+        "coordinatore",
+        "amministratore"
+      ]
+    },
+    "nl": {
+      "name": "nl",
+      "title_terms": [
+        "ingenieur",
+        "manager",
+        "analist",
+        "ontwikkelaar",
+        "ontwerper",
+        "consultant",
+        "directeur",
+        "specialist",
+        "coördinator",
+        "beheerder"
+      ],
+      "search_terms": [
+        "ingenieur",
+        "manager",
+        "analist",
+        "ontwikkelaar",
+        "ontwerper",
+        "consultant",
+        "directeur",
+        "specialist",
+        "coördinator",
+        "beheerder"
+      ]
+    },
+    "pl": {
+      "name": "pl",
+      "title_terms": [
+        "inżynier",
+        "menedżer",
+        "analityk",
+        "programista",
+        "projektant",
+        "konsultant",
+        "dyrektor",
+        "specjalista",
+        "koordynator",
+        "administrator"
+      ],
+      "search_terms": [
+        "inżynier",
+        "menedżer",
+        "analityk",
+        "programista",
+        "projektant",
+        "konsultant",
+        "dyrektor",
+        "specjalista",
+        "koordynator",
+        "administrator"
+      ]
+    },
+    "ru": {
+      "name": "ru",
+      "title_terms": [
+        "инженер",
+        "менеджер",
+        "аналитик",
+        "разработчик",
+        "дизайнер",
+        "консультант",
+        "директор",
+        "специалист",
+        "координатор",
+        "администратор"
+      ],
+      "search_terms": [
+        "инженер",
+        "менеджер",
+        "аналитик",
+        "разработчик",
+        "дизайнер",
+        "консультант",
+        "директор",
+        "специалист",
+        "координатор",
+        "администратор"
+      ]
+    },
+    "tr": {
+      "name": "tr",
+      "title_terms": [
+        "mühendis",
+        "yönetici",
+        "analist",
+        "geliştirici",
+        "tasarımcı",
+        "danışman",
+        "direktör",
+        "uzman",
+        "koordinatör",
+        "yönetici"
+      ],
+      "search_terms": [
+        "mühendis",
+        "yönetici",
+        "analist",
+        "geliştirici",
+        "tasarımcı",
+        "danışman",
+        "direktör",
+        "uzman",
+        "koordinatör",
+        "yönetici"
+      ]
+    },
+    "ur": {
+      "name": "ur",
+      "title_terms": [
+        "انجینئر",
+        "مینیجر",
+        "تجزیہ کار",
+        "ڈویلپر",
+        "ڈیزائنر",
+        "کنسلٹنٹ",
+        "ڈائریکٹر",
+        "ماہر",
+        "کوآرڈینیٹر",
+        "ایڈمنسٹریٹر"
+      ],
+      "search_terms": [
+        "انجینئر",
+        "مینیجر",
+        "تجزیہ کار",
+        "ڈویلپر",
+        "ڈیزائنر",
+        "کنسلٹنٹ",
+        "ڈائریکٹر",
+        "ماہر",
+        "کوآرڈینیٹر",
+        "ایڈمنسٹریٹر"
+      ]
+    },
+    "hi": {
+      "name": "hi",
+      "title_terms": [
+        "इंजीनियर",
+        "मैनेजर",
+        "विश्लेषक",
+        "डेवलपर",
+        "डिजाइनर",
+        "सलाहकार",
+        "निदेशक",
+        "विशेषज्ञ",
+        "समन्वयक",
+        "प्रशासक"
+      ],
+      "search_terms": [
+        "इंजीनियर",
+        "मैनेजर",
+        "विश्लेषक",
+        "डेवलपर",
+        "डिजाइनर",
+        "सलाहकार",
+        "निदेशक",
+        "विशेषज्ञ",
+        "समन्वयक",
+        "प्रशासक"
+      ]
+    },
+    "bn": {
+      "name": "bn",
+      "title_terms": [
+        "ইঞ্জিনিয়ার",
+        "ম্যানেজার",
+        "বিশ্লেষক",
+        "ডেভেলপার",
+        "ডিজাইনার",
+        "পরামর্শদাতা",
+        "পরিচালক",
+        "বিশেষজ্ঞ",
+        "সমন্বয়কারী",
+        "প্রশাসক"
+      ],
+      "search_terms": [
+        "ইঞ্জিনিয়ার",
+        "ম্যানেজার",
+        "বিশ্লেষক",
+        "ডেভেলপার",
+        "ডিজাইনার",
+        "পরামর্শদাতা",
+        "পরিচালক",
+        "বিশেষজ্ঞ",
+        "সমন্বয়কারী",
+        "প্রশাসক"
+      ]
+    },
+    "id": {
+      "name": "id",
+      "title_terms": [
+        "insinyur",
+        "manajer",
+        "analis",
+        "pengembang",
+        "desainer",
+        "konsultan",
+        "direktur",
+        "spesialis",
+        "koordinator",
+        "administrator"
+      ],
+      "search_terms": [
+        "insinyur",
+        "manajer",
+        "analis",
+        "pengembang",
+        "desainer",
+        "konsultan",
+        "direktur",
+        "spesialis",
+        "koordinator",
+        "administrator"
+      ]
+    },
+    "ms": {
+      "name": "ms",
+      "title_terms": [
+        "jurutera",
+        "pengurus",
+        "penganalisis",
+        "pembangun",
+        "pereka",
+        "perunding",
+        "pengarah",
+        "pakar",
+        "penyelaras",
+        "pentadbir"
+      ],
+      "search_terms": [
+        "jurutera",
+        "pengurus",
+        "penganalisis",
+        "pembangun",
+        "pereka",
+        "perunding",
+        "pengarah",
+        "pakar",
+        "penyelaras",
+        "pentadbir"
+      ]
+    },
+    "ja": {
+      "name": "ja",
+      "title_terms": [
+        "エンジニア",
+        "マネージャー",
+        "アナリスト",
+        "開発者",
+        "デザイナー",
+        "コンサルタント",
+        "ディレクター",
+        "スペシャリスト",
+        "コーディネーター",
+        "管理者"
+      ],
+      "search_terms": [
+        "エンジニア",
+        "マネージャー",
+        "アナリスト",
+        "開発者",
+        "デザイナー",
+        "コンサルタント",
+        "ディレクター",
+        "スペシャリスト",
+        "コーディネーター",
+        "管理者"
+      ]
+    },
+    "ko": {
+      "name": "ko",
+      "title_terms": [
+        "엔지니어",
+        "매니저",
+        "분석가",
+        "개발자",
+        "디자이너",
+        "컨설턴트",
+        "디렉터",
+        "전문가",
+        "코디네이터",
+        "관리자"
+      ],
+      "search_terms": [
+        "엔지니어",
+        "매니저",
+        "분석가",
+        "개발자",
+        "디자이너",
+        "컨설턴트",
+        "디렉터",
+        "전문가",
+        "코디네이터",
+        "관리자"
+      ]
+    },
+    "zh": {
+      "name": "zh",
+      "title_terms": [
+        "工程师",
+        "经理",
+        "分析师",
+        "开发者",
+        "设计师",
+        "顾问",
+        "总监",
+        "专员",
+        "协调员",
+        "管理员"
+      ],
+      "search_terms": [
+        "工程师",
+        "经理",
+        "分析师",
+        "开发者",
+        "设计师",
+        "顾问",
+        "总监",
+        "专员",
+        "协调员",
+        "管理员"
+      ]
+    },
+    "sw": {
+      "name": "sw",
+      "title_terms": [
+        "mhandisi",
+        "meneja",
+        "mchanganuzi",
+        "msanidi",
+        "mbuni",
+        "mshauri",
+        "mkurugenzi",
+        "mtaalamu",
+        "mratibu",
+        "msimamizi"
+      ],
+      "search_terms": [
+        "mhandisi",
+        "meneja",
+        "mchanganuzi",
+        "msanidi",
+        "mbuni",
+        "mshauri",
+        "mkurugenzi",
+        "mtaalamu",
+        "mratibu",
+        "msimamizi"
+      ]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      OAuth 2.0 Web client id used by Credential Manager's GetGoogleIdOption.
+      Leave blank in source; supply the real id per build (it is public, not a
+      secret). With a blank id the Continue with Google button explains that
+      sign-in is not configured instead of failing at runtime.
+    -->
+    <string name="google_server_client_id" translatable="false"></string>
+</resources>

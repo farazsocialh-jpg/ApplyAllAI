@@ -1,0 +1,11 @@
+name = "applyallai-sync"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "applyallai-users"
+database_id = "<YOUR_D1_DATABASE_ID>"
+
+[triggers]
+crons = ["0 */6 * * *"] # Also keeps GitHub Actions sync_jobs.yml running every 6h!

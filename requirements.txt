@@ -1,0 +1,14 @@
+fastapi
+python-multipart
+openai
+python-docx
+PyJWT
+cryptography
+duckdb
+huggingface_hub
+httpx
+beautifulsoup4
+scikit-learn
+python-jobspy
+python-dateutil
+pandas

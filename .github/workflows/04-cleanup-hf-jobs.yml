@@ -1,0 +1,100 @@
+name: "04 - Cleanup HF Jobs (manual/one-off)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (no publish). Default true.'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
+      confirm_delete:
+        description: 'Required for real deletion: type DELETE'
+        required: false
+        default: ''
+        type: string
+      confirm_dataset:
+        description: 'Required for real deletion: type Ferax12/applyallai-jobs'
+        required: false
+        default: ''
+        type: string
+      confirm_large_delete:
+        description: 'Required when >=50 files are affected: type DELETE-LARGE'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-jobs-hf
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install duckdb huggingface_hub scikit-learn httpx
+      - name: Validate deletion confirmation inputs
+        env:
+          DRY_RUN: ${{ inputs.dry_run || 'true' }}
+          CONFIRM_DELETE: ${{ inputs.confirm_delete }}
+          CONFIRM_DATASET: ${{ inputs.confirm_dataset }}
+          CONFIRM_LARGE: ${{ inputs.confirm_large_delete }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" != "true" ]; then
+            if [ "$CONFIRM_DELETE" != "DELETE" ]; then
+              echo "::error title=Cleanup blocked::Real deletion requires confirm_delete=DELETE"; exit 2
+            fi
+            if [ "$CONFIRM_DATASET" != "Ferax12/applyallai-jobs" ]; then
+              echo "::error title=Cleanup blocked::Real deletion requires confirm_dataset=Ferax12/applyallai-jobs"; exit 2
+            fi
+          fi
+      - name: Cleanup HF jobs dataset (dry run by default)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'true' }}
+          CONFIRM_DELETE: ${{ inputs.confirm_delete }}
+          CONFIRM_DATASET: ${{ inputs.confirm_dataset }}
+          CONFIRM_LARGE: ${{ inputs.confirm_large_delete }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/cleanup_hf_jobs.py --dry-run --audit-log cleanup_audit.json
+          else
+            python scripts/cleanup_hf_jobs.py \
+              --apply \
+              --confirm-delete "$CONFIRM_DELETE" \
+              --confirm-dataset "$CONFIRM_DATASET" \
+              --confirm-large-delete "$CONFIRM_LARGE" \
+              --backup-dir cleanup_backup \
+              --audit-log cleanup_audit.json
+          fi
+      - name: Cleanup summary and audit upload
+        if: always()
+        run: |
+          {
+            echo "## Cleanup HF jobs summary"
+            echo "- Dry run: ${{ inputs.dry_run || 'true' }}"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run ID: ${GITHUB_RUN_ID}"
+            echo ""
+            echo '```json'
+            cat cleanup_audit.json 2>/dev/null || echo '{"note":"audit log not generated"}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cleanup-audit
+          path: cleanup_audit.json
+          if-no-files-found: ignore
+          retention-days: 30

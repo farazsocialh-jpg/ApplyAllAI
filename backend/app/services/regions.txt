@@ -1,0 +1,19 @@
+# Region -> ISO 3166-1 alpha-2 country codes.
+#
+# These sets are explicit and finite. A country belongs to a region only when
+# it is listed here. A region may include another region with @NAME, and the
+# referenced region must appear earlier in this file.
+#
+# This is the single source of region data. The backend expands a label with
+# app/services/regions.py; the Android client never expands labels, it reads
+# the backend's remote_scope and remote_countries values.
+
+EU = AT,BE,BG,HR,CY,CZ,DK,EE,FI,FR,DE,GR,HU,IE,IT,LV,LT,LU,MT,NL,PL,PT,RO,SK,SI,ES,SE
+EEA = @EU,IS,LI,NO
+EUROPE = @EEA,GB,CH
+NORTH_AMERICA = US,CA,MX
+LATAM = MX,AR,BO,BR,CL,CO,CR,DO,EC,GT,HN,NI,PA,PY,PE,PR,UY,VE
+APAC = AU,NZ,JP,KR,SG,MY,TH,VN,PH,ID,IN,PK,BD,LK,HK,TW,CN,MO
+MIDDLE_EAST = AE,SA,QA,KW,BH,OM,IL,JO,LB,TR,EG,IQ
+AFRICA = ZA,NG,KE,GH,EG,MA,TN,DZ,ET,TZ,UG,RW,SN,CI,CM
+EMEA = @EUROPE,@MIDDLE_EAST,@AFRICA
