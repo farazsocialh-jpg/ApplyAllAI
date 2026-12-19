@@ -767,7 +767,33 @@ def main(argv=None):
             con.execute(
                 f"""
                 COPY (
-                    SELECT {INDEX_COLS}
+                    SELECT
+                        TRY_CAST(job_id AS VARCHAR) AS job_id,
+                        TRY_CAST(title AS VARCHAR) AS title,
+                        TRY_CAST(company AS VARCHAR) AS company,
+                        TRY_CAST(country AS VARCHAR) AS country,
+                        TRY_CAST(category AS VARCHAR) AS category,
+                        TRY_CAST(location AS VARCHAR) AS location,
+                        TRY_CAST(remote AS BOOLEAN) AS remote,
+                        TRY_CAST(salary_min AS BIGINT) AS salary_min,
+                        TRY_CAST(salary_max AS BIGINT) AS salary_max,
+                        TRY_CAST(posted_at AS VARCHAR) AS posted_at,
+                        TRY_CAST(closing_date AS VARCHAR) AS closing_date,
+                        TRY_CAST(apply_url AS VARCHAR) AS apply_url,
+                        TRY_CAST(skills_tags AS VARCHAR) AS skills_tags,
+                        TRY_CAST(region AS VARCHAR) AS region,
+                        TRY_CAST(remote_scope AS VARCHAR) AS remote_scope,
+                        TRY_CAST(source_id AS VARCHAR) AS source_id,
+                        TRY_CAST(source_name AS VARCHAR) AS source_name,
+                        TRY_CAST(source_url AS VARCHAR) AS source_url,
+                        TRY_CAST(source_job_id AS VARCHAR) AS source_job_id,
+                        TRY_CAST(first_seen_at AS VARCHAR) AS first_seen_at,
+                        TRY_CAST(last_seen_at AS VARCHAR) AS last_seen_at,
+                        TRY_CAST(ingested_at AS VARCHAR) AS ingested_at,
+                        TRY_CAST(country_code AS VARCHAR) AS country_code,
+                        TRY_CAST(career_family AS VARCHAR) AS career_family,
+                        TRY_CAST(content_hash AS VARCHAR) AS content_hash,
+                        TRY_CAST(deduplication_key AS VARCHAR) AS deduplication_key
                     FROM merged_index_dedup
                     ORDER BY country, category, posted_at DESC NULLS LAST
                 ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 10000)
