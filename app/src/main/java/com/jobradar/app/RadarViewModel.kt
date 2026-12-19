@@ -2627,37 +2627,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
             }
 
-            // Phase C: zero-backend deep search. The .json.gz shards only hold
-            // the newest rows; a typed query falls through to the full Hugging
-            // Face Parquet catalog when the Render backend is unreachable or
-            // not configured (no auth token and no profile).
-            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
-            val hfQuery = state.search.trim().ifBlank {
-                if (allJobs) "engineer OR analyst OR lecturer OR manager"
-                else state.activePersona.targetTitles.firstOrNull()
-                    ?: state.profile?.skills?.firstOrNull()
-                    ?: ""
-            }
-            if (hfQuery.isNotBlank() && fetched.isEmpty()) {
-                when (
-                    val hf = com.jobradar.app.data.DiscoveryClient.searchHuggingFaceCatalog(
-                        query = hfQuery,
-                        country = state.selectedCountry.takeIf {
-                            it.isNotBlank() && !it.equals("GLOBAL_REMOTE", ignoreCase = true)
-                        },
-                        offset = startOffset,
-                    )
-                ) {
-                    is com.jobradar.app.data.DiscoveryResult.Success -> {
-                        fetched = hf.listings
-                        fetchedHasMore = hf.hasMore
-                        fetchedTotal = hf.total
-                    }
-                    is com.jobradar.app.data.DiscoveryResult.Failure -> {
-                        if (failureError == null) failureError = hf.error
-                    }
-                }
-            }
 
             withContext(Dispatchers.IO) {
                 if (fetched.isNotEmpty()) runCatching { store.saveCachedListings(fetched) }
@@ -2714,19 +2683,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val page = snapshot.currentPage.coerceAtLeast(1)
         val query = snapshot.search.trim()
         val country = snapshot.selectedCountry.takeIf { it.isNotBlank() }
-        val wm = snapshot.exploreWorkMode
+        val remoteOnly = snapshot.exploreWorkMode == "remote"
         val offset = (page - 1) * EXPLORE_PAGE_SIZE
         val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(getApplication())
         update { it.copy(discoveryInFlight = true, exploreInFlight = true, message = null, exploreError = null) }
-        val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
+        val result = com.jobradar.app.data.DiscoveryClient.exploreJobs(
             preferences = preferences,
             query = query,
             country = country,
-            workModes = if (wm != null) listOf(wm) else emptyList(),
+            remoteOnly = remoteOnly,
             offset = offset,
             limit = EXPLORE_PAGE_SIZE,
-            allJobs = true,
-            mode = "all",
             allowHttp = allowHttp,
         )
         when (result) {
@@ -2737,44 +2704,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         discoveryInFlight = false,
                         exploreInFlight = false,
                         exploreError = null,
-                        crawlInProgress = result.crawlInProgress,
-                        message = if (fetched.isEmpty()) {
-                            "0 jobs on HF for country='${snapshot.selectedCountry.ifBlank { "Worldwide" }}', query='${snapshot.search.trim()}'"
-                        } else current.message,
                     )
                 }
                 refreshFeedAsync()
                 if (fetched.isNotEmpty()) checkFirstMoverAlerts()
             }
             is com.jobradar.app.data.DiscoveryResult.Failure -> {
-                if (page == 1) {
-                    val shardCountry = snapshot.selectedCountry.takeIf { it.isNotBlank() } ?: "GLOBAL_REMOTE"
-                    val roleHint = snapshot.activePersona.targetTitles.joinToString(" ")
-                    val fallback = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
-                        preferences = preferences,
-                        country = shardCountry,
-                        roleText = roleHint,
-                        allJobs = roleHint.isBlank(),
-                        cacheDir = getApplication<Application>().cacheDir,
-                    )
-                    if (fallback is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated &&
-                        fallback.listings.isNotEmpty()
-                    ) {
-                        val shardListings = fallback.listings.take(EXPLORE_PAGE_SIZE)
-                        update { current ->
-                            current.withExplorePageResult(1, shardListings, shardListings.size).copy(
-                                hasMoreJobs = false,
-                                discoveryInFlight = false,
-                                exploreInFlight = false,
-                                exploreError = "Showing cached shard (${result.error})",
-                                message = "Showing cached shard (${result.error})",
-                            )
-                        }
-                        refreshFeedAsync()
-                        return
-                    }
-                }
-                update { it.copy(discoveryInFlight = false, exploreInFlight = false, exploreError = result.error, message = result.error) }
+                update { it.copy(discoveryInFlight = false, exploreInFlight = false, exploreError = result.error) }
             }
         }
     }
