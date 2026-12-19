@@ -142,6 +142,38 @@ const val NOTIFICATION_FIRST_MOVER_ID = 4104
 /** One Explore page contains this many remote Hugging Face jobs. */
 const val EXPLORE_PAGE_SIZE = 20
 
+/** Total pages for an Explore server result count. */
+internal fun exploreTotalPages(totalJobsCount: Int): Int =
+    maxOf(1, (totalJobsCount.coerceAtLeast(0) + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE)
+
+/** Clamp an Explore page request to the known range. */
+internal fun clampExplorePage(page: Int, totalJobsCount: Int): Int {
+    val maxPage = if (totalJobsCount > 0) exploreTotalPages(totalJobsCount) else Int.MAX_VALUE
+    return page.coerceIn(1, maxPage)
+}
+
+/** New searches and location changes restart Explore at Page 1. */
+internal fun RadarUiState.resetExplorePaging(): RadarUiState =
+    copy(currentPage = 1, totalJobsCount = 0)
+
+/** Replace the Explore page without appending rows from earlier pages. */
+internal fun RadarUiState.withExplorePageResult(
+    page: Int,
+    listings: List<Listing>,
+    totalCount: Int,
+): RadarUiState {
+    val pageListings = listings.take(EXPLORE_PAGE_SIZE).distinctBy { it.id }
+    val safePage = page.coerceAtLeast(1)
+    val safeTotal = totalCount.coerceAtLeast(0)
+    return copy(
+        liveListings = pageListings,
+        currentPage = safePage,
+        totalJobsCount = safeTotal,
+        jobOffset = (safePage - 1) * EXPLORE_PAGE_SIZE + pageListings.size,
+        hasMoreJobs = safePage < exploreTotalPages(safeTotal),
+    )
+}
+
 /**
  * Pure alert gate shared by the First-Mover notification path. Quiet hours are
  * 22:00..07:00 and only apply when the user enabled them.
@@ -377,6 +409,8 @@ data class RadarUiState(
     /** Current 1-based Explore page and the real server total for it. */
     val currentPage: Int = 1,
     val totalJobsCount: Int = 0,
+    /** Optional single work-mode filter sent to the Explore /filter endpoint. */
+    val exploreWorkMode: String? = null,
     val jobBrowseMode: JobBrowseMode = JobBrowseMode.FOR_YOU,
     val allJobsMode: Boolean = false,
     val discoveryInFlight: Boolean = false,
@@ -1496,7 +1530,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         screens.feed.setPreferredCountries(countries)
 
     private fun resetExplorePage() {
-        update { it.copy(currentPage = 1, totalJobsCount = 0) }
+        update { it.resetExplorePaging() }
+    }
+
+    /** Keep the Explore work-mode filter and the server page in sync. */
+    fun setExploreWorkMode(workMode: String?) {
+        val mode = workMode?.trim()?.lowercase()?.takeIf { it in setOf("remote", "hybrid", "onsite") }
+        update { it.copy(exploreWorkMode = mode).resetExplorePaging() }
+        refreshLiveFeed(append = false)
     }
 
     fun setAllJobsMode(enabled: Boolean) {
@@ -2405,7 +2446,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     override fun refreshLiveFeedPublic() = refreshLiveFeed()
     /** Fetch one Explore page on demand. Previous pages are never accumulated. */
     fun loadPage(page: Int) {
-        val target = page.coerceAtLeast(1)
+        val target = clampExplorePage(page, state.totalJobsCount)
         update { current -> current.copy(currentPage = target, hasMoreJobs = false) }
         refreshLiveFeed(append = false)
     }
@@ -2667,20 +2708,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val result = com.jobradar.app.data.DiscoveryClient.fetchExplorePage(
             query = snapshot.search.trim(),
             country = snapshot.selectedCountry.takeIf { it.isNotBlank() },
+            workMode = snapshot.exploreWorkMode,
             page = page,
             pageSize = EXPLORE_PAGE_SIZE,
         )
         when (result) {
             is com.jobradar.app.data.DiscoveryResult.Success -> {
-                val fetched = result.listings.distinctBy { it.id }
-                val totalPages = maxOf(1, (result.total + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE)
+                val fetched = result.listings.take(EXPLORE_PAGE_SIZE).distinctBy { it.id }
                 update { current ->
-                    current.copy(
-                        liveListings = fetched,
-                        currentPage = page,
-                        totalJobsCount = result.total,
-                        jobOffset = (page - 1) * EXPLORE_PAGE_SIZE + fetched.size,
-                        hasMoreJobs = page < totalPages,
+                    current.withExplorePageResult(page, fetched, result.total).copy(
                         discoveryInFlight = false,
                         crawlInProgress = false,
                         message = if (fetched.isEmpty()) "No jobs match your search." else current.message,
@@ -2690,6 +2726,31 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 if (fetched.isNotEmpty()) checkFirstMoverAlerts()
             }
             is com.jobradar.app.data.DiscoveryResult.Failure -> {
+                if (page == 1) {
+                    val shardCountry = snapshot.selectedCountry.takeIf { it.isNotBlank() } ?: "GLOBAL_REMOTE"
+                    val roleHint = snapshot.activePersona.targetTitles.joinToString(" ")
+                    val fallback = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                        preferences = preferences,
+                        country = shardCountry,
+                        roleText = roleHint,
+                        allJobs = roleHint.isBlank(),
+                        cacheDir = getApplication<Application>().cacheDir,
+                    )
+                    if (fallback is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated &&
+                        fallback.listings.isNotEmpty()
+                    ) {
+                        val shardListings = fallback.listings.take(EXPLORE_PAGE_SIZE)
+                        update { current ->
+                            current.withExplorePageResult(1, shardListings, shardListings.size).copy(
+                                hasMoreJobs = false,
+                                discoveryInFlight = false,
+                                message = "Showing cached shard (${result.error})",
+                            )
+                        }
+                        refreshFeedAsync()
+                        return
+                    }
+                }
                 update { it.copy(discoveryInFlight = false, message = result.error) }
             }
         }

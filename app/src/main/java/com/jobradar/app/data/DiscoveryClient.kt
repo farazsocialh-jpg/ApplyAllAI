@@ -677,9 +677,11 @@ object DiscoveryClient {
     /**
      * Fetch exactly one Explore page from the Hugging Face datasets-server.
      *
-     * - Non-blank query: `/search` for the query.
-     * - Blank query with a country: `/filter` on `country='CC'`.
-     * - Blank query, Worldwide: `/rows`.
+     * - Non-blank query: `/search` for the query. Country rows are still
+     *   checked strictly when a country is selected.
+     * - Blank query with a country and/or work mode: `/filter` with a `where`
+     *   expression such as `country='QA' AND work_mode='remote'`.
+     * - Blank query, Worldwide with no work mode: `/rows`.
      *
      * The response carries the real `num_rows_total` so the UI can show the
      * full result count and true page count without loading the whole split.
@@ -687,13 +689,20 @@ object DiscoveryClient {
     suspend fun fetchExplorePage(
         query: String,
         country: String? = null,
+        workMode: String? = null,
         page: Int = 1,
         pageSize: Int = 20,
     ): DiscoveryResult = withContext(Dispatchers.IO) {
         val q = query.trim()
         val ccFilter = normalizeCountryCode(country)
+        val wm = workMode?.trim()?.lowercase()?.takeIf { it in setOf("remote", "hybrid", "onsite") }
         val length = pageSize.coerceIn(1, 100)
         val offset = (page.coerceAtLeast(1) - 1) * length
+        val whereClauses = buildList {
+            if (ccFilter != null) add("country='$ccFilter'")
+            if (wm != null) add("work_mode='$wm'")
+        }
+        val whereExpr = whereClauses.joinToString(" AND ")
         val endpoint = buildString {
             when {
                 q.isNotEmpty() -> {
@@ -701,10 +710,10 @@ object DiscoveryClient {
                     append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
                     append("&query=").append(URLEncoder.encode(q, "UTF-8"))
                 }
-                ccFilter != null -> {
+                whereExpr.isNotEmpty() -> {
                     append("https://datasets-server.huggingface.co/filter")
                     append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
-                    append("&where=").append(URLEncoder.encode("country='$ccFilter'", "UTF-8"))
+                    append("&where=").append(URLEncoder.encode(whereExpr, "UTF-8"))
                 }
                 else -> {
                     append("https://datasets-server.huggingface.co/rows")
@@ -724,16 +733,28 @@ object DiscoveryClient {
                 setRequestProperty("Accept", "application/json")
             }
             if (connection.responseCode !in 200..299) {
-                return@withContext DiscoveryResult.Failure("HF catalog page returned ${connection.responseCode}")
+                val errBody = connection.errorStream?.use {
+                    String(it.readBytes(), Charsets.UTF_8)
+                }.orEmpty()
+                val hfError = runCatching {
+                    Json.parseToJsonElement(errBody).jsonObject["error"]?.let {
+                        (it as? JsonPrimitive)?.content
+                    }
+                }.getOrNull()
+                val msg = when {
+                    !hfError.isNullOrBlank() -> "HF (${connection.responseCode}): $hfError"
+                    connection.responseCode == 422 -> "HF catalog index unavailable (422). Try refreshing later."
+                    else -> "HF catalog page returned ${connection.responseCode}"
+                }
+                return@withContext DiscoveryResult.Failure(msg)
             }
             val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
             val root = Json.parseToJsonElement(body).jsonObject
             val rows = (root["rows"] as? JsonArray).orEmpty()
-            val strictCountry = if (q.isEmpty()) ccFilter else null
             val items = rows.mapNotNull { element ->
                 val row = ((element as? JsonObject)?.get("row") as? JsonObject) ?: return@mapNotNull null
                 val rowCountry = row.str("country").orEmpty().uppercase()
-                if (strictCountry != null && rowCountry != strictCountry) return@mapNotNull null
+                if (ccFilter != null && rowCountry != ccFilter) return@mapNotNull null
                 val title = row.str("title") ?: return@mapNotNull null
                 val applyUrl = row.str("apply_url")
                     ?: row.str("job_url")

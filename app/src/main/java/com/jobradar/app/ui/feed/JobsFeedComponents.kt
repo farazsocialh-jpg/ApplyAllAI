@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +59,29 @@ import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
 import kotlin.math.roundToInt
+
+/** Compact tune/sliders icon for the search-bar filter button. */
+private val FilterTuneIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FilterTune",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3f, 17f); verticalLineTo(19f); horizontalLineTo(9f); verticalLineTo(17f); close()
+            moveTo(3f, 5f); verticalLineTo(7f); horizontalLineTo(13f); verticalLineTo(5f); close()
+            moveTo(13f, 21f); verticalLineTo(19f); horizontalLineTo(21f); verticalLineTo(17f); horizontalLineTo(13f)
+            verticalLineTo(15f); horizontalLineTo(11f); verticalLineTo(21f); close()
+            moveTo(11f, 9f); verticalLineTo(11f); horizontalLineTo(3f); verticalLineTo(13f); horizontalLineTo(11f)
+            verticalLineTo(15f); horizontalLineTo(13f); verticalLineTo(9f); close()
+            moveTo(21f, 13f); verticalLineTo(11f); horizontalLineTo(15f); verticalLineTo(13f); close()
+            moveTo(17f, 9f); horizontalLineTo(19f); verticalLineTo(7f); horizontalLineTo(21f); verticalLineTo(5f)
+            horizontalLineTo(19f); verticalLineTo(3f); horizontalLineTo(17f); close()
+        }
+    }.build()
+}
 
 @Composable
 fun SegmentedPillTabBar(
@@ -115,7 +140,7 @@ fun SearchAndFilterBar(
         trailingIcon = {
             Box {
                 IconButton(onClick = onFilterClick) {
-                    Icon(Icons.Filled.Settings, contentDescription = "Filters", tint = p.secondaryText)
+                    Icon(FilterTuneIcon, contentDescription = "Filters", tint = p.secondaryText)
                 }
                 if (activeFilters > 0) {
                     Box(

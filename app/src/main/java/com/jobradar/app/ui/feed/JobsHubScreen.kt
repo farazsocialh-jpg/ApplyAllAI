@@ -1,6 +1,5 @@
 package com.jobradar.app.ui.feed
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,14 +15,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.EXPLORE_PAGE_SIZE
 import com.jobradar.app.RadarUiState
@@ -94,8 +88,19 @@ fun JobsHubScreen(
     LaunchedEffect(exploreFilter) {
         val previous = previousExploreFilter
         previousExploreFilter = exploreFilter
-        if (pagerState.currentPage == 1 && previous != exploreFilter && previous.query == exploreFilter.query) {
-            vm.loadPage(1)
+        val initialLoadRunning = state.discoveryInFlight && state.currentPage == 1
+        if (
+            pagerState.currentPage == 1 &&
+            previous != exploreFilter &&
+            previous.query == exploreFilter.query &&
+            !initialLoadRunning
+        ) {
+            val serverWorkMode = when {
+                exploreFilter.remoteOnly -> "remote"
+                exploreFilter.workModes.size == 1 -> exploreFilter.workModes.first()
+                else -> null
+            }
+            vm.setExploreWorkMode(serverWorkMode)
         }
     }
 
@@ -112,6 +117,25 @@ fun JobsHubScreen(
         strictEligibility = state.strictEligibility,
         sort = matchedSort,
     )
+    var matchedPage by remember { mutableStateOf(1) }
+    val matchedTotalPages = maxOf(
+        1,
+        (matchedVisible.size + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE,
+    )
+    // Reset to Page 1 when the user changes Matched filters or sort.
+    LaunchedEffect(matchedFilter, matchedSort) {
+        matchedPage = 1
+    }
+    // Clamp if jobs disappear (for example after dismissing or reviewing an item).
+    val safeMatchedPage = matchedPage.coerceIn(1, matchedTotalPages)
+    LaunchedEffect(safeMatchedPage) {
+        if (matchedPage != safeMatchedPage) matchedPage = safeMatchedPage
+    }
+    val matchedPageItems = remember(matchedVisible, safeMatchedPage) {
+        val from = (safeMatchedPage - 1) * EXPLORE_PAGE_SIZE
+        val to = minOf(from + EXPLORE_PAGE_SIZE, matchedVisible.size)
+        if (from in 0..matchedVisible.size) matchedVisible.subList(from, to) else emptyList()
+    }
     val exploreVisible = filterJobs(
         feed = state.feed,
         tab = JobsTab.EXPLORE,
@@ -167,10 +191,21 @@ fun JobsHubScreen(
             val setSort: (JobsSort) -> Unit = { next ->
                 if (tab == JobsTab.MATCHED) matchedSort = next else exploreSort = next
             }
-            val visible = if (tab == JobsTab.MATCHED) matchedVisible else exploreVisible
+            val pageItems = if (tab == JobsTab.MATCHED) matchedPageItems else exploreVisible
+            val totalCount = if (tab == JobsTab.MATCHED) matchedVisible.size else state.totalJobsCount
+            val currentPage = if (tab == JobsTab.MATCHED) safeMatchedPage else state.currentPage
+            val totalPages = if (tab == JobsTab.MATCHED) matchedTotalPages else exploreTotalPages
+            val showPagination = totalCount > EXPLORE_PAGE_SIZE
+            val onPageChange: (Int) -> Unit = { target ->
+                if (tab == JobsTab.MATCHED) {
+                    matchedPage = target.coerceIn(1, matchedTotalPages)
+                } else {
+                    vm.loadPage(target)
+                }
+            }
             val listState = listStates.getOrPut("hub_${tab.name}") { LazyListState() }
-            LaunchedEffect(tab, state.currentPage) {
-                if (tab == JobsTab.EXPLORE) listState.scrollToItem(0)
+            LaunchedEffect(tab, currentPage) {
+                listState.scrollToItem(0)
             }
             val chips = if (tab == JobsTab.MATCHED) {
                 listOf(
@@ -232,26 +267,13 @@ fun JobsHubScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     QuickChipRow(chips = chips)
-                    if (tab == JobsTab.EXPLORE) {
-                        ExplorePagerRow(
-                            totalJobsCount = state.totalJobsCount,
-                            currentPage = state.currentPage,
-                            totalPages = exploreTotalPages,
-                            inFlight = state.discoveryInFlight,
-                            sort = sort,
-                            onSortChange = setSort,
-                            onPrev = { vm.loadPage(state.currentPage - 1) },
-                            onNext = { vm.loadPage(state.currentPage + 1) },
-                        )
-                    } else {
-                        ResultsMetaRow(
-                            count = visible.size,
-                            sort = sort,
-                            onSortChange = setSort,
-                        )
-                    }
+                    ResultsMetaRow(
+                        count = totalCount,
+                        sort = sort,
+                        onSortChange = setSort,
+                    )
                 }
-                if (visible.isEmpty()) {
+                if (pageItems.isEmpty()) {
                     Column(
                         Modifier.fillMaxSize().padding(32.dp),
                         verticalArrangement = Arrangement.Center,
@@ -265,6 +287,15 @@ fun JobsHubScreen(
                             color = p.secondaryText,
                             modifier = Modifier.padding(top = 8.dp),
                         )
+                        if (showPagination) {
+                            PaginationBar(
+                                currentPage = currentPage,
+                                totalPages = totalPages,
+                                inFlight = tab == JobsTab.EXPLORE && state.discoveryInFlight,
+                                onPrev = { onPageChange(currentPage - 1) },
+                                onNext = { onPageChange(currentPage + 1) },
+                            )
+                        }
                     }
                 } else {
                     Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
@@ -275,13 +306,24 @@ fun JobsHubScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(visible, key = { it.listing.id }) { ranked ->
+                            items(pageItems, key = { it.listing.id }) { ranked ->
                                 JobsHubCard(
                                     ranked = ranked,
                                     saved = ranked.listing.id in state.saved,
                                     onOpen = { vm.openJob(ranked.listing.id) },
                                     onTailor = { vm.openJob(ranked.listing.id) },
                                 )
+                            }
+                            if (showPagination) {
+                                item(key = "pager_${tab.name}") {
+                                    PaginationBar(
+                                        currentPage = currentPage,
+                                        totalPages = totalPages,
+                                        inFlight = tab == JobsTab.EXPLORE && state.discoveryInFlight,
+                                        onPrev = { onPageChange(currentPage - 1) },
+                                        onNext = { onPageChange(currentPage + 1) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -333,65 +375,32 @@ fun JobsHubScreen(
 }
 
 @Composable
-private fun ExplorePagerRow(
-    totalJobsCount: Int,
+private fun PaginationBar(
     currentPage: Int,
     totalPages: Int,
     inFlight: Boolean,
-    sort: JobsSort,
-    onSortChange: (JobsSort) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
 ) {
     val p = ApplyAllTheme.palette
-    var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "$totalJobsCount jobs · Page $currentPage of $totalPages",
-                style = MaterialTheme.typography.labelSmall,
-                color = p.secondaryText,
-                modifier = Modifier.weight(1f),
-            )
-            Box {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { open = true }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(sort.label, style = MaterialTheme.typography.labelSmall, color = p.primaryText)
-                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = p.secondaryText)
-                }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    JobsSort.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(option.label) },
-                            onClick = {
-                                open = false
-                                onSortChange(option)
-                            },
-                        )
-                    }
-                }
-            }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onPrev, enabled = currentPage > 1 && !inFlight) {
+            Text("Prev")
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(
-                onClick = onPrev,
-                enabled = currentPage > 1 && !inFlight,
-            ) { Text("Prev") }
-            Text("Page $currentPage of $totalPages", style = MaterialTheme.typography.labelSmall, color = p.secondaryText)
-            TextButton(
-                onClick = onNext,
-                enabled = currentPage < totalPages && !inFlight,
-                modifier = Modifier.padding(start = 8.dp),
-            ) { Text("Next") }
+        Text(
+            "Page $currentPage of $totalPages",
+            style = MaterialTheme.typography.labelSmall,
+            color = p.secondaryText,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        TextButton(onClick = onNext, enabled = currentPage < totalPages && !inFlight) {
+            Text("Next")
         }
     }
 }
