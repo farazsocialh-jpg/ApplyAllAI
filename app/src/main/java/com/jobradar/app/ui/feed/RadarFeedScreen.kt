@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +84,7 @@ import com.jobradar.app.data.JobBrowseMode
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.data.seniorityLabel
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MatteInk
@@ -170,6 +172,7 @@ fun RadarFeedScreen(
     val persona = state.activePersona
     val listState = listStates.getOrPut(persona.id) { LazyListState() }
     val extras = LocalRadarColors.current
+    val p = ApplyAllTheme.palette
     val filtersSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val locationSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -357,8 +360,8 @@ fun RadarFeedScreen(
                 ) { Text("Explore") }
             }
             Surface(
-                color = MatteInk,
-                contentColor = SignalLime,
+                color = p.surfaceInput,
+                contentColor = p.accentPill,
                 shape = RoundedCornerShape(999.dp),
                 modifier = Modifier.clickable { showLocation = true },
             ) {
@@ -813,10 +816,12 @@ private fun CompactJobCard(
 ) {
     val listing = ranked.listing
     val extras = LocalRadarColors.current
+    val p = ApplyAllTheme.palette
     val monogram = listing.employer.trim().firstOrNull()?.uppercase() ?: "?"
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = p.surfaceCard,
         shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, p.border),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen),
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -825,10 +830,10 @@ private fun CompactJobCard(
                     Modifier
                         .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(MatteInk),
+                        .background(p.surfaceTrack),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(monogram, style = MaterialTheme.typography.labelLarge, color = SignalLime)
+                    Text(monogram, style = MaterialTheme.typography.labelLarge, color = p.accentPill)
                 }
                 Text(
                     listing.title,
@@ -840,13 +845,14 @@ private fun CompactJobCard(
                 )
                 Box(
                     Modifier
-                        .background(SignalLime, RoundedCornerShape(999.dp))
+                        .background(p.matchBadgeBg, RoundedCornerShape(999.dp))
+                        .border(1.dp, p.matchBadgeBorder, RoundedCornerShape(999.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         ranked.fit.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MatteInk,
+                        color = p.matchBadgeText,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -891,10 +897,10 @@ private fun CompactJobCard(
                     listing.skills.take(3).forEach { skill ->
                         Box(
                             Modifier
-                                .background(extras.limeWash, RoundedCornerShape(999.dp))
+                                .background(p.chipSelectedBg, RoundedCornerShape(999.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
-                            Text(skill, style = MaterialTheme.typography.labelSmall, color = DeepMoss, maxLines = 1)
+                            Text(skill, style = MaterialTheme.typography.labelSmall, color = p.chipSelectedText, maxLines = 1)
                         }
                     }
                 }

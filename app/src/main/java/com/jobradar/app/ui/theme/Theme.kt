@@ -162,9 +162,56 @@ fun JobRadarTheme(
     } else {
         RadarExtraColors(MutedSlate, LimeWash, WarningAmber, DangerRed, DeepMoss, WarningBgLight)
     }
-    CompositionLocalProvider(LocalRadarColors provides extras) {
+    val palette = if (darkTheme) ApplyAllDarkPalette else ApplyAllLightPalette
+    val scheme = if (darkTheme) {
+        darkColorScheme(
+            primary = palette.accentPill,
+            onPrimary = palette.onAccentPill,
+            primaryContainer = palette.chipSelectedBg,
+            onPrimaryContainer = palette.chipSelectedText,
+            secondary = palette.accentPill,
+            onSecondary = palette.onAccentPill,
+            secondaryContainer = palette.chipSelectedBg,
+            onSecondaryContainer = palette.chipSelectedText,
+            background = palette.background,
+            onBackground = palette.primaryText,
+            surface = palette.surfaceCard,
+            onSurface = palette.primaryText,
+            surfaceVariant = palette.surfaceInput,
+            onSurfaceVariant = palette.secondaryText,
+            outline = palette.border,
+            outlineVariant = palette.border,
+            error = Color(0xFFF87171),
+            onError = palette.onAccentPill,
+        )
+    } else {
+        lightColorScheme(
+            primary = palette.accentPill,
+            onPrimary = palette.onAccentPill,
+            primaryContainer = palette.chipSelectedBg,
+            onPrimaryContainer = palette.chipSelectedText,
+            secondary = palette.accentPill,
+            onSecondary = palette.onAccentPill,
+            secondaryContainer = palette.chipSelectedBg,
+            onSecondaryContainer = palette.chipSelectedText,
+            background = palette.background,
+            onBackground = palette.primaryText,
+            surface = palette.surfaceCard,
+            onSurface = palette.primaryText,
+            surfaceVariant = palette.surfaceInput,
+            onSurfaceVariant = palette.secondaryText,
+            outline = palette.border,
+            outlineVariant = palette.border,
+            error = DangerRed,
+            onError = Color.White,
+        )
+    }
+    CompositionLocalProvider(
+        LocalRadarColors provides extras,
+        LocalApplyAllPalette provides palette,
+    ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkScheme else LightScheme,
+            colorScheme = scheme,
             typography = radarTypography(fontScale),
             content = content,
         )

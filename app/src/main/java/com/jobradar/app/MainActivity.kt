@@ -6,8 +6,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
@@ -22,12 +24,37 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         RadarNotifications.ensureChannel(this)
         requestNotificationPermissionIfNeeded()
         radarViewModel = ViewModelProvider(this)[RadarViewModel::class.java]
         handleDeepLink(intent)
-        setContent { RadarApp(radarViewModel) }
+        setContent {
+            val state = radarViewModel.state
+            val isDark = when (state.theme) {
+                ThemeChoice.SYSTEM -> isSystemInDarkTheme()
+                ThemeChoice.SWISS_LIGHT -> false
+                ThemeChoice.OLED_DARK -> true
+            }
+            enableEdgeToEdge(
+                statusBarStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.parseColor("#0D1117"))
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.parseColor("#F6F8FA"),
+                        android.graphics.Color.parseColor("#F6F8FA"),
+                    )
+                },
+                navigationBarStyle = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.parseColor("#0D1117"))
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.parseColor("#FFFFFF"),
+                        android.graphics.Color.parseColor("#FFFFFF"),
+                    )
+                },
+            )
+            RadarApp(radarViewModel)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
