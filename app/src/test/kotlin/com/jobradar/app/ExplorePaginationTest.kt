@@ -79,4 +79,20 @@ class ExplorePaginationTest {
         assertTrue(oversized.liveListings.size <= EXPLORE_PAGE_SIZE)
         assertTrue(oversized.liveListings.none { it.id.startsWith("first-") })
     }
+
+    @Test
+    fun `withExplorePageResult deduplicates before taking page size`() {
+        val listings = mutableListOf<Listing>()
+        // Duplicate id "dup-0" appears twice within the first entries.
+        listings.add(listing("dup-0"))
+        listings.add(listing("dup-0"))
+        for (i in 1 until 25) listings.add(listing("unique-$i"))
+        val state = RadarUiState().withExplorePageResult(
+            page = 1,
+            listings = listings,
+            totalCount = listings.size,
+        )
+        assertEquals(EXPLORE_PAGE_SIZE, state.liveListings.size)
+        assertEquals(EXPLORE_PAGE_SIZE, state.liveListings.map { it.id }.distinct().size)
+    }
 }

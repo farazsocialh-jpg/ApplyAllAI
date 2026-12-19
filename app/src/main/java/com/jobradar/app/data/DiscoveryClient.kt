@@ -558,8 +558,9 @@ object DiscoveryClient {
         val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
             (el as? JsonObject)?.let(::parseSearchListing)
         }
-        val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: items.size
-        return items to total
+        val uniqueItems = items.distinctBy { it.id }
+        val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: uniqueItems.size
+        return uniqueItems to total
     }
 
     /**

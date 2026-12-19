@@ -162,7 +162,7 @@ internal fun RadarUiState.withExplorePageResult(
     listings: List<Listing>,
     totalCount: Int,
 ): RadarUiState {
-    val pageListings = listings.take(EXPLORE_PAGE_SIZE).distinctBy { it.id }
+    val pageListings = listings.distinctBy { it.id }.take(EXPLORE_PAGE_SIZE)
     val safePage = page.coerceAtLeast(1)
     val safeTotal = totalCount.coerceAtLeast(0)
     return copy(
@@ -2701,8 +2701,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         when (result) {
             is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
                 val shardListings = result.listings
+                val dedupedShard = shardListings.distinctBy { it.id }
                 val hasClientFilters = query.isNotBlank() || remoteOnly || postedWithinDays > 0
-                val filtered = shardListings.filter { listing ->
+                val filtered = dedupedShard.filter { listing ->
                     if (query.isNotBlank()) {
                         val q = query.lowercase()
                         val matchesQuery = listing.title.lowercase().contains(q) ||
@@ -2720,8 +2721,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 } else {
                     filtered.sortedBy { it.postedHoursAgo }
                 }
-                val total = if (hasClientFilters) filtered.size else result.total
-                val pageListings = sorted.drop(localOffset).take(EXPLORE_PAGE_SIZE).distinctBy { it.id }
+                val total = if (hasClientFilters) filtered.size else if (result.listings.size < 400) dedupedShard.size else result.total
+                val pageListings = sorted.drop(localOffset).take(EXPLORE_PAGE_SIZE)
                 update { current ->
                     current.withExplorePageResult(page, pageListings, total).copy(
                         discoveryInFlight = false,
