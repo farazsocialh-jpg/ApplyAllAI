@@ -5,7 +5,7 @@
 1. `scripts/fetch_sources.py` fetches from configured sources.
 2. Records are normalized with provenance fields.
 3. `scripts/sync_hf_jobs.py` reads JSONL files and writes partitioned parquet to Hugging Face.
-4. `scripts/cleanup_hf_jobs.py` removes stale files with safety guards.
+4. `scripts/cleanup_hf_jobs.py` cleans the dataset with safety guards. It keeps all index columns, remaps `GL` rows, reclassifies `general` rows, dedupes by `job_id` and `content_hash`, writes only changed partitions, and can prune expired jobs with `--prune-expired-days`. Dry-run is the default.
 
 ## Filtering
 
@@ -34,4 +34,4 @@ This avoids the original `Binder Error`.
 
 ## Provenance columns
 
-`source_id`, `source_name`, `source_url`, `source_job_id`, `first_seen_at`, `last_seen_at`, `ingested_at`, `country_code`, `career_family`, `content_hash`, `deduplication_key`.<|end|><|start|>write_file to=assistant<|channel|>analysis<|message|>{"file":"docs/INGESTION_ARCHITECTURE.md","message":"Created file successfully."}
+`source_id`, `source_name`, `source_url`, `source_job_id`, `first_seen_at`, `last_seen_at`, `ingested_at`, `country_code`, `career_family`, `content_hash`, `deduplication_key`.

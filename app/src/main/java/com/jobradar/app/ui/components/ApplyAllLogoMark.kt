@@ -16,9 +16,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.R
-import com.jobradar.app.ui.theme.MatteCarbon
-
-private val PlateBorder = Color(0xFF262629)
+private val LogoBackground = Color(0xFF0D1117)
+private val PlateBorder = Color(0xFF3B434E)
 
 /**
  * Reusable ApplyAllAI brand mark: the adaptive-icon foreground on a matte
@@ -34,7 +33,7 @@ fun ApplyAllLogoMark(
     Box(
         modifier
             .clip(shape)
-            .background(MatteCarbon)
+            .background(LogoBackground)
             .then(if (border) Modifier.border(BorderStroke(1.dp, PlateBorder), shape) else Modifier),
     ) {
         Image(

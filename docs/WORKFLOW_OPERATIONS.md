@@ -32,3 +32,5 @@ Cleanup defaults to dry-run. A real run requires:
 - `--confirm-dataset Ferax12/applyallai-jobs`
 
 Large deletes also require `--confirm-large-delete DELETE-LARGE`. Only `<country>/<category>/(index|descriptions).parquet` paths are eligible. A backup is written to `cleanup_backup/`.
+
+Apply runs keep all index columns, dedupe by `job_id` and `content_hash`, upload only changed partitions, and delete only partition files that are no longer in the output. `--prune-expired-days N` drops rows whose `closing_date` passed more than N days ago; `0` keeps all rows.

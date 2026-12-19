@@ -848,6 +848,161 @@ def test_cleanup_removals_only_explicit_partitions():
     assert cleanup.eligible_removals(existing, written) == ["OLD/empty/index.parquet"]
 
 
+def test_cleanup_partition_paths_and_changed_partitions(tmp_path, monkeypatch):
+    """Apply run must write only changed partitions and delete only stale paths."""
+    import duckdb
+    import cleanup_hf_jobs as cleanup
+
+    if cleanup.HfApi is None:
+        import pytest
+        pytest.skip("huggingface_hub is not installed")
+
+    remote = tmp_path / "remote"
+    remote.mkdir()
+
+    def make_table(columns: str) -> duckdb.DuckDBPyConnection:
+        con = duckdb.connect()
+        con.execute(f"CREATE TABLE t ({columns})")
+        return con
+
+    def write_index(rel: str, rows: list[tuple]) -> None:
+        path = remote / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        con = make_table(
+            "job_id VARCHAR, title VARCHAR, company VARCHAR, country VARCHAR, category VARCHAR, "
+            "location VARCHAR, remote BOOLEAN, salary_min INTEGER, salary_max INTEGER, posted_at VARCHAR, "
+            "closing_date VARCHAR, apply_url VARCHAR, content_hash VARCHAR, skills_tags VARCHAR"
+        )
+        for row in rows:
+            con.execute("INSERT INTO t VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
+        con.execute("COPY t TO ? (FORMAT PARQUET)", [str(path)])
+        con.close()
+
+    def write_desc(rel: str, rows: list[tuple]) -> None:
+        path = remote / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        con = make_table("job_id VARCHAR, description_text VARCHAR")
+        for row in rows:
+            con.execute("INSERT INTO t VALUES (?,?)", row)
+        con.execute("COPY t TO ? (FORMAT PARQUET)", [str(path)])
+        con.close()
+
+    def row(job_id: str, country: str, category: str, content_hash: str, closing: str = "2099-01-01") -> tuple:
+        return (
+            job_id, "Engineer", "Acme", country, category, "Remote", True, 1, 2,
+            "2026-12-01T00:00:00Z", closing, f"https://acme.example/{job_id}", content_hash, "python",
+        )
+
+    # Changed by content-hash dedupe (2 rows -> 1 row).
+    write_index("AA/changed/index.parquet", [
+        row("a1", "AA", "changed", "h1"),
+        row("a2", "AA", "changed", "h1"),
+    ])
+    write_desc("AA/changed/descriptions.parquet", [("a1", "desc"), ("a2", "desc")])
+    # Unchanged: one unique row.
+    write_index("BB/same/index.parquet", [row("b1", "BB", "same", "h2")])
+    # Expired: drops to zero rows and the whole partition is removed.
+    write_index("CC/old/index.parquet", [row("c1", "CC", "old", "h3", closing="2020-01-01")])
+    write_desc("CC/old/descriptions.parquet", [("c1", "desc")])
+    # Orphan descriptions file with no index: removed, but never downloaded.
+    write_desc("DD/orphan/descriptions.parquet", [("d1", "desc")])
+
+    repo_files = [
+        "AA/changed/index.parquet",
+        "AA/changed/descriptions.parquet",
+        "BB/same/index.parquet",
+        "CC/old/index.parquet",
+        "CC/old/descriptions.parquet",
+        "DD/orphan/descriptions.parquet",
+        "shards/AA/all.json.gz",
+        "README.md",
+    ]
+    expected_removals = [
+        "CC/old/descriptions.parquet",
+        "CC/old/index.parquet",
+        "DD/orphan/descriptions.parquet",
+    ]
+
+    uploaded = {}
+
+    class FakeApi:
+        def __init__(self, token=None):
+            pass
+
+        def list_repo_files(self, repo_id, repo_type=None):
+            return list(repo_files)
+
+        def create_repo(self, repo_id, repo_type=None, private=False, exist_ok=False):
+            pass
+
+        def upload_folder(self, **kwargs):
+            uploaded.update(kwargs)
+
+    def fake_download(repo_id, filename, repo_type=None, token=None, **kwargs):
+        path = remote / filename
+        if not path.exists():
+            raise FileNotFoundError(filename)
+        return str(path)
+
+    import huggingface_hub
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_download)
+    monkeypatch.setattr(cleanup, "HfApi", FakeApi)
+    monkeypatch.chdir(tmp_path)
+
+    rc = cleanup.main([
+        "--token", "test-token",
+        "--apply",
+        "--confirm-delete", "DELETE",
+        "--confirm-dataset", cleanup.EXPECTED_REPO_ID,
+        "--prune-expired-days", "30",
+        "--backup-dir", "cleanup_backup",
+        "--audit-log", "cleanup_audit.json",
+    ])
+    assert rc == 0
+
+    out_root = Path(uploaded["folder_path"])
+    written = sorted(
+        p.relative_to(out_root).as_posix() for p in out_root.rglob("*") if p.is_file()
+    )
+    assert written == [
+        "AA/changed/descriptions.parquet",
+        "AA/changed/index.parquet",
+        "README.md",
+    ]
+    assert sorted(uploaded["delete_patterns"]) == expected_removals
+
+    # Changed partition keeps every index column and the deduped row.
+    con = duckdb.connect()
+    cols = [d[0] for d in con.execute(
+        "SELECT * FROM read_parquet(?) LIMIT 0", [str(out_root / "AA" / "changed" / "index.parquet")]
+    ).description]
+    assert "content_hash" in cols and "skills_tags" in cols and "description_text" not in cols
+    ids = [r[0] for r in con.execute(
+        "SELECT job_id FROM read_parquet(?)", [str(out_root / "AA" / "changed" / "index.parquet")]
+    ).fetchall()]
+    assert ids == ["a1"]
+    con.close()
+
+    # Backups keep the dataset-relative path under cleanup_backup/<run>/.
+    backup_files = sorted(
+        p.relative_to(tmp_path / "cleanup_backup").as_posix()
+        for p in (tmp_path / "cleanup_backup").rglob("*") if p.is_file()
+    )
+    assert sorted("/".join(Path(f).parts[1:]) for f in backup_files) == expected_removals
+
+    audit = json.loads((tmp_path / "cleanup_audit.json").read_text())
+    assert audit["dry_run"] is False
+    assert audit["partitions_written"] == 1
+    assert audit["pruned_expired"] == 1
+    assert sorted(audit["written_paths"]) == [
+        "AA/changed/descriptions.parquet",
+        "AA/changed/index.parquet",
+    ]
+    assert audit["removed_paths"] == expected_removals
+    assert audit["backed_up_files"] == 3
+    assert Path(audit["backup_dir"]).name and Path(audit["backup_dir"]).parent.name == "cleanup_backup"
+
+
 def test_cleanup_large_delete_requires_second_confirmation(tmp_path, monkeypatch):
     import cleanup_hf_jobs as cleanup
 
@@ -988,6 +1143,10 @@ def test_workflow_wiring_and_safeguards():
     assert "default: 'true'" in cleanup_wf
     assert "confirm_delete" in cleanup_wf and "confirm_dataset" in cleanup_wf
     assert "--apply" in cleanup_wf
+    assert "--prune-expired-days" in cleanup_wf
+    assert "--backup-dir cleanup_backup" in cleanup_wf
+    assert "cleanup_backup/" in cleanup_wf
+    assert "cleanup_audit.json" in cleanup_wf
 
     harvest_wf = (wf_dir / "03-harvest-career-pages.yml").read_text()
     for token in ("harvest_summary", "Companies attempted", "sync_hf_jobs.py", "sync-jobs-hf", "Jobs/records discovered"):

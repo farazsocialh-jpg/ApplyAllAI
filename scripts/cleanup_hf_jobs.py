@@ -71,6 +71,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--confirm-large-delete", default="", help="Must equal DELETE-LARGE for large deletions")
     parser.add_argument("--backup-dir", default="cleanup_backup", help="Local directory to back up files before deletion")
     parser.add_argument("--audit-log", default="cleanup_audit.json", help="Audit log JSON output path")
+    parser.add_argument(
+        "--prune-expired-days",
+        type=int,
+        default=0,
+        help="Optional: drop jobs whose closing_date passed more than N days ago (0 keeps all).",
+    )
     return parser
 
 
@@ -86,6 +92,11 @@ def validate_apply_guards(args) -> list[str]:
     if args.confirm_dataset != args.repo:
         errors.append("--apply requires --confirm-dataset to equal the target repo id")
     return errors
+
+
+def partition_path(country, category, filename: str) -> str:
+    """Dataset-relative path for one partition file."""
+    return f"{country}/{category}/{filename}"
 
 
 def eligible_removals(existing_files: list[str], written_files: set[str]) -> list[str]:
@@ -144,8 +155,11 @@ def main(argv=None) -> int:
         return 0
 
     idx_paths = [p for _, p in idx_local]
+    # Preserve every column in the existing index partitions. Projecting a
+    # fixed subset here silently dropped newer fields such as skills_tags and
+    # content_hash on every apply.
     con.execute(
-        f"CREATE TABLE idx AS SELECT {INDEX_COLS} FROM read_parquet(?, union_by_name=true)",
+        "CREATE TABLE idx AS SELECT * FROM read_parquet(?, union_by_name=true)",
         [idx_paths],
     )
 
@@ -166,14 +180,22 @@ def main(argv=None) -> int:
         """
     )
 
+    orig_counts = {
+        (str(cc or ""), str(cat or "")): count
+        for cc, cat, count in con.execute(
+            "SELECT country, category, COUNT(*) FROM joined GROUP BY 1, 2"
+        ).fetchall()
+    }
+    affected_partitions: set[tuple[str, str]] = set()
+
     # "GL" is not Greenland here: sources use it as a global placeholder.
     # Infer the real country from the location text instead.
     import fetch_sources
     gl_rows = con.execute(
-        "SELECT job_id, location, remote FROM joined WHERE upper(coalesce(country, '')) = 'GL'"
+        "SELECT job_id, location, remote, category FROM joined WHERE upper(coalesce(country, '')) = 'GL'"
     ).fetchall()
     fixes = []
-    for job_id, location, remote in gl_rows:
+    for job_id, location, remote, category in gl_rows:
         iso = fetch_sources.infer_country_from_location(location)
         if not iso:
             loc = str(location or "").lower()
@@ -184,6 +206,8 @@ def main(argv=None) -> int:
         if iso.upper() == "GL" and "greenland" not in str(location or "").lower():
             iso = "UNKNOWN"
         fixes.append((job_id, iso))
+        affected_partitions.add(("GL", str(category or "")))
+        affected_partitions.add((str(iso), str(category or "")))
     if fixes:
         con.execute("CREATE TABLE glfix (job_id VARCHAR, new_country VARCHAR)")
         con.executemany("INSERT INTO glfix VALUES (?, ?)", fixes)
@@ -211,15 +235,40 @@ def main(argv=None) -> int:
     import classify_jobs
     recs = [dict(zip(cols, r)) for r in rows]
     recs = classify_jobs.classify_records(recs)
+    old_category = {str(r[0]): str(r[1] or "general") for r in con.execute(
+        "SELECT job_id, category FROM joined WHERE lower(coalesce(category, '')) = 'general'"
+    ).fetchall()}
     for rec in recs:
+        job_id = str(rec.get("job_id"))
+        new_category = str(rec.get("category", "general"))
         con.execute(
             "UPDATE joined SET category = ? WHERE job_id = ?",
-            [rec.get("category", "general"), str(rec.get("job_id"))],
+            [new_category, job_id],
         )
+        if old_category.get(job_id, "general") != new_category:
+            affected_partitions.add((str(rec.get("country") or ""), "general"))
+            affected_partitions.add((str(rec.get("country") or ""), new_category))
+
+    pruned_expired = 0
+    if args.prune_expired_days and args.prune_expired_days > 0:
+        names = [d[0] for d in con.execute("SELECT * FROM joined LIMIT 0").description]
+        if "closing_date" in names:
+            before_prune = con.execute("SELECT COUNT(*) FROM joined").fetchone()[0]
+            con.execute(
+                """
+                DELETE FROM joined
+                WHERE closing_date IS NOT NULL AND TRIM(CAST(closing_date AS VARCHAR)) <> ''
+                  AND TRY_CAST(closing_date AS TIMESTAMP)
+                      < now() - (? * INTERVAL '1 day')
+                """,
+                [args.prune_expired_days],
+            )
+            pruned_expired = before_prune - con.execute("SELECT COUNT(*) FROM joined").fetchone()[0]
+            print(f"Pruned {pruned_expired} expired rows")
 
     con.execute(
         """
-        CREATE TABLE deduped AS
+        CREATE TABLE deduped_id AS
         SELECT * EXCLUDE (rn) FROM (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY posted_at DESC NULLS LAST) AS rn
             FROM joined
@@ -227,21 +276,65 @@ def main(argv=None) -> int:
         """
     )
 
+    deduped_names = [d[0] for d in con.execute("SELECT * FROM deduped_id LIMIT 0").description]
+    if "content_hash" in deduped_names:
+        # Same content-hash rule as sync_hf_jobs: identical postings collapse
+        # even when two sources assigned different job ids.
+        con.execute(
+            """
+            CREATE TABLE deduped AS
+            SELECT * EXCLUDE (rn2) FROM (
+                SELECT *, ROW_NUMBER() OVER (
+                    PARTITION BY CASE
+                        WHEN content_hash IS NULL OR TRIM(CAST(content_hash AS VARCHAR)) = '' THEN job_id
+                        ELSE CAST(content_hash AS VARCHAR)
+                    END
+                    ORDER BY posted_at DESC NULLS LAST
+                ) AS rn2
+                FROM deduped_id
+            ) WHERE rn2 = 1
+            """
+        )
+        con.execute("DROP TABLE deduped_id")
+    else:
+        con.execute("ALTER TABLE deduped_id RENAME TO deduped")
+
     total = con.execute("SELECT COUNT(*) FROM deduped").fetchone()[0]
     print(f"Cleaned rows: {total}")
 
     partitions = con.execute("SELECT DISTINCT country, category FROM deduped ORDER BY country, category").fetchall()
+    new_counts = {
+        (str(cc or ""), str(cat or "")): count
+        for cc, cat, count in con.execute(
+            "SELECT country, category, COUNT(*) FROM deduped GROUP BY 1, 2"
+        ).fetchall()
+    }
     written_files: set[str] = set()
-    plans = []
+    all_plans = []
     for country, category in partitions:
-        base = f"{country}/{category}"
-        written_files.add(f"{base}/index.parquet")
-        written_files.add(f"{base}/descriptions.parquet")
-        plans.append((country, category))
+        written_files.add(partition_path(country, category, "index.parquet"))
+        written_files.add(partition_path(country, category, "descriptions.parquet"))
+        all_plans.append((country, category))
+
+    # Only write partitions whose rows changed, or that do not exist yet.
+    plans = [
+        (country, category)
+        for country, category in all_plans
+        if (str(country or ""), str(category or "")) in affected_partitions
+        or orig_counts.get((str(country or ""), str(category or ""))) != new_counts.get((str(country or ""), str(category or "")))
+    ]
+    unchanged_partitions = len(all_plans) - len(plans)
+    skipped_level_cols = None
+    deduped_cols = [d[0] for d in con.execute("SELECT * FROM deduped LIMIT 0").description]
+    index_cols = [c for c in deduped_cols if c != "description_text"]
+    index_cols_sql = ", ".join('"' + c.replace('"', '""') + '"' for c in index_cols)
 
     # Never delete edge shards or non-partition files; only explicit partition files.
     removals = eligible_removals(files, written_files)
-    print(f"Partitions to write: {len(plans)}; existing partition files eligible for removal: {len(removals)}")
+    print(
+        f"Partitions to write: {len(plans)} (unchanged: {unchanged_partitions}); "
+        f"existing partition files eligible for removal: {len(removals)}"
+    )
     if removals:
         for rel in removals[:20]:
             print(f"  [eligible-removal] {rel}")
@@ -256,6 +349,9 @@ def main(argv=None) -> int:
                 "dry_run": True,
                 "cleaned_rows": total,
                 "partitions_to_write": len(plans),
+                "partitions_unchanged": unchanged_partitions,
+                "pruned_expired": pruned_expired,
+                "index_columns": index_cols,
                 "eligible_removals": len(removals),
                 "removed_paths": removals,
             },
@@ -310,11 +406,28 @@ def main(argv=None) -> int:
         encoding="utf-8",
     )
 
+    if not plans and not removals:
+        print("No partition changes and no removals; skipping upload.")
+        _write_audit(
+            args,
+            {
+                "dry_run": False,
+                "cleaned_rows": total,
+                "partitions_written": 0,
+                "partitions_unchanged": unchanged_partitions,
+                "pruned_expired": pruned_expired,
+                "eligible_removals": 0,
+                "removed_paths": [],
+                "note": "no changes; upload skipped",
+            },
+        )
+        return 0
+
     for country, category in plans:
         folder = out_root / str(country) / str(category)
         folder.mkdir(parents=True, exist_ok=True)
         con.execute(
-            f"COPY (SELECT {INDEX_COLS} FROM deduped WHERE country = ? AND category = ?) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
+            f"COPY (SELECT {index_cols_sql} FROM deduped WHERE country = ? AND category = ?) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
             [country, category, str(folder / "index.parquet")],
         )
         con.execute(
@@ -332,20 +445,29 @@ def main(argv=None) -> int:
         folder_path=str(out_root),
         repo_id=args.repo,
         repo_type="dataset",
-        commit_message=f"Cleanup: remap GL, reclassify, dedup job_id (removed {len(removals)} eligible partition files)",
+        commit_message=f"Cleanup: remap GL, reclassify, dedup (wrote {len(plans)} partitions, removed {len(removals)} files)",
         delete_patterns=removals if removals else None,
     )
-    print(f"Uploaded cleaned dataset from {out_root}; removed {len(removals)} files; backups in {backup_root}")
+    print(f"Uploaded {len(plans)} changed partitions from {out_root}; removed {len(removals)} files; backups in {backup_root}")
     _write_audit(
         args,
         {
             "dry_run": False,
             "cleaned_rows": total,
             "partitions_written": len(plans),
+            "partitions_unchanged": unchanged_partitions,
+            "written_paths": [
+                partition_path(c, cat, f)
+                for c, cat in plans
+                for f in ("index.parquet", "descriptions.parquet")
+            ],
+            "pruned_expired": pruned_expired,
+            "index_columns": index_cols,
             "eligible_removals": len(removals),
             "removed_paths": removals,
             "backup_dir": str(backup_root),
             "backed_up_files": len(backed_up),
+            "backed_up_paths": backed_up,
         },
     )
     return 0

@@ -52,7 +52,7 @@ import com.jobradar.app.FeedMode
 import com.jobradar.app.ui.components.StartupLoadingScreen
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.cvlab.EditMasterProfileSheet
-import com.jobradar.app.ui.feed.RadarFeedScreen
+import com.jobradar.app.ui.feed.JobsHubScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
 import com.jobradar.app.ui.onboarding.OnboardingScreen
 import com.jobradar.app.ui.settings.SettingsScreen
@@ -188,7 +188,7 @@ fun RadarApp(vm: RadarViewModel) {
                             Stage.RADAR -> Column(Modifier.fillMaxSize()) {
                                 Box(Modifier.weight(1f)) {
                                     when (state.tab) {
-                                        RadarTab.RADAR -> RadarFeedScreen(state, vm, listStates = listStates)
+                                        RadarTab.RADAR -> JobsHubScreen(state, vm, listStates = listStates)
                                         RadarTab.CV_LAB -> CvLabScreen(state, vm)
                                         RadarTab.WAR_ROOM -> com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
                                         RadarTab.INTEL -> com.jobradar.app.ui.intel.IntelScreen(state, vm)

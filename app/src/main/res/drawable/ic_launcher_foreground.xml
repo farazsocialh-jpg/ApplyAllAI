@@ -1,19 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Sky Blue Paper Plane edition: white "A", 4-facet sky blue plane, AI spark. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Bold geometric "A" -->
+    <!-- White crossbar-free "A" -->
     <path
-        android:fillColor="#F5F5F7"
-        android:pathData="M50,26 L58,26 L78,80 L68,80 L54,41 L40,80 L30,80 Z" />
-    <!-- Signal Lime upward launch arrow inside lower opening -->
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,28 L59,28 L83,78 L71,78 L54,42 L37,78 L25,78 Z" />
+    <!-- Paper plane: outer facets (#58A6FF) -->
     <path
-        android:fillColor="#A3E635"
-        android:pathData="M54,56 L61,67 L56.5,67 L56.5,78 L51.5,78 L51.5,67 L47,67 Z" />
-    <!-- Signal Lime 4-point AI spark -->
+        android:fillColor="#58A6FF"
+        android:pathData="M54,52 L42,76 L51,73 Z" />
     <path
-        android:fillColor="#A3E635"
-        android:pathData="M73,25 Q73,33 81,33 Q73,33 73,41 Q73,33 65,33 Q73,33 73,25 Z" />
+        android:fillColor="#58A6FF"
+        android:pathData="M54,52 L66,76 L57,73 Z" />
+    <!-- Paper plane: inner left facet (#388BFD) -->
+    <path
+        android:fillColor="#388BFD"
+        android:pathData="M54,52 L51,73 L54,79 Z" />
+    <!-- Paper plane: inner right facet (#1F6FEB) -->
+    <path
+        android:fillColor="#1F6FEB"
+        android:pathData="M54,52 L54,79 L57,73 Z" />
+    <!-- Sky Blue 4-point AI spark -->
+    <path
+        android:fillColor="#58A6FF"
+        android:pathData="M76,28 Q76,36 84,36 Q76,36 76,44 Q76,36 68,36 Q76,36 76,28 Z" />
 </vector>

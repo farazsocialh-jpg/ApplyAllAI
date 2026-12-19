@@ -7,7 +7,7 @@
 | 01-ats-maintenance.yml | weekly schedule, dispatch | `maintain` | Merged ATS discovery + verification. Commits both board files once. |
 | 03-sync-jobs.yml | every 6 hours, dispatch | `fetch` matrix, `health-gate`, `sync-hf` | Central ingestion and single HF publisher. |
 | 03-harvest-career-pages.yml | weekly schedule, dispatch | `harvest` matrix, `publish` | Harvest artifacts enter the same HF publisher. |
-| 04-cleanup-hf-jobs.yml | dispatch only | `cleanup` | Destructive cleanup remains independent and dry-run by default. |
+| 04-cleanup-hf-jobs.yml | 3-hour schedule + dispatch | `cleanup` | Destructive cleanup remains independent and dry-run by default. |
 | 05-post-ingestion-report.yml | sync/harvest completion, daily schedule, dispatch | `coverage-report`, `analyze-hf-jobs` | Combined reporting; coverage uses the sync run manifest. |
 | backend-ci.yml | push/PR to main, dispatch | `backend-tests` | Independent backend CI. |
 | build-apk.yml | push/PR, dispatch | Android build | Independent Android build. |
