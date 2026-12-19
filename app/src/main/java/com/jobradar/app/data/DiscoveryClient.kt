@@ -827,6 +827,11 @@ object DiscoveryClient {
                     remoteCountries = remoteCountries,
                 )
             }
+            if (rows.isNotEmpty() && items.isEmpty()) {
+                return@withContext DiscoveryResult.Failure(
+                    "Parsed 0 of ${rows.size} HF rows (countryFilter=$ccFilter)"
+                )
+            }
             val parsedTotal = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull()
                 ?: (root["num_rows"] as? JsonPrimitive)?.content?.toIntOrNull()
             val pageFull = rows.size >= length

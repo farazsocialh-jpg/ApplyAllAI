@@ -2719,7 +2719,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     current.withExplorePageResult(page, fetched, result.total).copy(
                         discoveryInFlight = false,
                         crawlInProgress = false,
-                        message = if (fetched.isEmpty()) "No jobs match your search." else current.message,
+                        message = if (fetched.isEmpty()) {
+                            "0 jobs on HF for country='${snapshot.selectedCountry.ifBlank { "Worldwide" }}', query='${snapshot.search.trim()}'"
+                        } else current.message,
                     )
                 }
                 refreshFeedAsync()

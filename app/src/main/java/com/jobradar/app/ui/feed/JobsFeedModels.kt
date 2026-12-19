@@ -174,7 +174,7 @@ fun filterJobs(
             val high = listing.salaryMax ?: listing.salaryMin ?: 0
             if (high < filter.minSalary || low > filter.maxSalary) return@filter false
         }
-        if (strictEligibility && listing.eligibility.name == "NOT_ELIGIBLE") return@filter false
+        if (tab == JobsTab.MATCHED && strictEligibility && listing.eligibility.name == "NOT_ELIGIBLE") return@filter false
         true
     }
     return when (sort) {
