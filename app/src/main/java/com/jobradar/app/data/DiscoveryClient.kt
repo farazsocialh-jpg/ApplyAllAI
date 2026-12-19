@@ -551,7 +551,7 @@ object DiscoveryClient {
             if (ccFilter != null) {
                 append("https://datasets-server.huggingface.co/filter")
                 append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
-                append("&where=").append(URLEncoder.encode("country='$ccFilter'", "UTF-8"))
+                append("&where=").append(URLEncoder.encode("\"country\"='$ccFilter'", "UTF-8").replace("+", "%20"))
             } else {
                 append("https://datasets-server.huggingface.co/search")
                 append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
@@ -699,21 +699,24 @@ object DiscoveryClient {
         val length = pageSize.coerceIn(1, 100)
         val offset = (page.coerceAtLeast(1) - 1) * length
         val whereClauses = buildList {
-            if (ccFilter != null) add("country='$ccFilter'")
-            if (wm != null) add("work_mode='$wm'")
+            if (ccFilter != null) add("\"country\"='$ccFilter'")
+            if (wm == "remote") add("\"remote\"=true")
+            else if (wm == "onsite") add("\"remote\"=false")
         }
         val whereExpr = whereClauses.joinToString(" AND ")
+        val encodedWhere = URLEncoder.encode(whereExpr, "UTF-8").replace("+", "%20")
+
         val endpoint = buildString {
             when {
                 q.isNotEmpty() -> {
                     append("https://datasets-server.huggingface.co/search")
                     append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
-                    append("&query=").append(URLEncoder.encode(q, "UTF-8"))
+                    append("&query=").append(URLEncoder.encode(q, "UTF-8").replace("+", "%20"))
                 }
                 whereExpr.isNotEmpty() -> {
                     append("https://datasets-server.huggingface.co/filter")
                     append("?dataset=Ferax12%2Fapplyallai-jobs&config=default&split=train")
-                    append("&where=").append(URLEncoder.encode(whereExpr, "UTF-8"))
+                    append("&where=").append(encodedWhere)
                 }
                 else -> {
                     append("https://datasets-server.huggingface.co/rows")
