@@ -89,7 +89,7 @@ class RadarFeedViewModel(
         update { refresh(it.copy(filter = filter)) }
 
     fun setAllJobsMode(enabled: Boolean) {
-        update { refresh(it.copy(allJobsMode = enabled, jobBrowseMode = if (enabled) com.jobradar.app.data.JobBrowseMode.ALL_JOBS else com.jobradar.app.data.JobBrowseMode.FOR_YOU, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
+        update { refresh(it.copy(allJobsMode = enabled, jobBrowseMode = if (enabled) com.jobradar.app.data.JobBrowseMode.ALL_JOBS else com.jobradar.app.data.JobBrowseMode.FOR_YOU, jobOffset = 0, hasMoreJobs = false)) }
         host?.refreshLiveFeedPublic()
     }
     fun setAllJobs(enabled: Boolean) = setAllJobsMode(enabled)

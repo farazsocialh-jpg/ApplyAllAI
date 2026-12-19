@@ -171,6 +171,9 @@ internal fun RadarUiState.withExplorePageResult(
         totalJobsCount = safeTotal,
         jobOffset = (safePage - 1) * EXPLORE_PAGE_SIZE + pageListings.size,
         hasMoreJobs = safePage < exploreTotalPages(safeTotal),
+        exploreListings = pageListings,
+        exploreTotal = safeTotal,
+        explorePage = safePage,
     )
 }
 
@@ -409,6 +412,12 @@ data class RadarUiState(
     /** Current 1-based Explore page and the real server total for it. */
     val currentPage: Int = 1,
     val totalJobsCount: Int = 0,
+    /** Isolated Explore state (does not share liveListings/feed with Matched). */
+    val exploreListings: List<Listing> = emptyList(),
+    val exploreTotal: Int = 0,
+    val explorePage: Int = 1,
+    val exploreInFlight: Boolean = false,
+    val exploreError: String? = null,
     /** Optional single work-mode filter sent to the Explore /filter endpoint. */
     val exploreWorkMode: String? = null,
     val jobBrowseMode: JobBrowseMode = JobBrowseMode.FOR_YOU,
@@ -1501,8 +1510,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 refreshFeed(snapshot)
             }
             update { cur ->
-                if (cur.liveListings === snapshot.liveListings &&
-                    cur.search == snapshot.search &&
+                if (cur.search == snapshot.search &&
                     cur.filter == snapshot.filter &&
                     cur.allJobsMode == snapshot.allJobsMode &&
                     cur.jobBrowseMode == snapshot.jobBrowseMode
@@ -2704,13 +2712,22 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     private suspend fun performExplorePage() {
         val snapshot = state
         val page = snapshot.currentPage.coerceAtLeast(1)
-        update { it.copy(discoveryInFlight = true) }
-        val result = com.jobradar.app.data.DiscoveryClient.fetchExplorePage(
-            query = snapshot.search.trim(),
-            country = snapshot.selectedCountry.takeIf { it.isNotBlank() },
-            workMode = snapshot.exploreWorkMode,
-            page = page,
-            pageSize = EXPLORE_PAGE_SIZE,
+        val query = snapshot.search.trim()
+        val country = snapshot.selectedCountry.takeIf { it.isNotBlank() }
+        val wm = snapshot.exploreWorkMode
+        val offset = (page - 1) * EXPLORE_PAGE_SIZE
+        val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(getApplication())
+        update { it.copy(discoveryInFlight = true, exploreInFlight = true, message = null, exploreError = null) }
+        val result = com.jobradar.app.data.DiscoveryClient.searchJobs(
+            preferences = preferences,
+            query = query,
+            country = country,
+            workModes = if (wm != null) listOf(wm) else emptyList(),
+            offset = offset,
+            limit = EXPLORE_PAGE_SIZE,
+            allJobs = true,
+            mode = "all",
+            allowHttp = allowHttp,
         )
         when (result) {
             is com.jobradar.app.data.DiscoveryResult.Success -> {
@@ -2718,7 +2735,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 update { current ->
                     current.withExplorePageResult(page, fetched, result.total).copy(
                         discoveryInFlight = false,
-                        crawlInProgress = false,
+                        exploreInFlight = false,
+                        exploreError = null,
+                        crawlInProgress = result.crawlInProgress,
                         message = if (fetched.isEmpty()) {
                             "0 jobs on HF for country='${snapshot.selectedCountry.ifBlank { "Worldwide" }}', query='${snapshot.search.trim()}'"
                         } else current.message,
@@ -2746,6 +2765,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                             current.withExplorePageResult(1, shardListings, shardListings.size).copy(
                                 hasMoreJobs = false,
                                 discoveryInFlight = false,
+                                exploreInFlight = false,
+                                exploreError = "Showing cached shard (${result.error})",
                                 message = "Showing cached shard (${result.error})",
                             )
                         }
@@ -2753,7 +2774,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         return
                     }
                 }
-                update { it.copy(discoveryInFlight = false, message = result.error) }
+                update { it.copy(discoveryInFlight = false, exploreInFlight = false, exploreError = result.error, message = result.error) }
             }
         }
     }

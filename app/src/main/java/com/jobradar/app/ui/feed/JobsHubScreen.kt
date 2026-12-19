@@ -284,13 +284,26 @@ fun JobsHubScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text("Nothing on the radar", style = MaterialTheme.typography.headlineSmall, color = p.primaryText)
-                        Text(
-                            if (state.profile == null) "Confirm your Master Profile first."
-                            else "No listings match this filter.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = p.secondaryText,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
+                        val exploreError = if (tab == JobsTab.EXPLORE) state.exploreError else null
+                        if (exploreError != null) {
+                            Text(
+                                exploreError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = p.secondaryText,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                            TextButton(onClick = { vm.refreshLiveFeed() }) {
+                                Text("Retry")
+                            }
+                        } else {
+                            Text(
+                                if (state.profile == null) "Confirm your Master Profile first."
+                                else "No listings match this filter.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = p.secondaryText,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
+                        }
                         if (showPagination) {
                             PaginationBar(
                                 currentPage = currentPage,
