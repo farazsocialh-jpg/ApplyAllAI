@@ -991,33 +991,6 @@ def create_app() -> Any:
         _enforce_rate_limit(caller_id)
         return await _run_job_search(search_request, caller_id)
 
-    @app.post("/api/v1/explore")
-    async def explore_jobs_endpoint(request: Request, caller: str | None = Depends(_optional_auth)) -> Any:
-        """Stateless Explore catalog browser over the HF Parquet index."""
-        caller_id = caller if caller is not None else "anonymous"
-        _enforce_rate_limit(caller_id)
-        payload = await json_object(request)
-        from .services import explore_service as _explore_service
-        try:
-            result = await asyncio.to_thread(_explore_service.explore_jobs, payload)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:  # noqa: BLE001 - includes HTTPException(502)
-            from fastapi import HTTPException as _HTTPException
-            from fastapi.responses import JSONResponse as _JSONResponse
-
-            if isinstance(exc, _HTTPException):
-                detail = exc.detail
-                if isinstance(detail, dict):
-                    err = str(detail.get("error") or detail)
-                    code = str(detail.get("code") or "hf_query_failed")
-                else:
-                    err = str(detail)
-                    code = "hf_query_failed"
-                return _JSONResponse(status_code=exc.status_code, content={"error": err, "code": code})
-            return _JSONResponse(status_code=502, content={"error": str(exc), "code": "hf_query_failed"})
-        return result
-
     @app.get("/api/v1/jobs/description")
     async def job_description(
         country: str,

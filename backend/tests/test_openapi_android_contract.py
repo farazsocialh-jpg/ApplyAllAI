@@ -35,7 +35,6 @@ ANDROID_ENDPOINTS = {
     ("delete", "/api/v1/applications/{application_id}/outreach-drafts/{draft_id}"),
     ("post", "/api/v1/discovery/scan"),
     ("post", "/api/v1/jobs/search"),
-    ("post", "/api/v1/explore"),
     ("get", "/api/v1/jobs/search"),
     ("get", "/api/v1/health"),
     ("get", "/api/v1/geo/countries"),

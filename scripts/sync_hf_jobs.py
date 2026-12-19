@@ -296,7 +296,12 @@ def write_edge_shard(
             shard_path = shard_dir / _shard_filename(category, page)
             with gzip.open(shard_path, "wt", encoding="utf-8") as gz:
                 json.dump(
-                    {"listings": listings},
+                    {
+                        "listings": listings,
+                        "total": total,
+                        "page_size": max_rows,
+                        "page": page,
+                    },
                     gz,
                     separators=(",", ":"),
                     ensure_ascii=False,

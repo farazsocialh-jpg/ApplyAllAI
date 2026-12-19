@@ -48,6 +48,26 @@ sealed interface DiscoveryResult {
 object DiscoveryClient {
     private const val ENDPOINT = "/api/v1/discovery/scan"
 
+    private data class CachedShard(val listings: List<Listing>, val total: Int, val fetchedAt: Long)
+    private val shardCacheLock = Any()
+    private val shardCache = LinkedHashMap<Triple<String, String, Int>, CachedShard>(16, 0.75f, true)
+
+    private fun cacheShard(key: Triple<String, String, Int>, listings: List<Listing>, total: Int) {
+        synchronized(shardCacheLock) {
+            shardCache[key] = CachedShard(listings, total, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val it = shardCache.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (now - e.value.fetchedAt > 10 * 60 * 1000L) it.remove()
+            }
+            while (shardCache.size > 12) {
+                val first = shardCache.entries.firstOrNull() ?: break
+                shardCache.remove(first.key)
+            }
+        }
+    }
+
     suspend fun scan(
         preferences: SharedPreferences,
         connector: String,
@@ -265,90 +285,8 @@ object DiscoveryClient {
         return@withContext DiscoveryResult.Failure(lastError)
     }
 
-    /**
-     * Stateless Explore catalog browse against the backend's dedicated
-     * /api/v1/explore endpoint (DuckDB over HF Parquet, real pagination).
-     */
-    suspend fun exploreJobs(
-        preferences: SharedPreferences,
-        query: String = "",
-        country: String? = null,
-        remoteOnly: Boolean = false,
-        postedWithinDays: Int? = null,
-        minSalary: Double? = null,
-        sort: String = "newest",
-        offset: Int = 0,
-        limit: Int = 20,
-        allowHttp: Boolean,
-    ): DiscoveryResult = withContext(Dispatchers.IO) {
-        val base = CvImportClient.baseUrl(preferences)
-        val parsedUrl = runCatching { URL("$base/api/v1/explore") }.getOrNull()
-        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
-            return@withContext DiscoveryResult.Failure(
-                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
-            )
-        }
-        val payload = buildJsonObject {
-            put("query", query.trim())
-            put("remote_only", remoteOnly)
-            put("sort", sort)
-            put("limit", limit.coerceIn(1, 50))
-            put("offset", offset.coerceAtLeast(0))
-            country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
-            postedWithinDays?.let { put("posted_within_days", it) }
-            minSalary?.let { put("min_salary", it) }
-        }
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 45_000
-                doInput = true
-                doOutput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 explore")
-                val token = CvImportClient.authToken(preferences)
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-            }
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                val errBody = connection.errorStream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
-                val msg = runCatching {
-                    Json.parseToJsonElement(errBody).jsonObject["error"]?.let { (it as? JsonPrimitive)?.content }
-                }.getOrNull()
-                return@withContext DiscoveryResult.Failure(
-                    if (!msg.isNullOrBlank()) msg else "Explore failed (HTTP $code).",
-                )
-            }
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            val root = Json.parseToJsonElement(body).jsonObject
-            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                parseExploreListing(obj)
-            }
-            val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: items.size
-            val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-            val nextCursor = (root["next_offset"] as? JsonPrimitive)?.content?.toIntOrNull()
-            return@withContext DiscoveryResult.Success(
-                items,
-                total = total,
-                hasMore = hasMore,
-                nextCursor = nextCursor,
-            )
-        } catch (e: Exception) {
-            return@withContext DiscoveryResult.Failure(e.message ?: "Could not reach explore service.")
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
     sealed interface EdgeShardResult {
-        data class Updated(val listings: List<Listing>) : EdgeShardResult
+        data class Updated(val listings: List<Listing>, val total: Int = listings.size) : EdgeShardResult
         data object NotModified : EdgeShardResult
         data class Failure(val error: String) : EdgeShardResult
     }
@@ -455,7 +393,7 @@ object DiscoveryClient {
         page: Int = 0,
     ): EdgeShardResult = withContext(Dispatchers.IO) {
         val rawCountry = country?.trim().orEmpty()
-        val cc = when {
+        val scope = when {
             rawCountry.isEmpty() || rawCountry.equals("GLOBAL_REMOTE", ignoreCase = true) -> "GLOBAL_REMOTE"
             rawCountry.length == 2 && rawCountry.all { it.isLetter() } -> rawCountry.uppercase()
             else -> when (rawCountry.lowercase()) {
@@ -489,124 +427,66 @@ object DiscoveryClient {
             Regex("\\b(software|developer|programmer|devops|backend|frontend|fullstack|sre|cloud|cyber|systems? admin)\\b").containsMatchIn(lower) -> "it_software"
             else -> "all"
         }
+        val shardPage = page.coerceAtLeast(0)
 
-        fun pageFile(cat: String) = if (page <= 0) "$cat.json.gz" else "${cat}_p${page}.json.gz"
-        val base = "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards"
-        val regionSlug = regionForCountry(cc)
-        val regionCodes = regionCodesForSlug(regionSlug)
-        // Explicit country -> region -> worldwide rings.  Region/worldwide
-        // rows are remote roles with an explicit scope label; they never
-        // replace the country constraint silently.
-        val candidates = buildList<Pair<String, String>> {
-            if (cc != "GLOBAL_REMOTE") {
-                add("$base/countries/$cc/${pageFile(category)}" to "country")
-                if (category != "all") {
-                    add("$base/countries/$cc/${pageFile("all")}" to "country")
-                }
-            }
-            if (regionSlug != null) {
-                add("$base/regions/$regionSlug/${pageFile(category)}" to "region")
-                add("$base/regions/$regionSlug/${pageFile("all")}" to "region")
-            }
-            add("$base/GLOBAL_REMOTE/${pageFile(category)}" to "worldwide")
-            add("$base/GLOBAL_REMOTE/${pageFile("all")}" to "worldwide")
-        }
-
-        fun acceptForStage(items: List<Listing>, stage: String): List<Listing> = items.mapNotNull { item ->
-            when (stage) {
-                "country" -> {
-                    if (item.remote && item.remoteScope == RemoteScope.UNCLEAR) {
-                        item.copy(remoteScope = RemoteScope.COUNTRY, remoteCountries = listOf(cc))
-                    } else {
-                        item
-                    }
-                }
-                "region" -> {
-                    if (!item.remote) {
-                        null
-                    } else if (item.remoteScope == RemoteScope.WORLDWIDE) {
-                        item
-                    } else if (item.remoteScope == RemoteScope.COUNTRY && item.remoteCountries.isNotEmpty() && cc !in item.remoteCountries) {
-                        null
-                    } else if (item.remoteScope == RemoteScope.COUNTRY) {
-                        item
-                    } else {
-                        item.copy(remoteScope = RemoteScope.REGION, remoteCountries = regionCodes)
-                    }
-                }
-                else -> if (!item.remote) null else item.copy(remoteScope = RemoteScope.WORLDWIDE, remoteCountries = emptyList())
+        // In-memory cache (TTL 10 min, max 12 shards).
+        val cacheKey = Triple(scope, category, shardPage)
+        synchronized(shardCacheLock) {
+            val entry = shardCache[cacheKey]
+            if (entry != null && System.currentTimeMillis() - entry.fetchedAt < 10 * 60 * 1000L) {
+                return@withContext EdgeShardResult.Updated(entry.listings, entry.total)
             }
         }
 
-        // Keep the last downloaded shard on disk so a 304 Not Modified (or a
-        // network failure) still fills the feed after a country/mode switch.
+        val pageFile = if (shardPage <= 0) "$category.json.gz" else "${category}_p${shardPage}.json.gz"
+        val urlStr = "https://huggingface.co/datasets/Ferax12/applyallai-jobs/resolve/main/shards/$scope/$pageFile"
+        val url = runCatching { URL(urlStr) }.getOrNull()
+            ?: return@withContext EdgeShardResult.Failure("Invalid shard URL.")
+
         val shardDir = cacheDir?.let { java.io.File(it, "edge_shards").apply { mkdirs() } }
+        val key = urlStr.hashCode().toString()
+        val etagKey = "edge_etag_$key"
+        val cacheFile = ShardStorage.shardFile(shardDir, key)
+        val savedEtag = if (cacheFile?.exists() == true) preferences.getString(etagKey, null) else null
 
-        val collected = mutableListOf<Listing>()
-        for ((urlStr, stage) in candidates) {
-            if (collected.size >= 20) break
-            val url = runCatching { URL(urlStr) }.getOrNull() ?: continue
-            val key = urlStr.hashCode().toString()
-            val etagKey = "edge_etag_$key"
-            val cacheFile = ShardStorage.shardFile(shardDir, key)
-            val savedEtag = if (cacheFile?.exists() == true) {
-                preferences.getString(etagKey, null)
-            } else {
-                null
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "APPLYALLAI/0.3 edge-shard")
+                if (!savedEtag.isNullOrBlank()) setRequestProperty("If-None-Match", savedEtag)
             }
-            var connection: HttpURLConnection? = null
-            try {
-                connection = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 5_000
-                    readTimeout = 10_000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 edge-shard")
-                    if (!savedEtag.isNullOrBlank()) {
-                        setRequestProperty("If-None-Match", savedEtag)
-                    }
-                }
-                val code = connection.responseCode
-                if (code == 304 && cacheFile != null) {
-                    val bytes = ShardStorage.readVerified(cacheFile)
-                    if (bytes != null) {
-                        val parsed = runCatching { parseGzipShard(bytes) }.getOrNull()
-                        if (parsed != null) {
-                            val items = acceptForStage(parsed, stage)
-                            if (items.isNotEmpty()) collected += items
-                        }
-                    }
-                    continue
-                }
-                if (code !in 200..299) continue
-
-                val gzBytes = connection.inputStream.use { it.readBytes() }
-                val items = parseGzipShard(gzBytes)
-                if (items.isNotEmpty()) {
-                    cacheFile?.let { ShardStorage.save(it, gzBytes) }
-                    connection.getHeaderField("ETag")?.let { etag ->
-                        preferences.edit().putString(etagKey, etag).apply()
-                    }
-                    val accepted = acceptForStage(items, stage)
-                    if (accepted.isNotEmpty()) collected += accepted
-                }
-            } catch (_: Exception) {
-                if (cacheFile != null) {
-                    val bytes = ShardStorage.readVerified(cacheFile)
-                    if (bytes != null) {
-                        val items = runCatching { acceptForStage(parseGzipShard(bytes), stage) }.getOrDefault(emptyList())
-                        if (items.isNotEmpty()) collected += items
-                    }
-                }
-            } finally {
-                connection?.disconnect()
+            val code = connection.responseCode
+            if (code == 404) {
+                cacheShard(cacheKey, emptyList(), 0)
+                return@withContext EdgeShardResult.Updated(emptyList(), 0)
             }
-        }
-        val deduped = collected.distinctBy { it.id }.take(120)
-        if (deduped.isNotEmpty()) {
-            EdgeShardResult.Updated(deduped)
-        } else {
-            EdgeShardResult.Failure("No edge shard available.")
+            if (code == 304 && cacheFile != null) {
+                val bytes = ShardStorage.readVerified(cacheFile)
+                if (bytes != null) {
+                    val (listings, total) = parseGzipShard(bytes)
+                    cacheShard(cacheKey, listings, total)
+                    return@withContext EdgeShardResult.Updated(listings, total)
+                }
+            }
+            if (code !in 200..299) {
+                return@withContext EdgeShardResult.Failure("Shard fetch failed (HTTP $code).")
+            }
+            val gzBytes = connection.inputStream.use { it.readBytes() }
+            val (listings, total) = parseGzipShard(gzBytes)
+            cacheFile?.let { ShardStorage.save(it, gzBytes) }
+            connection.getHeaderField("ETag")?.let { etag ->
+                preferences.edit().putString(etagKey, etag).apply()
+            }
+            cacheShard(cacheKey, listings, total)
+            return@withContext EdgeShardResult.Updated(listings, total)
+        } catch (e: Exception) {
+            return@withContext EdgeShardResult.Failure(e.message ?: "Could not fetch shard.")
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -670,14 +550,16 @@ object DiscoveryClient {
         )
     }
 
-    private fun parseGzipShard(gzBytes: ByteArray): List<Listing> {
+    private fun parseGzipShard(gzBytes: ByteArray): Pair<List<Listing>, Int> {
         val body = GZIPInputStream(gzBytes.inputStream()).use { gz ->
             String(gz.readBytes(), Charsets.UTF_8)
         }
         val root = Json.parseToJsonElement(body).jsonObject
-        return (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
             (el as? JsonObject)?.let(::parseSearchListing)
         }
+        val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: items.size
+        return items to total
     }
 
     /**

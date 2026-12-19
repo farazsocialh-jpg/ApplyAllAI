@@ -154,7 +154,7 @@ internal fun clampExplorePage(page: Int, totalJobsCount: Int): Int {
 
 /** New searches and location changes restart Explore at Page 1. */
 internal fun RadarUiState.resetExplorePaging(): RadarUiState =
-    copy(currentPage = 1, totalJobsCount = 0)
+    copy(currentPage = 1, totalJobsCount = 0, exploreTotal = 0, explorePage = 1)
 
 /** Replace the Explore page without appending rows from earlier pages. */
 internal fun RadarUiState.withExplorePageResult(
@@ -1584,7 +1584,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         resetExplorePage()
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(400L)
+            kotlinx.coroutines.delay(300L)
             refreshLiveFeed(false)
         }
     }
@@ -2684,33 +2684,59 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val query = snapshot.search.trim()
         val country = snapshot.selectedCountry.takeIf { it.isNotBlank() }
         val remoteOnly = snapshot.exploreWorkMode == "remote"
+        val postedWithinDays = snapshot.postedWithinDays
         val offset = (page - 1) * EXPLORE_PAGE_SIZE
+        val shardPage = offset / 400
+        val localOffset = offset % 400
         val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(getApplication())
         update { it.copy(discoveryInFlight = true, exploreInFlight = true, message = null, exploreError = null) }
-        val result = com.jobradar.app.data.DiscoveryClient.exploreJobs(
+        val result = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
             preferences = preferences,
-            query = query,
             country = country,
-            remoteOnly = remoteOnly,
-            offset = offset,
-            limit = EXPLORE_PAGE_SIZE,
-            allowHttp = allowHttp,
+            roleText = "",
+            allJobs = true,
+            cacheDir = getApplication<Application>().cacheDir,
+            page = shardPage,
         )
         when (result) {
-            is com.jobradar.app.data.DiscoveryResult.Success -> {
-                val fetched = result.listings.take(EXPLORE_PAGE_SIZE).distinctBy { it.id }
+            is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
+                val shardListings = result.listings
+                val hasClientFilters = query.isNotBlank() || remoteOnly || postedWithinDays > 0
+                val filtered = shardListings.filter { listing ->
+                    if (query.isNotBlank()) {
+                        val q = query.lowercase()
+                        val matchesQuery = listing.title.lowercase().contains(q) ||
+                            listing.employer.lowercase().contains(q) ||
+                            listing.location.lowercase().contains(q) ||
+                            listing.skills.any { it.lowercase().contains(q) }
+                        if (!matchesQuery) return@filter false
+                    }
+                    if (remoteOnly && !listing.remote) return@filter false
+                    if (postedWithinDays > 0 && listing.postedHoursAgo > postedWithinDays * 24.0) return@filter false
+                    true
+                }
+                val sorted = if (query.isBlank() && !remoteOnly && postedWithinDays <= 0) {
+                    filtered
+                } else {
+                    filtered.sortedBy { it.postedHoursAgo }
+                }
+                val total = if (hasClientFilters) filtered.size else result.total
+                val pageListings = sorted.drop(localOffset).take(EXPLORE_PAGE_SIZE).distinctBy { it.id }
                 update { current ->
-                    current.withExplorePageResult(page, fetched, result.total).copy(
+                    current.withExplorePageResult(page, pageListings, total).copy(
                         discoveryInFlight = false,
                         exploreInFlight = false,
                         exploreError = null,
                     )
                 }
                 refreshFeedAsync()
-                if (fetched.isNotEmpty()) checkFirstMoverAlerts()
+                if (pageListings.isNotEmpty()) checkFirstMoverAlerts()
             }
-            is com.jobradar.app.data.DiscoveryResult.Failure -> {
+            is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure -> {
                 update { it.copy(discoveryInFlight = false, exploreInFlight = false, exploreError = result.error) }
+            }
+            else -> {
+                update { it.copy(discoveryInFlight = false, exploreInFlight = false) }
             }
         }
     }

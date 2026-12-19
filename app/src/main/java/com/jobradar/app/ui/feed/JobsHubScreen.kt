@@ -40,7 +40,6 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.ui.theme.ApplyAllTheme
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -77,7 +76,6 @@ fun JobsHubScreen(
     LaunchedEffect(pagerState.currentPage, exploreFilter.query) {
         val explore = pagerState.currentPage == 1
         val targetQuery = if (explore) exploreFilter.query.trim() else ""
-        if (explore) delay(300L)
         if (state.search != targetQuery) vm.setSearch(targetQuery)
         if (state.allJobsMode != explore) vm.setAllJobsMode(explore)
     }
@@ -88,7 +86,7 @@ fun JobsHubScreen(
     LaunchedEffect(exploreFilter) {
         val previous = previousExploreFilter
         previousExploreFilter = exploreFilter
-        val initialLoadRunning = state.discoveryInFlight && state.currentPage == 1
+        val initialLoadRunning = state.exploreInFlight && state.currentPage == 1
         if (
             pagerState.currentPage == 1 &&
             previous != exploreFilter &&
@@ -308,7 +306,7 @@ fun JobsHubScreen(
                             PaginationBar(
                                 currentPage = currentPage,
                                 totalPages = totalPages,
-                                inFlight = tab == JobsTab.EXPLORE && state.discoveryInFlight,
+                                inFlight = tab == JobsTab.EXPLORE && state.exploreInFlight,
                                 onPrev = { onPageChange(currentPage - 1) },
                                 onNext = { onPageChange(currentPage + 1) },
                             )
@@ -336,7 +334,7 @@ fun JobsHubScreen(
                                     PaginationBar(
                                         currentPage = currentPage,
                                         totalPages = totalPages,
-                                        inFlight = tab == JobsTab.EXPLORE && state.discoveryInFlight,
+                                        inFlight = tab == JobsTab.EXPLORE && state.exploreInFlight,
                                         onPrev = { onPageChange(currentPage - 1) },
                                         onNext = { onPageChange(currentPage + 1) },
                                     )
