@@ -154,7 +154,7 @@ internal fun clampExplorePage(page: Int, totalJobsCount: Int): Int {
 
 /** New searches and location changes restart Explore at Page 1. */
 internal fun RadarUiState.resetExplorePaging(): RadarUiState =
-    copy(currentPage = 1, totalJobsCount = 0, exploreTotal = 0, explorePage = 1)
+    copy(currentPage = 1, totalJobsCount = 0, exploreTotal = 0, explorePage = 1, exploreFeed = emptyList(), exploreListings = emptyList())
 
 /** Replace the Explore page without appending rows from earlier pages. */
 internal fun RadarUiState.withExplorePageResult(
@@ -414,6 +414,7 @@ data class RadarUiState(
     val totalJobsCount: Int = 0,
     /** Isolated Explore state (does not share liveListings/feed with Matched). */
     val exploreListings: List<Listing> = emptyList(),
+    val exploreFeed: List<RankedListing> = emptyList(),
     val exploreTotal: Int = 0,
     val explorePage: Int = 1,
     val exploreInFlight: Boolean = false,
@@ -2724,13 +2725,27 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val total = if (hasClientFilters) filtered.size else if (result.listings.size < 400) dedupedShard.size else result.total
                 val pageListings = sorted.drop(localOffset).take(EXPLORE_PAGE_SIZE)
                 update { current ->
-                    current.withExplorePageResult(page, pageListings, total).copy(
+                    val next = current.withExplorePageResult(page, pageListings, total).copy(
                         discoveryInFlight = false,
                         exploreInFlight = false,
                         exploreError = null,
                     )
+                    val profile = next.profile
+                    val preferredCity = next.selectedCity.ifBlank {
+                        inferCityName(profile?.location?.ifBlank { next.activePersona.location }.orEmpty())
+                    }
+                    val exploreFeed = if (profile != null) {
+                        com.jobradar.app.data.RadarRanker.scoreOnly(
+                            listings = pageListings,
+                            persona = next.activePersona,
+                            profile = profile,
+                            preferredCity = preferredCity,
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    next.copy(exploreFeed = exploreFeed)
                 }
-                refreshFeedAsync()
                 if (pageListings.isNotEmpty()) checkFirstMoverAlerts()
             }
             is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure -> {

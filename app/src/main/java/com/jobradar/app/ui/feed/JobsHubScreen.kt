@@ -102,9 +102,10 @@ fun JobsHubScreen(
         }
     }
 
+    val exploreTotalCount = if (state.exploreTotal > 0) state.exploreTotal else state.totalJobsCount
     val exploreTotalPages = maxOf(
         1,
-        (state.totalJobsCount + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE,
+        (exploreTotalCount + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE,
     )
     val matchedVisible = filterJobs(
         feed = state.feed,
@@ -135,7 +136,7 @@ fun JobsHubScreen(
         if (from in 0..matchedVisible.size) matchedVisible.subList(from, to) else emptyList()
     }
     val exploreVisible = filterJobs(
-        feed = state.feed,
+        feed = state.exploreFeed,
         tab = JobsTab.EXPLORE,
         filter = exploreFilter,
         targetTitles = state.activePersona.targetTitles,
@@ -190,7 +191,7 @@ fun JobsHubScreen(
                 if (tab == JobsTab.MATCHED) matchedSort = next else exploreSort = next
             }
             val pageItems = if (tab == JobsTab.MATCHED) matchedPageItems else exploreVisible
-            val totalCount = if (tab == JobsTab.MATCHED) matchedVisible.size else state.totalJobsCount
+            val totalCount = if (tab == JobsTab.MATCHED) matchedVisible.size else exploreTotalCount
             val currentPage = if (tab == JobsTab.MATCHED) safeMatchedPage else state.currentPage
             val totalPages = if (tab == JobsTab.MATCHED) matchedTotalPages else exploreTotalPages
             val showPagination = if (tab == JobsTab.MATCHED) {
@@ -361,7 +362,7 @@ fun JobsHubScreen(
             ).size
         } else {
             filterJobs(
-                feed = state.feed,
+                feed = state.exploreFeed,
                 tab = JobsTab.EXPLORE,
                 filter = filterDraft,
                 targetTitles = state.activePersona.targetTitles,

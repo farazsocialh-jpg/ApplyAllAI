@@ -33,32 +33,39 @@ object RadarRanker {
         preferredCity: String = "",
         exploreMode: Boolean = false,
         strictEligibility: Boolean = false,
+        applyDedupe: Boolean = true,
+        applyFilters: Boolean = true,
     ): List<RankedListing> {
         val query = search.trim().lowercase()
 
-        // Always-on O(N) dedupe by normalized apply URL (host + path) and
-        // (employer | title) fingerprint. Higher SOURCE_PRIORITY wins, then
-        // fuller description, then fresher last_seen_at.
-        val ordered = listings.sortedWith(
-            compareBy<Listing> { it.sourceTier }
-                .thenByDescending { it.description.length }
-                .thenByDescending { it.lastVerifiedAt ?: "" },
-        )
-        val seenUrls = mutableSetOf<String>()
-        val seenFingerprints = mutableSetOf<String>()
-        val urlDeduped = mutableListOf<Listing>()
-        for (listing in ordered) {
-            val urlKey = normalizeApplyUrl(listing.applyUrl)
-            val fpKey = fingerprint(listing)
-            if (urlKey in seenUrls || fpKey in seenFingerprints) continue
-            seenUrls += urlKey
-            seenFingerprints += fpKey
-            urlDeduped += listing
+        val urlDeduped: MutableList<Listing> = if (applyDedupe) {
+            // Always-on O(N) dedupe by normalized apply URL (host + path) and
+            // (employer | title) fingerprint. Higher SOURCE_PRIORITY wins, then
+            // fuller description, then fresher last_seen_at.
+            val ordered = listings.sortedWith(
+                compareBy<Listing> { it.sourceTier }
+                    .thenByDescending { it.description.length }
+                    .thenByDescending { it.lastVerifiedAt ?: "" },
+            )
+            val seenUrls = mutableSetOf<String>()
+            val seenFingerprints = mutableSetOf<String>()
+            val result = mutableListOf<Listing>()
+            for (listing in ordered) {
+                val urlKey = normalizeApplyUrl(listing.applyUrl)
+                val fpKey = fingerprint(listing)
+                if (urlKey in seenUrls || fpKey in seenFingerprints) continue
+                seenUrls += urlKey
+                seenFingerprints += fpKey
+                result += listing
+            }
+            result
+        } else {
+            listings.toMutableList()
         }
 
         val duplicateOf: Map<String, String>
         val duplicateCounts: Map<String, Int>
-        run {
+        if (applyDedupe) {
             val clusters = if (urlDeduped.size <= 120) {
                 DuplicateDetector.clusters(
                     urlDeduped.map { listing ->
@@ -82,6 +89,9 @@ object RadarRanker {
                 }
                 .toMap()
             duplicateCounts = duplicateOf.values.groupingBy { it }.eachCount()
+        } else {
+            duplicateOf = emptyMap()
+            duplicateCounts = emptyMap()
         }
 
         // Only skills backed by CV evidence are used for matching. Inferred
@@ -100,7 +110,7 @@ object RadarRanker {
 
         return urlDeduped.mapNotNull { listing ->
             if (listing.id in duplicateOf) return@mapNotNull null
-            if (strictEligibility && listing.eligibility == EligibilityState.UNCLEAR) return@mapNotNull null
+            if (applyFilters && strictEligibility && listing.eligibility == EligibilityState.UNCLEAR) return@mapNotNull null
             val excluded = persona.exclusions.any { ex ->
                 ex.isNotBlank() && (
                     listing.employer.contains(ex, ignoreCase = true) ||
@@ -109,24 +119,26 @@ object RadarRanker {
                         listing.skills.any { it.contains(ex, ignoreCase = true) }
                     )
             }
-            if (excluded) return@mapNotNull null
+            if (applyFilters && excluded) return@mapNotNull null
 
             val trust = TrustEngine.evaluate(listing.trust)
-            when (trust.visibility) {
-                FeedVisibility.HIDDEN_PENDING_REVIEW,
-                FeedVisibility.TRACKER_ONLY -> return@mapNotNull null
+            if (applyFilters) {
+                when (trust.visibility) {
+                    FeedVisibility.HIDDEN_PENDING_REVIEW,
+                    FeedVisibility.TRACKER_ONLY -> return@mapNotNull null
 
-                // Spec 1.4: "Plausible requires user opt-in with caution label;
-                // Uncertain has restricted visibility" — both are hidden by default
-                // and only shown when the user explicitly opts in.
-                FeedVisibility.RESTRICTED,
-                FeedVisibility.OPT_IN_WITH_CAUTION,
-                -> if (!showPlausible) return@mapNotNull null
+                    // Spec 1.4: "Plausible requires user opt-in with caution label;
+                    // Uncertain has restricted visibility" — both are hidden by default
+                    // and only shown when the user explicitly opts in.
+                    FeedVisibility.RESTRICTED,
+                    FeedVisibility.OPT_IN_WITH_CAUTION,
+                    -> if (!showPlausible) return@mapNotNull null
 
-                FeedVisibility.PROMINENT -> Unit
+                    FeedVisibility.PROMINENT -> Unit
+                }
             }
 
-            if (query.isNotEmpty() &&
+            if (applyFilters && query.isNotEmpty() &&
                 !listing.title.lowercase().contains(query) &&
                 !listing.employer.lowercase().contains(query) &&
                 !listing.description.lowercase().contains(query) &&
@@ -173,14 +185,6 @@ object RadarRanker {
                 requiredYears = RequirementExtractor.requiredYears(listing.description.take(800)),
                 jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
             )
-
-            // Explore widens geography, not relevance: drop postings with no
-            // overlap at all when the user is not searching by text.
-            if (exploreMode && query.isEmpty() &&
-                !(fit.score > 0 || fit.matchedSkills.isNotEmpty() || listing.skills.isEmpty())
-            ) {
-                return@mapNotNull null
-            }
 
             val jobTokens = MinHash.tokens("${listing.title} ${listing.description.take(800)}").toSet()
             val rerank = MatchScorer.localRerankProxy(
@@ -230,7 +234,11 @@ object RadarRanker {
                 FeedFilter.FRACTIONAL -> listing.employmentType == "Fractional"
                 FeedFilter.HIGH_MATCH -> ranked.fit.tier == FitTier.STRONG_FIT
             }
-            if (matchesFilter) ranked else null
+            if (applyFilters) {
+                if (matchesFilter) ranked else null
+            } else {
+                ranked
+            }
         }.sortedWith(
             if (exploreMode) {
                 compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
@@ -243,6 +251,29 @@ object RadarRanker {
             },
         )
     }
+
+    /**
+     * Score every listing without dropping any row. Used by Explore so the
+     * paginated shard keeps all of its jobs while still showing match pills.
+     */
+    fun scoreOnly(
+        listings: List<Listing>,
+        persona: Persona,
+        profile: Profile,
+        preferredCity: String = "",
+    ): List<RankedListing> = rank(
+        listings = listings,
+        persona = persona,
+        profile = profile,
+        search = "",
+        filter = FeedFilter.ALL,
+        showPlausible = true,
+        preferredCity = preferredCity,
+        exploreMode = true,
+        strictEligibility = false,
+        applyDedupe = false,
+        applyFilters = false,
+    )
 
     private val CITY_COORDS: Map<String, Pair<Double, Double>> = mapOf(
         "doha" to (25.2854 to 51.5310), "al wakrah" to (25.1715 to 51.6034), "lusail" to (25.4195 to 51.4906),
