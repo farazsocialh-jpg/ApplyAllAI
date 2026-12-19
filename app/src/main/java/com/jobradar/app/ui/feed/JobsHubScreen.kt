@@ -1,5 +1,6 @@
 package com.jobradar.app.ui.feed
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +16,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,10 +37,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.jobradar.app.EXPLORE_PAGE_SIZE
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RadarTab
@@ -82,6 +88,21 @@ fun JobsHubScreen(
         if (state.allJobsMode != explore) vm.setAllJobsMode(explore)
     }
 
+    // Explore chip or sheet filter changes restart at Page 1 on the server.
+    // Query changes are handled by the debounced effect above.
+    var previousExploreFilter by remember { mutableStateOf(exploreFilter) }
+    LaunchedEffect(exploreFilter) {
+        val previous = previousExploreFilter
+        previousExploreFilter = exploreFilter
+        if (pagerState.currentPage == 1 && previous != exploreFilter && previous.query == exploreFilter.query) {
+            vm.loadPage(1)
+        }
+    }
+
+    val exploreTotalPages = maxOf(
+        1,
+        (state.totalJobsCount + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE,
+    )
     val matchedVisible = filterJobs(
         feed = state.feed,
         tab = JobsTab.MATCHED,
@@ -148,6 +169,9 @@ fun JobsHubScreen(
             }
             val visible = if (tab == JobsTab.MATCHED) matchedVisible else exploreVisible
             val listState = listStates.getOrPut("hub_${tab.name}") { LazyListState() }
+            LaunchedEffect(tab, state.currentPage) {
+                if (tab == JobsTab.EXPLORE) listState.scrollToItem(0)
+            }
             val chips = if (tab == JobsTab.MATCHED) {
                 listOf(
                     QuickChipSpec("90%+ Match", filter.minMatch >= 90) {
@@ -208,11 +232,24 @@ fun JobsHubScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     QuickChipRow(chips = chips)
-                    ResultsMetaRow(
-                        count = visible.size,
-                        sort = sort,
-                        onSortChange = setSort,
-                    )
+                    if (tab == JobsTab.EXPLORE) {
+                        ExplorePagerRow(
+                            totalJobsCount = state.totalJobsCount,
+                            currentPage = state.currentPage,
+                            totalPages = exploreTotalPages,
+                            inFlight = state.discoveryInFlight,
+                            sort = sort,
+                            onSortChange = setSort,
+                            onPrev = { vm.loadPage(state.currentPage - 1) },
+                            onNext = { vm.loadPage(state.currentPage + 1) },
+                        )
+                    } else {
+                        ResultsMetaRow(
+                            count = visible.size,
+                            sort = sort,
+                            onSortChange = setSort,
+                        )
+                    }
                 }
                 if (visible.isEmpty()) {
                     Column(
@@ -230,15 +267,6 @@ fun JobsHubScreen(
                         )
                     }
                 } else {
-                    LaunchedEffect(listState, visible.size, state.hasMoreJobs) {
-                        snapshotFlow {
-                            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                        }.collect { last ->
-                            if (tab == JobsTab.EXPLORE && state.hasMoreJobs && last >= visible.size - 3) {
-                                vm.loadNextPage()
-                            }
-                        }
-                    }
                     Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
                         LazyColumn(
                             state = listState,
@@ -254,14 +282,6 @@ fun JobsHubScreen(
                                     onOpen = { vm.openJob(ranked.listing.id) },
                                     onTailor = { vm.openJob(ranked.listing.id) },
                                 )
-                            }
-                            if (state.hasMoreJobs && tab == JobsTab.EXPLORE) {
-                                item {
-                                    TextButton(
-                                        onClick = { vm.loadNextPage() },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) { Text("Load more jobs") }
-                                }
                             }
                         }
                     }
@@ -309,5 +329,69 @@ fun JobsHubScreen(
                 filtersTab = null
             },
         )
+    }
+}
+
+@Composable
+private fun ExplorePagerRow(
+    totalJobsCount: Int,
+    currentPage: Int,
+    totalPages: Int,
+    inFlight: Boolean,
+    sort: JobsSort,
+    onSortChange: (JobsSort) -> Unit,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val p = ApplyAllTheme.palette
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$totalJobsCount jobs · Page $currentPage of $totalPages",
+                style = MaterialTheme.typography.labelSmall,
+                color = p.secondaryText,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { open = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(sort.label, style = MaterialTheme.typography.labelSmall, color = p.primaryText)
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = p.secondaryText)
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    JobsSort.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                open = false
+                                onSortChange(option)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = onPrev,
+                enabled = currentPage > 1 && !inFlight,
+            ) { Text("Prev") }
+            Text("Page $currentPage of $totalPages", style = MaterialTheme.typography.labelSmall, color = p.secondaryText)
+            TextButton(
+                onClick = onNext,
+                enabled = currentPage < totalPages && !inFlight,
+                modifier = Modifier.padding(start = 8.dp),
+            ) { Text("Next") }
+        }
     }
 }

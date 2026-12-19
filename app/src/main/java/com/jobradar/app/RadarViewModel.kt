@@ -139,6 +139,9 @@ const val FOLLOW_UP_WINDOW_MS = 4L * 24 * 60 * 60 * 1000
 const val NOTIFICATION_FOLLOW_UP_ID = 4103
 const val NOTIFICATION_FIRST_MOVER_ID = 4104
 
+/** One Explore page contains this many remote Hugging Face jobs. */
+const val EXPLORE_PAGE_SIZE = 20
+
 /**
  * Pure alert gate shared by the First-Mover notification path. Quiet hours are
  * 22:00..07:00 and only apply when the user enabled them.
@@ -371,6 +374,9 @@ data class RadarUiState(
     val liveListings: List<Listing> = emptyList(),
     val jobOffset: Int = 0,
     val hasMoreJobs: Boolean = false,
+    /** Current 1-based Explore page and the real server total for it. */
+    val currentPage: Int = 1,
+    val totalJobsCount: Int = 0,
     val jobBrowseMode: JobBrowseMode = JobBrowseMode.FOR_YOU,
     val allJobsMode: Boolean = false,
     val discoveryInFlight: Boolean = false,
@@ -1418,6 +1424,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 cur.copy(
                     selectedCountry = cur.selectedCountry.ifBlank { cc },
                     selectedCity = cur.selectedCity.ifBlank { c },
+                    currentPage = 1,
+                    totalJobsCount = 0,
                 ),
             )
         }
@@ -1487,18 +1495,44 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setPreferredCountries(countries: List<String>) =
         screens.feed.setPreferredCountries(countries)
 
-    fun setAllJobsMode(enabled: Boolean) = screens.feed.setAllJobsMode(enabled)
-    fun setAllJobs(enabled: Boolean) = screens.feed.setAllJobs(enabled)
-    fun setJobMode(mode: JobBrowseMode) = screens.feed.setJobMode(mode)
-    fun setJobsMode(mode: JobBrowseMode) = screens.feed.setJobsMode(mode)
-    fun setBrowseMode(mode: JobBrowseMode) = screens.feed.setBrowseMode(mode)
-    fun setJobBrowseMode(mode: JobBrowseMode) = screens.feed.setJobBrowseMode(mode)
-    fun toggleAllJobs() = screens.feed.toggleAllJobs()
+    private fun resetExplorePage() {
+        update { it.copy(currentPage = 1, totalJobsCount = 0) }
+    }
+
+    fun setAllJobsMode(enabled: Boolean) {
+        resetExplorePage()
+        screens.feed.setAllJobsMode(enabled)
+    }
+    fun setAllJobs(enabled: Boolean) {
+        resetExplorePage()
+        screens.feed.setAllJobs(enabled)
+    }
+    fun setJobMode(mode: JobBrowseMode) {
+        resetExplorePage()
+        screens.feed.setJobMode(mode)
+    }
+    fun setJobsMode(mode: JobBrowseMode) {
+        resetExplorePage()
+        screens.feed.setJobsMode(mode)
+    }
+    fun setBrowseMode(mode: JobBrowseMode) {
+        resetExplorePage()
+        screens.feed.setBrowseMode(mode)
+    }
+    fun setJobBrowseMode(mode: JobBrowseMode) {
+        resetExplorePage()
+        screens.feed.setJobBrowseMode(mode)
+    }
+    fun toggleAllJobs() {
+        resetExplorePage()
+        screens.feed.toggleAllJobs()
+    }
 
     private var searchJob: kotlinx.coroutines.Job? = null
 
     fun setSearch(query: String) {
         screens.feed.setSearch(query)
+        resetExplorePage()
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             kotlinx.coroutines.delay(400L)
@@ -2369,22 +2403,50 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
      * No DemoData dependency.
      */
     override fun refreshLiveFeedPublic() = refreshLiveFeed()
-    fun loadNextPage() = refreshLiveFeed(append = true)
-    fun loadMore() = refreshLiveFeed(append = true)
-    fun loadMoreJobs() = refreshLiveFeed(append = true)
+    /** Fetch one Explore page on demand. Previous pages are never accumulated. */
+    fun loadPage(page: Int) {
+        val target = page.coerceAtLeast(1)
+        update { current -> current.copy(currentPage = target, hasMoreJobs = false) }
+        refreshLiveFeed(append = false)
+    }
+
+    fun loadNextPage() {
+        val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+        if (!allJobs) {
+            refreshLiveFeed(append = true)
+            return
+        }
+        val totalPages = maxOf(1, (state.totalJobsCount + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE)
+        if (!state.discoveryInFlight && state.currentPage < totalPages) {
+            loadPage(state.currentPage + 1)
+        }
+    }
+
+    fun loadMore() = loadNextPage()
+    fun loadMoreJobs() = loadNextPage()
     private var liveFeedJob: kotlinx.coroutines.Job? = null
     private var rankFeedJob: kotlinx.coroutines.Job? = null
 
     fun refreshLiveFeed(append: Boolean = false) {
         if (append && (state.discoveryInFlight || !state.hasMoreJobs)) return
         if (!append) liveFeedJob?.cancel()
-        liveFeedJob = viewModelScope.launch { performLiveFeed(append) }
+        val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { performLiveFeed(append) }
+        liveFeedJob = job
+        job.start()
     }
 
     /** One pull of the live feed. The startup gate awaits this directly. */
     internal suspend fun performLiveFeed(append: Boolean = false) {
-        if (append && !state.hasMoreJobs) return
-        val remoteOnly = "remote" in state.workModeFilter && state.selectedCountry.isBlank()
+        val currentJob = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        try {
+            // Explore is always on-demand paging from the HF datasets-server:
+            // never hydrate the whole edge shard or cached feed here.
+            if (state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS) {
+                performExplorePage()
+                return
+            }
+            if (append && !state.hasMoreJobs) return
+            val remoteOnly = "remote" in state.workModeFilter && state.selectedCountry.isBlank()
         val shardCountry = if (remoteOnly) "GLOBAL_REMOTE" else state.selectedCountry.takeIf { it.isNotBlank() }
         // Hydrate from the HF edge shard first so the feed is never blocked on Render.
         if (!append) {
@@ -2585,6 +2647,52 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 }
             }
         }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } finally {
+            if (liveFeedJob === currentJob) {
+                update { cur -> if (cur.discoveryInFlight) cur.copy(discoveryInFlight = false) else cur }
+            }
+        }
+    }
+
+    /**
+     * Fetch ONLY the requested Explore page (20 jobs) from Hugging Face.
+     * Replace the displayed list with that page and keep the real total count.
+     */
+    private suspend fun performExplorePage() {
+        val snapshot = state
+        val page = snapshot.currentPage.coerceAtLeast(1)
+        update { it.copy(discoveryInFlight = true) }
+        val result = com.jobradar.app.data.DiscoveryClient.fetchExplorePage(
+            query = snapshot.search.trim(),
+            country = snapshot.selectedCountry.takeIf { it.isNotBlank() },
+            page = page,
+            pageSize = EXPLORE_PAGE_SIZE,
+        )
+        when (result) {
+            is com.jobradar.app.data.DiscoveryResult.Success -> {
+                val fetched = result.listings.distinctBy { it.id }
+                val totalPages = maxOf(1, (result.total + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE)
+                update { current ->
+                    current.copy(
+                        liveListings = fetched,
+                        currentPage = page,
+                        totalJobsCount = result.total,
+                        jobOffset = (page - 1) * EXPLORE_PAGE_SIZE + fetched.size,
+                        hasMoreJobs = page < totalPages,
+                        discoveryInFlight = false,
+                        crawlInProgress = false,
+                        message = if (fetched.isEmpty()) "No jobs match your search." else current.message,
+                    )
+                }
+                refreshFeedAsync()
+                if (fetched.isNotEmpty()) checkFirstMoverAlerts()
+            }
+            is com.jobradar.app.data.DiscoveryResult.Failure -> {
+                update { it.copy(discoveryInFlight = false, message = result.error) }
+            }
+        }
     }
 
     // ------------------------------------------------------------- startup gate
@@ -2689,6 +2797,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     liveListings = emptyList(),
                     jobOffset = 0,
                     hasMoreJobs = false,
+                    currentPage = 1,
+                    totalJobsCount = 0,
                     message = listOf(city, country).filter { part -> part.isNotBlank() }
                         .joinToString(", ")
                         .ifBlank { "Worldwide" },
@@ -2708,6 +2818,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     liveListings = emptyList(),
                     jobOffset = 0,
                     hasMoreJobs = false,
+                    currentPage = 1,
+                    totalJobsCount = 0,
                     message = "Worldwide",
                 ),
             )
@@ -2724,6 +2836,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     liveListings = emptyList(),
                     jobOffset = 0,
                     hasMoreJobs = false,
+                    currentPage = 1,
+                    totalJobsCount = 0,
                     message = if (enabled) "Remote" else "Worldwide",
                 ),
             )
