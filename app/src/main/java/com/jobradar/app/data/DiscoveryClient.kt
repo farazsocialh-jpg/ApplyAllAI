@@ -639,8 +639,8 @@ object DiscoveryClient {
                     workMode = workMode,
                     employmentType = row.str("employment_type")
                         ?.let(::displayEmploymentType) ?: "Full-Time",
-                    salaryMin = row.num("salary_min")?.toInt(),
-                    salaryMax = row.num("salary_max")?.toInt(),
+                    salaryMin = row.num("salary_min")?.toInt()?.takeIf { it > 0 },
+                    salaryMax = row.num("salary_max")?.toInt()?.takeIf { it > 0 },
                     description = description,
                     skills = emptyList(),
                     postedHoursAgo = hoursSince(postedAt) ?: 24.0,
@@ -807,8 +807,8 @@ object DiscoveryClient {
                     workMode = workMode,
                     employmentType = row.str("employment_type")
                         ?.let(::displayEmploymentType) ?: "Full-Time",
-                    salaryMin = row.num("salary_min")?.toInt(),
-                    salaryMax = row.num("salary_max")?.toInt(),
+                    salaryMin = row.num("salary_min")?.toInt()?.takeIf { it > 0 },
+                    salaryMax = row.num("salary_max")?.toInt()?.takeIf { it > 0 },
                     description = description,
                     skills = emptyList(),
                     postedHoursAgo = hoursSince(postedAt) ?: 24.0,
@@ -827,11 +827,19 @@ object DiscoveryClient {
                     remoteCountries = remoteCountries,
                 )
             }
-            val total = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull() ?: items.size
+            val parsedTotal = (root["num_rows_total"] as? JsonPrimitive)?.content?.toIntOrNull()
+                ?: (root["num_rows"] as? JsonPrimitive)?.content?.toIntOrNull()
+            val pageFull = rows.size >= length
+            val total = when {
+                parsedTotal != null && parsedTotal > 0 -> parsedTotal
+                // Unknown total on a full page: report at least one more page so Next stays active.
+                pageFull -> offset + rows.size + 1
+                else -> offset + rows.size
+            }
             DiscoveryResult.Success(
                 listings = items,
                 total = total,
-                hasMore = offset + items.size < total,
+                hasMore = (parsedTotal != null && offset + rows.size < parsedTotal) || pageFull,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

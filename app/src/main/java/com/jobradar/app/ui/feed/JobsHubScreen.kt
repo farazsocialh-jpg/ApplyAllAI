@@ -195,7 +195,11 @@ fun JobsHubScreen(
             val totalCount = if (tab == JobsTab.MATCHED) matchedVisible.size else state.totalJobsCount
             val currentPage = if (tab == JobsTab.MATCHED) safeMatchedPage else state.currentPage
             val totalPages = if (tab == JobsTab.MATCHED) matchedTotalPages else exploreTotalPages
-            val showPagination = totalCount > EXPLORE_PAGE_SIZE
+            val showPagination = if (tab == JobsTab.MATCHED) {
+                totalCount > EXPLORE_PAGE_SIZE
+            } else {
+                totalCount > EXPLORE_PAGE_SIZE || state.hasMoreJobs || state.currentPage > 1
+            }
             val onPageChange: (Int) -> Unit = { target ->
                 if (tab == JobsTab.MATCHED) {
                     matchedPage = target.coerceIn(1, matchedTotalPages)
