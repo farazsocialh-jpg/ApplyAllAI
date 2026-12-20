@@ -96,15 +96,10 @@ Modes (`ProcessingMode`): `ON_DEVICE`, `REMOTE_TAILORING`, `REMOTE_CV_EXPORT`,
 - `grant` / `revoke` change one mode at a time.
 - Unknown wire values are ignored, not upgraded to a grant.
 
-Android persistence: `ProcessingConsentStore` reads and writes the granted
-modes in `SharedPreferences`. `RemoteRadarClient` takes a `consent` parameter
-that defaults to `DENY_ALL` and checks the matching mode before any network
-work. Call sites in `SplitViewModels` pass the stored consent.
-
-Settings exposes one "Remote processing" switch. Turning it on grants every
-remote mode; turning it off removes every grant and returns to on-device only.
-Remote calls stay off (fail-closed) until the switch is on. Delete Everything
-clears the stored grants.
+The app has no stored consent record and no Remote processing switch. The
+`ProcessingConsent` contract stays in `core` for future use, but no UI path
+grants a remote mode. Every remote call is off (fail-closed). Delete Everything
+clears all app preferences.
 
 ## 6. Logging and telemetry
 
@@ -122,7 +117,7 @@ clears the stored grants.
   path.
 - `RadarViewModel.deleteEverything()` cancels outbox sync, clears stores,
   deletes `exports`/`preview` folders and `radar.db`, deletes the Keystore key,
-  and clears `SharedPreferences` (including stored consent).
+  and clears `SharedPreferences`.
 
 ## 8. Regression tests for this phase
 

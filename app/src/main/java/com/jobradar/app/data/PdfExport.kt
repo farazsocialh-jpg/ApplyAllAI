@@ -29,7 +29,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 import java.util.UUID
-import kotlin.math.roundToInt
 
 /** Raised when the preflight blocks an export (Fact-Diff or ATS critical finding). */
 class PdfExportBlockedException(val validation: TemplateValidation) : IllegalStateException(
@@ -45,7 +44,6 @@ private const val FOOTER_HEIGHT = 22f
 
 /** Where the exported PDF bytes came from. */
 enum class PdfSource(val label: String) {
-    SERVER_TYPST("Server Typst · ATS-checked"),
     LOCAL("Local render · offline fallback"),
 }
 
@@ -53,14 +51,9 @@ enum class PdfSource(val label: String) {
 data class CvExportResult(
     val file: File,
     val source: PdfSource,
-    val atsScore: Double?,
 ) {
     val badge: String
-        get() = when {
-            source == PdfSource.SERVER_TYPST && atsScore != null ->
-                "${source.label} · ${(atsScore * 100).roundToInt()}%"
-            else -> source.label
-        }
+        get() = source.label
 }
 
 /**
@@ -165,7 +158,7 @@ object PdfExport {
             extraEvidence = extraEvidence + profile.skills +
                 profile.experiences.flatMap { listOf(it.title, it.employer) + it.bullets },
         )
-        CvExportResult(target, PdfSource.LOCAL, null)
+        CvExportResult(target, PdfSource.LOCAL)
     }
 
     /** The backend's ResumeDocument contract, built from the confirmed profile. */

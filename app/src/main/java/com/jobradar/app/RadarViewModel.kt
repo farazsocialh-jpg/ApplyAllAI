@@ -466,7 +466,6 @@ data class RadarUiState(
     val outboxSyncState: SyncState = SyncState.IDLE,
     val plausibleOptIn: Boolean = true,
     val strictEligibility: Boolean = false,
-    val remoteProcessingConsent: Boolean = false,
     val applyInFlight: Boolean = false,
     val urlCheck: UrlCheck? = null,
     val awaitingApplyReturn: Boolean = false,
@@ -597,8 +596,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 ?: TimeZone.getDefault().id,
             emailIntelEnabled = preferences.getBoolean("email_intel", false),
             strictEligibility = preferences.getBoolean("strict_eligibility", false),
-            remoteProcessingConsent = com.jobradar.app.data.ProcessingConsentStore
-                .load(preferences).granted.isNotEmpty(),
             onboarding = (savedOnboarding ?: OnboardingDraft()).copy(
                 notifications = notificationOptIn,
             ),
@@ -2336,9 +2333,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     /** IANA timezone for Quiet Hours and follow-up scheduling (local only). */
     fun setTimezone(zoneId: String) = screens.authSettings.setTimezone(zoneId)
-
-    fun setRemoteProcessingConsent(enabled: Boolean) =
-        screens.authSettings.setRemoteProcessingConsent(enabled)
 
     /** Cold-start recovery: paste a Tier 3 job URL and add to feed. */
     fun addPastedJobUrl(url: String) = screens.feed.addPastedJobUrl(url)
