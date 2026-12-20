@@ -383,18 +383,9 @@ No application source was changed.
 | Backend tests | removed with the backend | n/a |
 | Release build | not run | R8 release build requires `assembleRelease`; deferred to Phase 9 per plan. |
 | Android instrumented/UI tests | not run | No emulator in this environment; Roborazzi runs as local unit tests (no goldens committed). |
-| Backend Docker/SBOM/Trivy | not run | Requires Docker; CI defines them. |
+| Backend image scan | removed with the backend | n/a |
 
-Notes on the backend run:
-- `requirements.txt` alone is not sufficient. The run needed `pytest`, `pyjwt`,
-  `python-multipart`, `cryptography`, `openai`, `python-docx`, `psycopg[binary]`
-  in addition. `openai` is declared in `backend/pyproject.toml` but not in
-  `requirements.txt`. `docx` and `psycopg` come from extras.
-- The first run failed one test because `openai` was missing
-  (`test_live_execution_surfaces_errors_without_credentials` raised
-  `LLMUnavailable` instead of the expected error). After installing `openai`
-  the test passed. This is an environment gap, not a code failure, but it shows
-  `requirements.txt` and `backend/pyproject.toml` can drift.
+The backend test-run notes were removed with the backend.
 
 ## 8. README accuracy
 
@@ -427,7 +418,7 @@ Suspected (need a test or external check before Phase 5/7 decisions):
 
 ## 10a. Follow-up fixes (2026-12-15)
 
-Applied and covered by backend tests where possible:
+Applied:
 
 - Token storage is fail-closed (AES-GCM; no plaintext fallback), legacy values
   migrate in place, and sign-out deletes both tokens and the Keystore key.
@@ -437,14 +428,11 @@ Applied and covered by backend tests where possible:
   and Deep mode are removed, and every CV uses Fast -> NER -> reconciliation.
 - Expired postings are filtered in every search, and HF search falls back from
   country to region to `GLOBAL_REMOTE` within the scan cap.
-- Idempotency uses a Redis-backed store so multiple workers share keys.
-- `LoginThrottle` in `backend/app/auth.py` uses Redis when `REDIS_URL` is set,
-  so login failures and lockouts are shared across workers.
 - ONNX Runtime keep rules and Play App Bundle ABI splits are configured.
 
-Still open: with `REDIS_URL` unset, idempotency and login throttles stay per
-process (single-worker only). The real-device SQLCipher migration plus the
-R8-shrunk ONNX smoke test need a physical device.
+The backend idempotency and login-throttle stores were removed with the backend.
+The real-device SQLCipher migration plus the R8-shrunk ONNX smoke test need a
+physical device.
 
 ## 10. Phase 0 acceptance check
 
