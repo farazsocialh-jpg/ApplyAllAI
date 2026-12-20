@@ -1,16 +1,24 @@
 # Remediation Tracker
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 | ID | Area | Item | Status | Evidence |
 |---|---|---|---|---|
 | A01 | Baseline | Branch and baseline documented | VERIFIED_COMPLETE | `docs/IMPLEMENTATION_BASELINE.md`, git branch `fix/global-market-enrichment` |
 | A02 | Stapply | Six-chunk sharding fixed | VERIFIED_COMPLETE | DuckDB count query: 9,205,626 rows, 6 chunks x 1,534,271 |
-| A03 | Verified boards | Fail-closed policy | VERIFIED_COMPLETE | `backend/tests/test_global_discovery_regression.py` |
+| A03 | Verified boards | Fail-closed policy | VERIFIED_COMPLETE | Backend test removed with the backend; policy lives in `scripts/fetch_sources.py` |
 | A04 | Runtime | Structured statuses/retries/health | VERIFIED_COMPLETE | `scripts/source_runtime.py`, tests pass |
 | A05 | Country filter | Upstream `--country` | VERIFIED_COMPLETE | CLI tests pass |
 | A06 | Career family | Upstream `--career-family` | VERIFIED_COMPLETE | CLI tests pass |
 | A07 | Provenance | Provenance fields in records | VERIFIED_COMPLETE | sync tests pass |
 | A08 | Manifest | Real source manifest metrics | VERIFIED_COMPLETE | sync tests pass |
-| A09 | CI | Backend CI workflow | VERIFIED_COMPLETE | `backend-ci.yml`, tests pass |
+| A09 | CI | Backend CI workflow | REMOVED | Backend deleted on 2026-12-20; see `README.md` |
 | A10 | Cleanup | Safety guards | VERIFIED_COMPLETE | cleanup tests pass |
 | A11 | Monitoring | Source health + health gate | VERIFIED_COMPLETE | tests pass |
 | A12 | Tests | Comprehensive test suite | VERIFIED_COMPLETE | 40 new tests + existing tests pass |

@@ -1,5 +1,13 @@
 # Skills intelligence and ranking (Phase 3)
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 Phase 3 replaces the similarity blend that was shown as "NN% Match" with one
 deterministic fit score, a tier, and the reasons behind both. The feed order and
 the displayed value are the same number.
@@ -8,19 +16,15 @@ the displayed value are the same number.
 
 | Fact | Owner | Where |
 | --- | --- | --- |
-| Eligibility, sponsorship, remote scope | Backend (Phase 2) | `services/search.py`, `services/job_search.py` |
+| Eligibility, sponsorship, remote scope | Ingestion | `scripts/remote_eligibility.py`, `scripts/geo_eligibility.py` |
 | Requirement strength, experience, seniority | Device | `core/match/FitScoring.kt` (`RequirementExtractor`) |
 | Fit score, tier, order, displayed value | Device | `core/match/FitScoring.kt`, `app/data/RadarRanker.kt` |
 | Skill relationships | Shared table | `core/match/SkillTaxonomy.kt` |
-| Advisory search score | Backend, unused by the app | `services/ranking.py` (`match_score`) |
 
 Why the requirement text is read on the device: the posting text is already on
 the device for every cached, seeded and live listing, and the score is owned by
-the client (Phase 1 decision). The backend's `match_score` stays advisory and the
-Android client still does not read it, so there are no two competing numbers.
-
-The one cost: a future backend consumer of requirement strength would need the
-same extractor. This is recorded as a Phase 3 limit, not hidden.
+the client (Phase 1 decision). There is no server score, so there are no two
+competing numbers.
 
 ## 2. Skill links
 

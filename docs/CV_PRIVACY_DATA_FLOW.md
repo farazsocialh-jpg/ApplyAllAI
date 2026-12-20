@@ -1,9 +1,16 @@
 # CV Privacy Data Flow (Phase 1)
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 Generated: 2026-12-16.
-Scope: Android client, local storage, and the backend paths that can receive
-CV-derived data. This document describes the verified code on branch
-`strategic-impl`.
+Scope: Android client and local storage. This document describes the verified
+code on the default branch.
 
 ## 1. Principles
 
@@ -11,8 +18,7 @@ CV-derived data. This document describes the verified code on branch
 2. No CV text is written to logs or telemetry.
 3. Every remote call that sends CV or profile data needs an explicit,
    per-purpose consent grant. The default denies all remote processing.
-4. The backend stores and logs only what the called endpoint needs; log fields
-   pass through an allow-list filter (`safe_log_fields`).
+4. No server receives CV or profile data. The app has no remote CV path.
 
 ## 2. Inputs and local pipeline
 
@@ -60,44 +66,24 @@ bundled model only.
 | Data | Location | Protection |
 | --- | --- | --- |
 | Profile, applications, drafts, listing cache | `radar.db` (Room) | SQLCipher; passphrase derived from a Keystore-protected secret (`DbKeyStore`) |
-| Auth access/refresh tokens | `SharedPreferences` key `radar` | AES-256-GCM via Android Keystore (`AuthTokenCrypto`), fail-closed |
 | Processing consent grants | `SharedPreferences` key `radar`, `processing_consent_modes` | Default deny; cleared with app preferences |
 | Preview/export PDFs | `filesDir/preview`, `filesDir/exports` | App-private storage; removed by Delete Everything |
-| Backend URL | `SharedPreferences` key `radar`, `api_base_url` | HTTPS required in release builds (`CvImportClient.isAllowedUrl`) |
 | Resume-NER model | `filesDir/models/resume-ner` | App-private storage |
 
 ## 4. Network boundary
 
-All remote calls use `HttpURLConnection` with a bearer token and an allowed URL
-(HTTPS in release builds). The consent gate in `RemoteRadarClient` runs before
-any payload is built or sent.
-
-| Endpoint | Data that can be sent | Consent mode | Notes |
-| --- | --- | --- | --- |
-| `POST /api/v1/jobs/{id}/tailor` | Public job description + confirmed profile `master_facts` (profile bullets) | `REMOTE_TAILORING` | Not the raw CV. Local engine remains the offline fallback. |
-| `POST /api/v1/cv/export-pdf` | Resume JSON from confirmed profile: name, headline, location, email, phone, summary, skills, experience, education, certifications, languages | `REMOTE_CV_EXPORT` | Local `PdfDocument` render is the default; server Typst is optional. |
-| `POST /api/v1/cover-letter-exports` | Name, company, role, cover-letter paragraphs | `REMOTE_COVER_LETTER` | Downloads compiled PDF only when returned. |
-| `POST /api/v1/jobs/{id}/research` | Company domain, optional contact name/role | `REMOTE_RESEARCH` | No CV data. |
-| `PATCH /api/v1/settings/preferences` | Timezone or other preference patch | `REMOTE_PREFERENCES` | No CV data. |
-| `POST /api/v1/match/score`, `/career/skills-gap`, `/cover-letter/generate` (`PhaseIntelligenceClient`) | Profile skills / verified skills / verified experience when called | Not yet gated | Current UI call sites only send public job text (`/jobs/sponsorship`, `/jobs/remote`) or read the source registry. Add `REMOTE_INTELLIGENCE` gating before sending profile data through these endpoints. |
-| `POST /api/v1/sync/outbox` (`OutboxSyncWorker`) | Queued outbox events (application/draft metadata, no raw CV) | Not gated | Syncs local actions when signed in. |
-| `GET /api/v1/radar/feed`, `/jobs/search`, discovery endpoints | Query parameters and public board identifiers | Not gated | Public job discovery, no CV data. |
-
-### Backend receiver route with no Android caller
-
-The server route `POST /api/v1/profiles/import` still exists in
-`backend/app/main.py` and can parse uploaded CV files or raw text. Android has
-no caller: `CvImportClient` only holds connection settings, and the old
-`import()` upload method was removed. The route logs only status/engine fields
-through `safe_log_fields`, but it is a residual server-side surface that should
-be disabled or access-restricted in a later phase.
+The app has no remote CV or profile path. `RemoteRadarClient` and
+`PhaseIntelligenceClient` keep their public types and return an error; they open
+no connection. The only network reads are public Hugging Face shards and free
+public job feeds (`DiscoveryClient`). No bearer token, API URL or sign-in exists.
+No endpoint can send CV text, a resume, a profile or a preference.
 
 ## 5. Consent contract
 
 Shared vocabulary:
 
 - Kotlin: `core/src/main/kotlin/com/jobradar/core/contracts/PrivacyContracts.kt`
-- Python: `backend/app/contracts.py`
+- The Python copy was removed with the backend.
 
 Modes (`ProcessingMode`): `ON_DEVICE`, `REMOTE_TAILORING`, `REMOTE_CV_EXPORT`,
 `REMOTE_COVER_LETTER`, `REMOTE_RESEARCH`, `REMOTE_PREFERENCES`.
@@ -125,10 +111,6 @@ clears the stored grants.
 - Android app code under `app/src/main/java` has no `android.util.Log` or
   `println` calls in the CV pipeline files.
 - No analytics or crash-reporting SDK is included in `app/build.gradle.kts`.
-- Backend structured logs use `safe_log_fields` in
-  `backend/app/http_helpers.py`. It allow-lists non-PII keys and drops values
-  that are longer than 128 characters, contain `@`, or contain newlines.
-  CV text, names, e-mails, phone numbers and filenames are never logged.
 - Known gap: free-form exception messages and `HTTPException` details can
   still carry data if a future route puts CV content into an error message.
   Current CV-related errors use only exception type names or fixed strings.
@@ -138,8 +120,7 @@ clears the stored grants.
 - `PdfExport.exportCv` renders locally. `exportCvServerFirst` also renders
   locally and returns `PdfSource.LOCAL`; no server call is on the critical
   path.
-- `RadarViewModel.deleteEverything()` cancels outbox sync, sends
-  `POST /api/v1/privacy/deletion-request` when signed in, clears stores,
+- `RadarViewModel.deleteEverything()` cancels outbox sync, clears stores,
   deletes `exports`/`preview` folders and `radar.db`, deletes the Keystore key,
   and clears `SharedPreferences` (including stored consent).
 
@@ -147,11 +128,5 @@ clears the stored grants.
 
 - `core/src/test/kotlin/com/jobradar/core/contracts/PrivacyContractsTest.kt` —
   default deny, per-purpose grant/revoke, wire parsing.
-- `app/src/test/java/com/jobradar/app/data/ProcessingConsentStoreTest.kt` —
-  persistence, tampered-value handling, and proof that `RemoteRadarClient`
-  makes no network connection without consent.
-- `backend/tests/test_privacy_phase1.py` — Python consent defaults,
-  `safe_log_fields` redaction, no Android CV upload path, no logging in the CV
-  pipeline, consent gates present for every remote method.
-- `backend/tests/test_core_data_contracts.py` — Kotlin and Python
-  `ProcessingMode` vocabularies stay equal.
+- `RemoteRadarClient` and `PhaseIntelligenceClient` return an error and open no
+  connection, so no CV data can leave the device.

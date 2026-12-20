@@ -1,5 +1,13 @@
 # Zero-Paid-API Commercial Compliance (Phase 6)
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 This document audits every job-discovery provider used by ApplyAllAI. It records
 what is disabled, what remains, the access limits to respect, and the
 infrastructure needed to run the product without paid job APIs.
@@ -54,42 +62,39 @@ at any time; keep polling conservative, cache results, and honor `403/429`.
 | JobTech Dev (Sweden) | Free public labour-market API | Free, no key | Public API, bounded page size | Scheduled national sync |
 | MyCareersFuture (Singapore) | Free public government API | Free, no key | Public API, bounded page size | Scheduled national sync |
 | LinkedIn guest API / JobSpy boards (Indeed, Glassdoor, ZipRecruiter, Bayt, Naukri, Seek) | Best-effort public board connectors | Free scraping/freemium, no paid key | **No contractual scraping permission.** Sites may block or change markup; ToS can restrict automated access. Keep disabled or best-effort only | `boards_engine`: jitter, cache, per-board circuit breaker opens on 403/429; failures return empty |
-| Hugging Face dataset `Ferax12/applyallai-jobs` + datasets-server | Free hosted catalog / Parquet search | Free, optional `HF_TOKEN` for Hub access | Hosted infrastructure has fair-use and rate limits; DuckDB memory capped at 64 MB and 1 thread; one partition per query; 25 s timeout; query results cached | `job_search.py` HF guards; no paid API |
+| Hugging Face dataset `Ferax12/applyallai-jobs` + datasets-server | Free hosted catalog / Parquet search | Free, optional `HF_TOKEN` for Hub access | Hosted infrastructure has fair-use and rate limits; DuckDB memory capped at 64 MB and 1 thread; one partition per query; 25 s timeout; query results cached | `DiscoveryClient` HF guard; no paid API |
 | Stapply global snapshot Parquet (scheduled sync) | Free public dataset snapshot | Free, no key | Public dataset; bounded lookback days and chunked fetch | `fetch_sources.py` chunked GitHub Actions sync |
 
 ## 4. Operational costs and infrastructure dependencies
 
 - **Paid job API spend: $0.** No paid provider is configured, called or billed.
-- **Backend**: FastAPI on any container/VM (for example a small free/low-cost
-  container). Optional PostgreSQL with `pgvector` for persistence and RLS;
-  optional Redis for shared rate limit, idempotency and login throttle. Without
-  Redis, run one worker and treat shared protection as unavailable.
+- **Server side: none.** The FastAPI backend, PostgreSQL, Redis, the Cloudflare
+  Worker/D1 and the Vercel wrapper were removed. Discovery runs as scheduled
+  GitHub Actions jobs that write the free Hugging Face dataset; the Android app
+  reads the shards directly.
 - **Discovery sync**: GitHub Actions scheduled workflow (free tier for public
   repositories; private repositories consume Actions minutes) writes a free
   Hugging Face dataset artifact and shards. Hugging Face Hub storage is free
   for public datasets.
 - **Android client**: on-device CV parsing, ONNX embeddings/NER, Room +
-  SQLCipher. No paid server API is required when the backend is unreachable;
-  the app falls back to free public feeds.
+  SQLCipher. No paid server API is required: the app reads the free Hugging
+  Face shards and free public feeds.
 - **Embeddings/ranking**: default local CPU model, no paid LLM or embedding
   API for discovery. Optional local model files increase app size only.
-- **Egress/compute**: the only recurring costs are ordinary hosting/compute
-  and bandwidth for the backend and scheduled sync. Monitor them as normal
-  infrastructure cost; no per-request job API metering exists.
+- **Egress/compute**: the only recurring costs are GitHub Actions minutes and
+  bandwidth for scheduled sync and Hugging Face dataset reads. No per-request
+  job API metering exists.
 
 ## 5. Source URL policy
 
 - ATS and Schema.org sources are tagged as direct employer sources and always
   win duplicate resolution over aggregators and mirrors
-  (`backend/app/services/job_index.py`, `SOURCE_PRIORITY`).
+  (`scripts/fetch_sources.py`, `SOURCE_PRIORITY`).
 - The original `job_url` / `apply_url` from the employer source is preserved;
   canonicalization strips tracking parameters but does not replace the
   application host.
-- Regression tests cover this behavior in
-  `backend/tests/test_multi_engine_search.py`
-  (`test_dedupe_prefers_direct_ats_and_keeps_mirror_details`,
-  `test_in_memory_index_replaces_mirror_when_direct_arrives`) and
-  `backend/tests/test_zero_paid_compliance.py`.
+- The dedupe rule is implemented in the ingestion scripts in `scripts/`. The
+  Python service tests were removed with the backend.
 - Aggregator rows are the fallback only when no direct employer listing exists;
   disabled paid aggregators cannot be a fallback.
 

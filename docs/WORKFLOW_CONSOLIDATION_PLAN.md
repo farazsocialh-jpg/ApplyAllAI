@@ -1,5 +1,13 @@
 # Workflow Consolidation Plan
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 ## 1. Workflow inventory
 
 | Workflow | Triggers | Jobs | Key notes |
@@ -9,7 +17,6 @@
 | 03-harvest-career-pages.yml | weekly schedule, dispatch | `harvest` matrix, `publish` | Harvest artifacts enter the same HF publisher. |
 | 04-cleanup-hf-jobs.yml | 3-hour schedule + dispatch | `cleanup` | Destructive cleanup remains independent and dry-run by default. |
 | 05-post-ingestion-report.yml | sync/harvest completion, daily schedule, dispatch | `coverage-report`, `analyze-hf-jobs` | Combined reporting; coverage uses the sync run manifest. |
-| backend-ci.yml | push/PR to main, dispatch | `backend-tests` | Independent backend CI. |
 | build-apk.yml | push/PR, dispatch | Android build | Independent Android build. |
 
 ## 2. Concurrency groups
@@ -18,7 +25,7 @@
 - `ingestion-run`: serializes scheduled/manual sync runs.
 - `sync-jobs-hf`: serializes all HF publishing (sync, harvest, cleanup).
 - `post-ingestion-report`: serializes reporting.
-- `backend-ci-${{ github.ref }}` and Android build groups remain independent.
+- Android build groups remain independent.
 
 ## 3. Source execution plan
 

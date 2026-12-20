@@ -1,5 +1,13 @@
 # Implementation Baseline
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 Date: 2026-12-16. Branch: `fix/global-market-enrichment` from `origin/main` at `44fbbbc34eaf64068699aeb8620d20526a81f82d`.
 
 ## Baseline checks

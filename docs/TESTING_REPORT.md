@@ -1,5 +1,13 @@
 # ApplyAllAI — Testing Report and Release Notes (Phase 9)
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 ## 1. Scope
 
 Phase 9 runs the regression suites and records release readiness. It does not

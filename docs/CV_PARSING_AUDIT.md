@@ -1,5 +1,13 @@
 # CV parsing audit and implementation plan
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 Date: 2026-12-15. Scope: Android CV import, structured profile, review and job matching.
 
 This document is the Phase 1 audit for the unified sequential CV parser. It records what exists before the refactor and the plan used in Phases 2 to 9.

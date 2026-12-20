@@ -1,5 +1,13 @@
 # ApplyAllAI — Eligibility, Remote Scope and Sponsorship (Phase 2)
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 Status: Phase 2 deliverable.
 Depends on: `docs/CORE_DATA_CONTRACTS.md` (vocabulary and fields),
 `docs/REPOSITORY_AUDIT.md` (P0-1, P0-2, P0-3, P2-9),
@@ -15,15 +23,15 @@ section 8.
 
 | Fact | Authority | Client behaviour |
 | --- | --- | --- |
-| Eligibility state, blockers, evidence | Backend `services/search.py:evaluate_eligibility` | Reads `eligibility`; only `NOT_ELIGIBLE` marks the card blocked |
-| Sponsorship state and evidence | Backend `services/sponsorship.py` | Reads `sponsorship`; there is no default `true` |
-| Employer sponsor licence | Backend `services/sponsor_register.py` (optional) | Reads `sponsor_licence`; never shown as a vacancy promise |
-| Remote scope and covered countries | Backend `services/remote_scope.py` + `regions.txt` | Reads `remote_scope` and `remote_countries`; never expands a label |
+| Eligibility state, blockers, evidence | Ingestion `scripts/remote_eligibility.py` | Reads `eligibility`; only `NOT_ELIGIBLE` marks the card blocked |
+| Sponsorship state and evidence | Ingestion `scripts/remote_eligibility.py` | Reads `sponsorship`; there is no default `true` |
+| Employer sponsor licence | Optional register read at ingestion | Reads `sponsor_licence`; never shown as a vacancy promise |
+| Remote scope and covered countries | Ingestion `scripts/geo_eligibility.py` | Reads `remote_scope` and `remote_countries`; never expands a label |
 
 `RadarRanker` no longer derives a work-authorisation gate. It passes
 `listing.eligibility != NOT_ELIGIBLE` and `listing.eligibilityBlockers` to
 `HardGates`, so an `UNCLEAR` job stays visible and a `NOT_ELIGIBLE` job is
-marked blocked, not hidden. The blocked badge names the backend reason code
+marked blocked, not hidden. The blocked badge names the reason code
 (for example `Blocked: No visa sponsorship`); it only falls back to
 `Eligibility rule not met` when a cached row carries no code.
 
@@ -92,9 +100,9 @@ first 4,000 characters of the description.
 * A worldwide or regional claim that is qualified (`except`, `excluding`,
   `outside of`, …) stays `UNCLEAR`. The parser does not try to subtract sets.
 
-Region sets come from `backend/app/services/regions.txt`. That file is the only
-region data. A country is in a region only when the file lists it, and a region
-may include an earlier region with `@NAME`. The Android client never expands a
+Region sets come from `scripts/geo_eligibility.py`. That module is the only
+region data. A country is in a region only when it lists it, and a region may
+include an earlier region with `@NAME`. The Android client never expands a
 label, so the two sides cannot disagree.
 
 Country filters no longer drop worldwide-remote rows. The index prefilter keeps
@@ -151,9 +159,7 @@ Room goes from v8 to v9:
 
 | Check | Command |
 | --- | --- |
-| Phase 2 backend scenarios | `.venv/bin/python -m pytest backend/tests/test_phase2_eligibility.py -o addopts="" -q` |
-| Contract vocabulary | `.venv/bin/python -m pytest backend/tests/test_core_data_contracts.py -q` |
-| Full backend suite | `.venv/bin/python -m pytest backend/tests -o addopts="" -q -rs` |
+| Python syntax | `python3 -m py_compile scripts/*.py` |
 | Core + app tests, build, lint | `./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` |
 
 ## 9. Not done in Phase 2

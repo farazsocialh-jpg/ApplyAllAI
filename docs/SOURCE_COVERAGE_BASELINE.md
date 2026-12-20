@@ -1,5 +1,13 @@
 # Source Coverage Baseline & Audit Report
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 **Generated:** 2026-12-16  
 **Scope:** Phase Zero audit of ApplyAllAI global job discovery engine, target markets (Pakistan, India, GCC, Europe, Canada, USA), workflow orchestration, and source registry.
 
@@ -64,9 +72,8 @@ An exhaustive audit of `scripts/fetch_sources.py`, `scripts/sync_hf_jobs.py`, `s
 5. **GCC Country Configuration:**
    - GCC countries (`AE`, `SA`, `QA`, `KW`, `BH`, `OM`) rely heavily on Bayt and global feeds, lacking dedicated regional ingestion routines or country-specific validation.
 
-6. **Workflow Input Wiring & Backend CI:**
+6. **Workflow input wiring:**
    - `workflow_dispatch` inputs in GitHub Actions (`region`, `country`, `source`, etc.) need complete wiring to CLI flags in `scripts/fetch_sources.py`.
-   - APK workflow (`build-apk.yml`) does not currently enforce Python backend tests (`pytest`).
 
 7. **Coverage Report Manifest:**
    - `05-coverage-report.yml` expects a manifest artifact that previous sync workflows do not reliably generate or hand off.
@@ -75,7 +82,7 @@ An exhaustive audit of `scripts/fetch_sources.py`, `scripts/sync_hf_jobs.py`, `s
 
 ## 3. Prioritized Implementation Plan (Phases 1 to 5)
 
-- **Phase 1:** Fix verified board pipeline (`verified_boards.json` ingestion), correct region configs (add US/CA, refine Europe/GCC/APAC), wire workflow inputs to CLI, add backend CI to workflows, and fix coverage report manifest handoff.
+- **Phase 1:** Fix verified board pipeline (`verified_boards.json` ingestion), correct region configs (add US/CA, refine Europe/GCC/APAC), wire workflow inputs to CLI, and fix coverage report manifest handoff.
 - **Phase 2:** Enrich Pakistan, India, and GCC connectors, improve Rozee, Mustakbil, Naukri, and Bayt integration handling, and add robust tests.
 - **Phase 3:** Enrich Europe connectors (EURES, Bundesagentur, France Travail, Reed, Arbeitnow) with multi-language and currency normalization.
 - **Phase 4:** Enrich Canada (Job Bank / Stapply sync) and USA (USAJOBS API integration in default US discovery path, state-level ATS discovery).

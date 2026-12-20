@@ -1,5 +1,13 @@
 # ApplyAllAI — Core Data Contracts (Phase 1)
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 Status: Phase 1 deliverable.
 Depends on: `docs/REPOSITORY_AUDIT.md` (P0-2, P0-3 model part, P1-2 contract
 part, P2-2, P2-3), `docs/IMPLEMENTATION_ROADMAP.md`.
@@ -15,32 +23,30 @@ settles that with one rule per concern.
 
 | Concern | Authority | Other side |
 | --- | --- | --- |
-| Eligibility decision and its evidence | **Backend** (Phase 2 wires the live path) | Android renders the state and blockers; it never recomputes the decision |
-| Sponsorship state and evidence | **Backend** | Android renders state + evidence; no default `true` |
-| Remote scope and covered countries | **Backend** | Android filters using the declared scope and countries |
-| Salary currency | **Source, normalised by the backend** | Android shows the currency; it never compares different currencies |
-| Trust signals | **Backend** (`discovery._compute_trust`) | Android evaluates the draft into a visibility state |
-| Display order and displayed match value | **Android** (`RadarRanker` is the single ranker) | Backend `match_score` is advisory metadata only |
+| Eligibility decision and its evidence | **Ingestion** (`scripts/remote_eligibility.py`) | Android renders the state and blockers; it never recomputes the decision |
+| Sponsorship state and evidence | **Ingestion** (`scripts/fetch_sources.py`) | Android renders state + evidence; no default `true` |
+| Remote scope and covered countries | **Ingestion** (`scripts/geo_eligibility.py`) | Android filters using the declared scope and countries |
+| Salary currency | **Source, normalised at ingestion** | Android shows the currency; it never compares different currencies |
+| Trust signals | **Ingestion** (`scripts/fetch_sources.py`) | Android evaluates the draft into a visibility state |
+| Display order and displayed match value | **Android** (`RadarRanker` is the single ranker) | No server score exists |
 
-Consequences, applied in later phases:
+Consequences:
 
-- The backend keeps emitting `match_score` for compatibility, but the request
-  payload marks it advisory (`match_score_advisory: true`) and no client may
-  use it for display or ordering.
-- Android must not classify facts. When Phase 2 lands, `RadarRanker` reads the
-  backend decision instead of running its own visa gate.
-- If the team later prefers local facts, the backend must stop emitting a
-  competing score; the contract then needs a version bump.
+- There is one ranker, on the device. No server `match_score` is produced or
+  read.
+- Android does not classify facts. It renders the eligibility, sponsorship and
+  remote-scope values written at ingestion, and maps unknown values to the
+  neutral state.
 
-Rationale: the backend sees the full catalog, the source text and the
-cross-source dedupe, so it can decide facts once. The device sees one page and
-the user's profile, so it is the right place to score suitability.
+Rationale: ingestion sees the full catalog, the source text and the cross-source
+dedupe, so it records the facts once. The device sees one page and the user's
+profile, so it is the right place to score suitability.
 
 ## 2. Vocabulary (wire values are stable)
 
-Two files hold the same values and a test compares them:
-`core/src/main/kotlin/com/jobradar/core/contracts/JobContracts.kt` and
-`backend/app/contracts.py`. Test: `backend/tests/test_core_data_contracts.py`.
+The values live in
+`core/src/main/kotlin/com/jobradar/core/contracts/JobContracts.kt`. The Python
+copy and its contract test were removed with the backend.
 
 | Enum | Wire values | Neutral value |
 | --- | --- | --- |
@@ -76,8 +82,8 @@ unexplained rejection or a stated sponsorship with no evidence.
 
 ## 4. API contract on `/api/v1/jobs/search`
 
-`POST/GET /api/v1/jobs/search` keeps its path, `listings`/`items` duplication
-and all existing keys. `job_search._listing` now adds:
+The `/api/v1/jobs/search` HTTP endpoint was removed with the backend. The keys
+below are now the Hugging Face Parquet and `DiscoveryClient` field vocabulary:
 
 | Key | Type | Default |
 | --- | --- | --- |
@@ -107,8 +113,8 @@ Versioning rules for this phase and later:
 - A behaviour change to an existing key needs `/api/v2` or an explicit
   deprecation window.
 
-`JobContractFacts` in `backend/app/contracts.py` validates the contract fields
-of one listing; a contract test runs it against a real `_listing` payload.
+The Kotlin `Listing` fields are the only definition. The Python validator and
+its payload contract test were removed with the backend.
 
 ## 5. Android model and Room
 
@@ -167,7 +173,7 @@ are safe; remote countries are comma-joined ISO codes.
 
 `Listing` carries no score field. The match value is derived on the device by
 `core/match/FitScoring.kt` and is both displayed and used for the feed order, so
-the backend `match_score` stays advisory and unread. Requirements, strength, the
+no server score exists. Requirements, strength, the
 score, the tiers and the explanations are documented in
 `docs/SKILLS_AND_RANKING.md`.
 
@@ -195,8 +201,6 @@ optional sponsor register.
 | --- | --- |
 | Core contract tests | `./gradlew :core:test` |
 | App cache + migration tests | `./gradlew :app:testDebugUnitTest` |
-| Backend contract tests | `.venv/bin/python -m pytest backend/tests/test_core_data_contracts.py backend/tests/test_openapi_android_contract.py -q` |
-| Full backend suite | `.venv/bin/python -m pytest backend/tests -o addopts="" -q -rs` |
 | Build + lint | `./gradlew :app:assembleDebug :app:lintDebug` |
 
 Results are reported at the end of the phase, not asserted here.

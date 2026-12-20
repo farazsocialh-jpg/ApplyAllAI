@@ -1,8 +1,15 @@
 # Workflow Operations
 
+> **Document history:** This document was written before 2026-12-20. The
+> FastAPI backend, Cloudflare Worker/D1, Vercel wrapper, PostgreSQL and Redis
+> were removed from this repository on that date. Statements below that
+> describe them are a record of the earlier design, not the current
+> architecture. See `README.md` for the current design: the Android app reads
+> Hugging Face Parquet shards and free public feeds, and keeps all user data on
+> the device.
+
 ## Workflows
 
-- `backend-ci.yml`: runs backend tests on push and pull request.
 - `01-discover-boards.yml`: discovers ATS boards.
 - `02-verify-boards.yml`: verifies boards; fails closed when no approved boards.
 - `03-sync-jobs.yml`: fetches sources, runs health gate, publishes to Hugging Face.
