@@ -13,92 +13,42 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-val MatteInk = Color(0xFF141416)
-val SignalLime = Color(0xFFA3E635)
-val AlabasterCanvas = Color(0xFFF5F5F7)
-val PureWhite = Color(0xFFFFFFFF)
-val SoftStone = Color(0xFFEBEBEF)
-val LightBorder = Color(0xFFE2E2E7)
-val MutedSlate = Color(0xFF6B6B73)
-val DeepMoss = Color(0xFF3F6212)
-val LimeWash = Color(0xFFECFCCB)
-val LimeInk = Color(0xFF141416)
-val WarningAmber = Color(0xFFB45309)
-val WarningBgLight = Color(0xFFFEF3C7)
-val DangerRed = Color(0xFFB91C1C)
-val CrispChalk = Color(0xFFF5F5F7)
-val OledBlack = Color(0xFF000000)
-val MatteCarbon = Color(0xFF111113)
-val Graphite = Color(0xFF1C1C20)
-val DarkBorder = Color(0xFF26262B)
-val CoolAsh = Color(0xFF8E8E98)
-val WarningAmberDark = Color(0xFFFBBF24)
-val WarningBgDark = Color(0xFF29200B)
-val MossGreen = DeepMoss
-
+/**
+ * Extra semantic colors that Material 3 has no slot for. They are derived from
+ * the finalized GitHub palettes, so no screen needs its own hex values.
+ */
 data class RadarExtraColors(
     val muted: Color,
-    val limeWash: Color,
     val warning: Color,
     val danger: Color,
     val success: Color,
     val warningBg: Color,
 )
 
-val LocalRadarColors = staticCompositionLocalOf {
-    RadarExtraColors(MutedSlate, LimeWash, WarningAmber, DangerRed, DeepMoss, WarningBgLight)
+private fun extrasFor(palette: ApplyAllPalette): RadarExtraColors = if (palette.isDark) {
+    RadarExtraColors(
+        muted = palette.secondaryText,
+        warning = Color(0xFFD29922),
+        danger = Color(0xFFF85149),
+        success = Color(0xFF3FB950),
+        warningBg = Color(0xFF2E2510),
+    )
+} else {
+    RadarExtraColors(
+        muted = palette.secondaryText,
+        warning = Color(0xFF9A6700),
+        danger = Color(0xFFCF222E),
+        success = Color(0xFF1A7F37),
+        warningBg = Color(0xFFFFF8C5),
+    )
 }
+
+val LocalRadarColors = staticCompositionLocalOf { extrasFor(ApplyAllLightPalette) }
 
 val MonoTextStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontWeight = FontWeight.Medium,
     fontFeatureSettings = "tnum",
-)
-
-private val LightScheme = lightColorScheme(
-    primary = MatteInk,
-    onPrimary = Color.White,
-    primaryContainer = SignalLime,
-    onPrimaryContainer = LimeInk,
-    secondary = MatteInk,
-    onSecondary = Color.White,
-    secondaryContainer = LimeWash,
-    onSecondaryContainer = LimeInk,
-    tertiary = SignalLime,
-    onTertiary = LimeInk,
-    background = AlabasterCanvas,
-    onBackground = MatteInk,
-    surface = PureWhite,
-    onSurface = MatteInk,
-    surfaceVariant = SoftStone,
-    onSurfaceVariant = MutedSlate,
-    outline = LightBorder,
-    outlineVariant = LightBorder,
-    error = DangerRed,
-    onError = Color.White,
-)
-
-private val DarkScheme = darkColorScheme(
-    primary = CrispChalk,
-    onPrimary = OledBlack,
-    primaryContainer = LimeInk,
-    onPrimaryContainer = SignalLime,
-    secondary = CrispChalk,
-    onSecondary = OledBlack,
-    secondaryContainer = Color(0xFF26340C),
-    onSecondaryContainer = SignalLime,
-    tertiary = SignalLime,
-    onTertiary = LimeInk,
-    background = OledBlack,
-    onBackground = CrispChalk,
-    surface = MatteCarbon,
-    onSurface = CrispChalk,
-    surfaceVariant = Graphite,
-    onSurfaceVariant = CoolAsh,
-    outline = DarkBorder,
-    outlineVariant = DarkBorder,
-    error = Color(0xFFF87171),
-    onError = OledBlack,
 )
 
 private fun radarTypography(scale: Float): Typography {
@@ -157,11 +107,6 @@ fun JobRadarTheme(
     fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    val extras = if (darkTheme) {
-        RadarExtraColors(CoolAsh, Color(0xFF26340C), WarningAmberDark, Color(0xFFF87171), SignalLime, WarningBgDark)
-    } else {
-        RadarExtraColors(MutedSlate, LimeWash, WarningAmber, DangerRed, DeepMoss, WarningBgLight)
-    }
     val palette = if (darkTheme) ApplyAllDarkPalette else ApplyAllLightPalette
     val scheme = if (darkTheme) {
         darkColorScheme(
@@ -181,7 +126,7 @@ fun JobRadarTheme(
             onSurfaceVariant = palette.secondaryText,
             outline = palette.border,
             outlineVariant = palette.border,
-            error = Color(0xFFF87171),
+            error = extrasFor(palette).danger,
             onError = palette.onAccentPill,
         )
     } else {
@@ -202,12 +147,12 @@ fun JobRadarTheme(
             onSurfaceVariant = palette.secondaryText,
             outline = palette.border,
             outlineVariant = palette.border,
-            error = DangerRed,
-            onError = Color.White,
+            error = extrasFor(palette).danger,
+            onError = palette.onAccentPill,
         )
     }
     CompositionLocalProvider(
-        LocalRadarColors provides extras,
+        LocalRadarColors provides extrasFor(palette),
         LocalApplyAllPalette provides palette,
     ) {
         MaterialTheme(

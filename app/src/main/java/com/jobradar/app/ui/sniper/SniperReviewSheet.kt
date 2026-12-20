@@ -52,7 +52,7 @@ import com.jobradar.app.data.SniperState
 import com.jobradar.app.data.SniperTab
 import com.jobradar.app.ui.pdf.PdfPagePreview
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.core.tailor.ChangeKind
 import com.jobradar.core.tailor.CoverTone
 import com.jobradar.core.templates.AtsTemplateStudio
@@ -100,13 +100,13 @@ fun SniperReviewSheet(
                     }
                     Box(
                         Modifier
-                            .background(SignalLime, RoundedCornerShape(999.dp))
+                            .background(ApplyAllTheme.palette.accentPill, RoundedCornerShape(999.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                     ) {
                         Text(
                             "ESTIMATE",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF1B2B05),
+                            color = ApplyAllTheme.palette.onAccentPill,
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -257,7 +257,7 @@ private fun ChangeCard(card: SniperCard, vm: RadarViewModel) {
                             .padding(end = 8.dp)
                             .fillMaxHeight()
                             .width(3.dp)
-                            .background(SignalLime, RoundedCornerShape(2.dp)),
+                            .background(ApplyAllTheme.palette.accentPill, RoundedCornerShape(2.dp)),
                     )
                     Text(
                         card.proposed,
@@ -430,7 +430,7 @@ private fun DecisionPill(decision: ReviewDecision) {
     val (background, content) = when (decision) {
         ReviewDecision.PROPOSED -> MaterialTheme.colorScheme.surfaceVariant to
             MaterialTheme.colorScheme.onSurfaceVariant
-        ReviewDecision.KEEP -> SignalLime to Color(0xFF1B2B05)
+        ReviewDecision.KEEP -> ApplyAllTheme.palette.accentPill to ApplyAllTheme.palette.onAccentPill
         ReviewDecision.REVERTED, ReviewDecision.SKIPPED -> extras.warning.copy(alpha = 0.16f) to extras.warning
     }
     Box(

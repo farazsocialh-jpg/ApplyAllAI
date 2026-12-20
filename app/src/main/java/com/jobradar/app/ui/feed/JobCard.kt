@@ -37,8 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Warning
-import com.jobradar.app.ui.theme.SignalLime
-import com.jobradar.app.ui.theme.MatteInk
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
@@ -61,8 +60,9 @@ fun postedLabel(hours: Double): String = when {
 fun TrustPill(trust: TrustAssessment, modifier: Modifier = Modifier) {
     val extras = LocalRadarColors.current
     val (background, content) = when (trust.status) {
-        TrustStatus.VERIFIED_DIRECT -> SignalLime to Color(0xFF1B2B05)
-        TrustStatus.VERIFIED_BOARD_AGENCY -> SignalLime.copy(alpha = 0.35f) to MaterialTheme.colorScheme.onSurface
+        TrustStatus.VERIFIED_DIRECT -> ApplyAllTheme.palette.accentPill to ApplyAllTheme.palette.onAccentPill
+        TrustStatus.VERIFIED_BOARD_AGENCY -> ApplyAllTheme.palette.accentPill.copy(alpha = 0.35f) to
+            MaterialTheme.colorScheme.onSurface
         TrustStatus.PLAUSIBLE -> extras.warning.copy(alpha = 0.16f) to extras.warning
         TrustStatus.UNCERTAIN -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
         TrustStatus.QUARANTINED -> extras.danger.copy(alpha = 0.14f) to extras.danger
@@ -149,7 +149,7 @@ private fun DnaBar(label: String, value: Float) {
                     .fillMaxWidth(value.coerceIn(0f, 1f))
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(3.dp))
-                    .background(SignalLime),
+                    .background(ApplyAllTheme.palette.accentPill),
             )
         }
     }
@@ -240,13 +240,13 @@ fun JobCard(
                 }
                 Box(
                     Modifier
-                        .background(SignalLime, RoundedCornerShape(999.dp))
+                        .background(ApplyAllTheme.palette.matchBadgeBg, RoundedCornerShape(999.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
                         ranked.fit.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MatteInk,
+                        color = ApplyAllTheme.palette.matchBadgeText,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -254,7 +254,10 @@ fun JobCard(
             Button(
                 onClick = onOpen,
                 modifier = Modifier.fillMaxWidth(),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = ApplyAllTheme.palette.accentPill,
+                    contentColor = ApplyAllTheme.palette.onAccentPill,
+                ),
             ) { Text("Tailor CV") }
         }
     }

@@ -2561,12 +2561,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val cached = withContext(Dispatchers.IO) {
                 runCatching { store.cachedListings() }.getOrDefault(emptyList())
             }
+            // Hydrate the Room cache for offline use only. Keep the startup
+            // gate open so the stale cached rows cannot flash before the fresh
+            // shard and profile matching have resolved.
             if (cached.isNotEmpty()) {
                 update {
                     refreshFeed(
                         it.copy(
                             liveListings = cached,
-                            startup = it.startup.copy(isBootstrapping = false, progress = 1f),
                         ),
                     )
                 }

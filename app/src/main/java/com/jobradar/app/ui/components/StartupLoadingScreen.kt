@@ -40,10 +40,8 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.StartupGateState
 import com.jobradar.app.StartupStepStatus
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.ApplyAllTheme
 
-private val TrackColor = Color(0xFF141416)
-private val LightTrack = Color(0xFFEBEBEF)
 
 /**
  * Option 2 startup screen: brand mark, one pill progress bar, and the three
@@ -58,9 +56,9 @@ fun StartupLoadingScreen(
 ) {
     val startup = state.startup
     val extras = LocalRadarColors.current
-    val dark = MaterialTheme.colorScheme.background == Color.Black ||
-        MaterialTheme.colorScheme.surface == Color(0xFF111113)
-    val track = if (dark) TrackColor else LightTrack
+    val dark = ApplyAllTheme.palette.isDark
+    val track = if (dark) ApplyAllTheme.palette.surfaceTrack.copy(alpha = 0.7f)
+        else ApplyAllTheme.palette.surfaceTrack
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(
@@ -134,7 +132,7 @@ private fun StartupChecklistCard(
                             .fillMaxWidth(animatedProgress)
                             .height(8.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(SignalLime),
+                            .background(ApplyAllTheme.palette.accentPill),
                     )
                 }
                 Text(
@@ -197,13 +195,13 @@ private fun StartupStepRow(
                 status == StartupStepStatus.DONE -> Icon(
                     Icons.Filled.Check,
                     contentDescription = null,
-                    tint = SignalLime,
+                    tint = ApplyAllTheme.palette.accentPill,
                     modifier = Modifier.size(18.dp),
                 )
                 status == StartupStepStatus.IN_PROGRESS -> CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
-                    color = SignalLime,
+                    color = ApplyAllTheme.palette.accentPill,
                 )
                 status == StartupStepStatus.FAILED -> Icon(
                     Icons.Filled.Warning,

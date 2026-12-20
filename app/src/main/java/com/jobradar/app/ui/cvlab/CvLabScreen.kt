@@ -55,10 +55,8 @@ import com.jobradar.app.ui.audit.AuditRadarChart
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.pdf.PdfPagePreview
-import com.jobradar.app.ui.theme.DeepMoss
-import com.jobradar.app.ui.theme.MatteInk
 import com.jobradar.core.cvlab.FixIssue
 import com.jobradar.core.cvlab.FixKind
 import com.jobradar.core.cvlab.SkillProficiency
@@ -121,9 +119,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                     Box(
                         Modifier
                             .padding(top = 4.dp)
-                            .background(SignalLime.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                            .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
                             .padding(horizontal = 10.dp, vertical = 3.dp),
-                    ) { Text("${openJob.employer} · ${openJob.title}", style = MaterialTheme.typography.labelSmall, color = MatteInk) }
+                    ) { Text("${openJob.employer} · ${openJob.title}", style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
                 }
             }
             androidx.compose.material3.IconButton(onClick = { vm.openSettings() }) {
@@ -211,9 +209,9 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                     profile.skills.forEach { skill ->
                         Box(
                             Modifier
-                                .background(SignalLime.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                                .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = DeepMoss) }
+                        ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
                     }
                 }
                 Text("Tailored bullets", style = MaterialTheme.typography.titleMedium)
@@ -227,7 +225,10 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             Button(
                 onClick = { vm.exportCv(state.selectedTemplate) },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = ApplyAllTheme.palette.accentPill,
+                    contentColor = ApplyAllTheme.palette.onAccentPill,
+                ),
             ) { Text("Export PDF") }
         }
         OutlinedButton(
@@ -550,7 +551,7 @@ private fun FixCard(
                             .padding(end = 8.dp)
                             .fillMaxHeight()
                             .width(3.dp)
-                            .background(SignalLime, RoundedCornerShape(2.dp)),
+                            .background(ApplyAllTheme.palette.accentPill, RoundedCornerShape(2.dp)),
                     )
                     Text(
                         proposal,
@@ -634,7 +635,7 @@ private fun StatusPill(status: IssueStatus) {
     val (background, content) = when (status) {
         IssueStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant to
             MaterialTheme.colorScheme.onSurfaceVariant
-        IssueStatus.ACCEPTED -> SignalLime to Color(0xFF1B2B05)
+        IssueStatus.ACCEPTED -> ApplyAllTheme.palette.accentPill to ApplyAllTheme.palette.onAccentPill
         IssueStatus.SKIPPED -> extras.warning.copy(alpha = 0.16f) to extras.warning
     }
     Box(

@@ -192,9 +192,9 @@ private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
             Text(app.jobTitle, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
             Box(
                 Modifier
-                    .background(com.jobradar.app.ui.theme.SignalLime.copy(alpha = 0.18f), androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                    .background(com.jobradar.app.ui.theme.ApplyAllTheme.palette.chipSelectedBg, androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
-            ) { Text(badge, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = com.jobradar.app.ui.theme.MatteInk) }
+            ) { Text(badge, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = com.jobradar.app.ui.theme.ApplyAllTheme.palette.chipSelectedText) }
         }
     }
 }

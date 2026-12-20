@@ -75,9 +75,8 @@ import com.jobradar.app.ui.components.SponsorLicenceBadge
 import com.jobradar.app.ui.components.RemoteScopeBadge
 import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.postedLabel
-import com.jobradar.app.ui.theme.DeepMoss
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.insidetrack.OrgChart
 import com.jobradar.core.jobs.DescriptionBlock
@@ -238,9 +237,9 @@ fun JobDeepDiveScreen(
                             matched.forEach { skill ->
                                 Box(
                                     Modifier
-                                        .background(SignalLime.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                        .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
                                         .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = DeepMoss) }
+                                ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
                             }
                         }
                     }
@@ -366,9 +365,9 @@ fun JobDeepDiveScreen(
                         parsedDescription.compensation?.let { comp ->
                             Box(
                                 Modifier
-                                    .background(SignalLime.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                                    .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
-                            ) { Text(comp, style = MaterialTheme.typography.labelSmall, color = DeepMoss) }
+                            ) { Text(comp, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
                         }
                     }
                     if (parsedDescription.roleSummary.isNotBlank()) {
@@ -560,7 +559,7 @@ fun JobDeepDiveScreen(
                             "${company.openRoles.size}",
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            color = SignalLime,
+                            color = ApplyAllTheme.palette.accentPill,
                         )
                         Text(
                             if (company.openRoles.size == 1) "open role in your feed" else "open roles in your feed",
@@ -643,8 +642,8 @@ fun JobDeepDiveScreen(
                     enabled = state.profile != null,
                     modifier = Modifier.weight(2f),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = com.jobradar.app.ui.theme.SignalLime,
-                        contentColor = com.jobradar.app.ui.theme.MatteInk,
+                        containerColor = ApplyAllTheme.palette.accentPill,
+                        contentColor = ApplyAllTheme.palette.onAccentPill,
                     ),
                 ) { Text("Tailor CV") }
             }
@@ -839,7 +838,7 @@ private fun BreakdownRow(label: String, value: Double) {
                     .fillMaxWidth(value.coerceIn(0.0, 1.0).toFloat())
                     .fillMaxHeight()
                     .background(
-                        com.jobradar.app.ui.theme.SignalLime,
+                        ApplyAllTheme.palette.accentPill,
                         RoundedCornerShape(3.dp),
                     ),
             )
@@ -867,7 +866,7 @@ private fun PlainBreakdownBar(label: String, value: Double) {
                 Modifier
                     .fillMaxWidth(safe.toFloat())
                     .fillMaxHeight()
-                    .background(SignalLime, RoundedCornerShape(3.dp)),
+                    .background(ApplyAllTheme.palette.accentPill, RoundedCornerShape(3.dp)),
             )
         }
     }
@@ -899,7 +898,7 @@ private fun BentoSkillCard(
                     Box(
                         Modifier
                             .background(
-                                if (positive) SignalLime.copy(alpha = 0.22f) else extras.warningBg,
+                                if (positive) ApplyAllTheme.palette.chipSelectedBg else extras.warningBg,
                                 RoundedCornerShape(999.dp),
                             )
                             .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -907,7 +906,7 @@ private fun BentoSkillCard(
                         Text(
                             skill,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (positive) DeepMoss else extras.warning,
+                            color = if (positive) ApplyAllTheme.palette.chipSelectedText else extras.warning,
                         )
                     }
                 }
@@ -970,10 +969,10 @@ private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit)
                     Text(
                         "$displayPercent%",
                         style = MaterialTheme.typography.headlineMedium,
-                        color = DeepMoss,
+                        color = ApplyAllTheme.palette.accentPill,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(fitLabel, style = MaterialTheme.typography.labelLarge, color = DeepMoss)
+                    Text(fitLabel, style = MaterialTheme.typography.labelLarge, color = ApplyAllTheme.palette.accentPill)
                     Text("Tap for details", style = MaterialTheme.typography.labelSmall, color = extras.muted)
                 }
             }

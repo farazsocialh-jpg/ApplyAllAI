@@ -85,10 +85,7 @@ import com.jobradar.app.data.RadarTab
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.data.seniorityLabel
 import com.jobradar.app.ui.theme.ApplyAllTheme
-import com.jobradar.app.ui.theme.DeepMoss
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.MatteInk
-import com.jobradar.app.ui.theme.SignalLime
 import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
@@ -303,13 +300,13 @@ fun RadarFeedScreen(
                                     .align(Alignment.TopEnd)
                                     .size(16.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(SignalLime),
+                                    .background(ApplyAllTheme.palette.accentPill),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     activeFilters.toString(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MatteInk,
+                                    color = ApplyAllTheme.palette.onAccentPill,
                                 )
                             }
                         }
@@ -334,8 +331,8 @@ fun RadarFeedScreen(
                     },
                     modifier = Modifier.padding(start = 8.dp),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = SignalLime,
-                        contentColor = MatteInk,
+                        containerColor = ApplyAllTheme.palette.accentPill,
+                        contentColor = ApplyAllTheme.palette.onAccentPill,
                     ),
                 ) { Text("Add") }
             }
@@ -440,10 +437,14 @@ fun RadarFeedScreen(
 
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) {
             when {
-                visibleFeed.isEmpty() -> EmptyFeed(
-                    message = if (state.profile == null) "Confirm your Master Profile first."
-                    else "No listings match this persona and filter.",
-                )
+                visibleFeed.isEmpty() -> if (state.startup.isBootstrapping || state.discoveryInFlight) {
+                    EmptyFeed(message = "Loading jobs…")
+                } else {
+                    EmptyFeed(
+                        message = if (state.profile == null) "Confirm your Master Profile first."
+                        else "No listings match this persona and filter.",
+                    )
+                }
 
                 state.mode == FeedMode.COMPACT_LIST -> {
                     LaunchedEffect(listState, visibleFeed.size, state.hasMoreJobs) {

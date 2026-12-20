@@ -17,7 +17,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jobradar.app.ui.theme.MonoTextStyle
-import com.jobradar.app.ui.theme.SignalLime
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.core.audit.AuditPillar
 import com.jobradar.core.audit.PillarScore
 import kotlin.math.cos
@@ -46,6 +46,7 @@ fun AuditRadarChart(
 ) {
     val resolvedInk = inkColor ?: MaterialTheme.colorScheme.onBackground
     val resolvedGrid = gridColor ?: MaterialTheme.colorScheme.outline
+    val accent = ApplyAllTheme.palette.accentPill
     val measurer = rememberTextMeasurer()
     val labelStyle = MonoTextStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = resolvedInk)
     Canvas(modifier = modifier.fillMaxWidth().height(260.dp)) {
@@ -89,7 +90,7 @@ fun AuditRadarChart(
             if (index == 0) polygon.moveTo(p.x, p.y) else polygon.lineTo(p.x, p.y)
         }
         polygon.close()
-        drawPath(polygon, color = SignalLime.copy(alpha = 0.45f))
+        drawPath(polygon, color = accent.copy(alpha = 0.45f))
         drawPath(polygon, color = resolvedInk, style = Stroke(width = 2f))
         scores.forEachIndexed { index, value ->
             drawCircle(resolvedInk, radius = 3.5f, center = point(index, value))

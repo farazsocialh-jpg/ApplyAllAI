@@ -54,8 +54,7 @@ import com.jobradar.app.OnboardingDraft
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
-import com.jobradar.app.ui.theme.MatteInk
+import com.jobradar.app.ui.theme.ApplyAllTheme
 
 private val stepTitles = listOf("Add your CV", "Quick Review", "Job Preferences")
 
@@ -88,7 +87,7 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
                             .weight(1f)
                             .height(4.dp)
                             .background(
-                                if (i <= visualStep) SignalLime else MaterialTheme.colorScheme.surfaceVariant,
+                                if (i <= visualStep) ApplyAllTheme.palette.accentPill else MaterialTheme.colorScheme.surfaceVariant,
                                 RoundedCornerShape(999.dp),
                             ),
                     )
@@ -121,7 +120,7 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
                 Button(
                     onClick = { vm.enterRadar() },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
                 ) { Text("Start Finding Jobs") }
             }
         }
@@ -141,6 +140,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
     val context = androidx.compose.ui.platform.LocalContext.current
     var showPaste by remember { mutableStateOf(false) }
     val extras = LocalRadarColors.current
+    val borderColor = ApplyAllTheme.palette.border
 
     StepTitle("Add your CV", "We'll auto-fill your profile in seconds.")
 
@@ -158,9 +158,9 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
                 val stroke = 1.5.dp.toPx()
                 val corner = 16.dp.toPx()
                 val path = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), CornerRadius(corner))) }
-                drawPath(path, color = Color(0xFFE2E2E7), style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
+                drawPath(path, color = borderColor, style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
             }
-            .background(Color.White, RoundedCornerShape(16.dp))
+            .background(ApplyAllTheme.palette.surfaceCard, RoundedCornerShape(16.dp))
             .padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -188,7 +188,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
         }
         Button(
             onClick = { launcher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown")) },
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
             shape = RoundedCornerShape(999.dp),
         ) { Text(if (draft.selectedFileName != null) "Replace CV file" else "Upload PDF or Word CV") }
     }
@@ -222,7 +222,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
         Button(
             onClick = { vm.goToStep(4) },
             modifier = Modifier.fillMaxWidth(),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
         ) { Text("Continue") }
     }
 
@@ -255,7 +255,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
         ) { Text("Parse text") }
     }
 
@@ -410,7 +410,7 @@ private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
             vm.goToStep(7)
         },
         modifier = Modifier.fillMaxWidth(),
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = SignalLime, contentColor = MatteInk),
+        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
     ) { Text("Continue") }
 }
 

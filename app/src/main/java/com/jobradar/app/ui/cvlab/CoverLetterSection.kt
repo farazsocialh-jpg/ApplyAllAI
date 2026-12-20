@@ -32,8 +32,7 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.PdfExport
 import com.jobradar.app.ui.theme.LocalRadarColors
-import com.jobradar.app.ui.theme.SignalLime
-import com.jobradar.app.ui.theme.MatteInk
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.core.tailor.CoverLetterWriter
 import com.jobradar.core.tailor.CoverTone
 import com.jobradar.core.tailor.TailorTarget
@@ -127,8 +126,8 @@ fun CoverLetterSection(state: RadarUiState, vm: RadarViewModel) {
                 onClick = { clipboard.setText(AnnotatedString(body)) },
                 enabled = body.isNotBlank(),
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                    containerColor = SignalLime,
-                    contentColor = MatteInk,
+                    containerColor = ApplyAllTheme.palette.accentPill,
+                    contentColor = ApplyAllTheme.palette.onAccentPill,
                 ),
             ) { Text("Copy") }
             OutlinedButton(
