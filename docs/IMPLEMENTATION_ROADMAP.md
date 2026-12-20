@@ -45,22 +45,18 @@ report and a stop for approval.
   `core` (Kotlin) and Pydantic (backend).
 - Add fields the audit showed missing: sponsorship state + evidence, remote
   scope, salary currency, source/verification timestamps, data provenance.
-- Decide the single ranking/eligibility authority. Proposal to evaluate:
-  **backend computes facts and evidence; the client renders and may re-order
-  only within a declared band**. If the team prefers local ranking, the backend
-  must stop emitting a competing score. This decision belongs to Phase 1, not
-  now.
-- Migration plan: Room v7 → v8 (additive columns only, no destructive migration),
-  Postgres additive columns, API versioning (`/api/v1` stays backward compatible).
-- Contract tests: extend `backend/tests/test_openapi_android_contract.py` and
-  add Kotlin codec tests for the new fields.
+- Single ranking/eligibility authority: the ingestion scripts record
+  eligibility, sponsorship and remote scope; the device scores fit and owns the
+  display order. There is no server score.
+- Migration plan: Room additive columns only, no destructive migration.
+- Tests: Kotlin codec tests for the new fields.
 - Refuse any change that writes a positive eligibility value for unknown data.
 
 ### Phase 2 — Eligibility, remote scope, sponsorship
 - Implement the three eligibility states and evidence lists in `core` and reuse
   them from `RadarRanker`; remove the defaulted boolean.
-- Wire or delete `backend/app/services/search.py`: if kept, make it the backend
-  authority and return its decision + evidence in the search payload.
+- Delete `backend/app/services/search.py` (done: the backend was removed on
+  2026-12-20).
 - Model `WORLDWIDE / REGION / COUNTRY / UNCLEAR`; expand regions by explicit
   country sets in one shared data file (no assumption that EMEA includes every
   country).
@@ -160,8 +156,7 @@ report and a stop for approval.
   (display). Do not add them twice.
 - Phase 6 depends on the sync contract; if Phase 1 changes the outbox payload,
   Phase 6 must test the new shape.
-- Phase 7's Postgres RLS verification needs a real database; plan for a
-  `DATABASE_URL` in the project secrets before that phase.
+- Phase 7's server deployment work no longer applies: the backend is removed.
 
 ## 5. Explicit non-goals for this roadmap
 
@@ -256,12 +251,9 @@ Idempotent replay dedupes acked ids; observable sync states added.
 
 ### Phase 7 — complete
 
-Login throttling/lockout added (5 failures / 15 min) in AuthStore and
-PostgresAuthStore, surfaced as HTTP 429. Google verification prefers offline
-JWKS (RS256) with tokeninfo fallback. Android tokens moved to Keystore-backed
-encrypted storage (AuthTokenCrypto) with legacy plaintext migration. Production
-deployment notes, RLS verification instructions and scan results recorded in
-`docs/PRODUCTION_DEPLOYMENT.md`.
+Sign-in, login throttling, JWT handling and the Postgres auth store were
+removed with the backend on 2026-12-20. The app has no account, token or server
+deployment. Local data stays protected by SQLCipher and the Keystore.
 
 ### Phase 8 — complete
 

@@ -27,8 +27,6 @@ section 6.
 | Android debug build | `./gradlew :app:assembleDebug` | BUILD SUCCESSFUL |
 | Android compile | `./gradlew :app:compileDebugKotlin` | BUILD SUCCESSFUL |
 
-Skipped tests: `test_postgres_rls_isolation.py` and `test_db_rls.py` (need
-`DATABASE_URL`).
 
 ## 3. Scenarios covered by automated tests
 
@@ -50,49 +48,40 @@ Skipped tests: `test_postgres_rls_isolation.py` and `test_db_rls.py` (need
 - [x] Android lint green.
 - [x] Android debug APK builds.
 - [x] Single-worker deployment documented.
-- [x] Secrets list documented (`JWT_SECRET`, `DATABASE_URL`, `API_AUTH_TOKEN`,
-  `GOOGLE_CLIENT_ID`, `UK_SPONSOR_REGISTER_PATH`).
-- [ ] Postgres RLS integration tests against a real database.
+- [x] No server secrets are needed. The only optional secret is `HF_TOKEN` for
+  Hugging Face publishing in GitHub Actions.
 - [ ] Container image scan (Trivy/Syft) — not run.
 - [ ] Release R8 build (minification) — not run.
 - [ ] Instrumented/UI tests on a device — not run.
 - [ ] Screenshots and accessibility review — not done.
 
-## 5. Deployment steps
+## 5. Release steps
 
-1. Set environment variables in the host: `APP_ENV=production`, `JWT_SECRET`,
-   `DATABASE_URL`, optional `API_AUTH_TOKEN`, `GOOGLE_CLIENT_ID`,
-   `UK_SPONSOR_REGISTER_PATH`.
-2. Run database migrations (Postgres) and verify RLS policies.
-3. Start the backend with a single worker:
-   `uvicorn backend.app.main:app --workers 1`.
-4. Build the Android release APK/AAB with the production API base URL.
-5. Smoke-test login, feed search, job deep dive and CV Lab.
+1. Build `./gradlew :app:assembleDebug` (or `:app:bundleRelease` for a store
+   build). The app has no server to deploy.
+2. Run `python3 -m py_compile scripts/*.py` before you change ingestion scripts.
+3. Let the scheduled GitHub Actions workflows publish to the Hugging Face
+   dataset `Ferax12/applyallai-jobs`. Set `HF_TOKEN` in the repository secrets.
+4. Smoke-test the feed, job deep dive and CV Lab on a device.
 
 ## 6. Rollback steps
 
-1. Stop the new backend process.
-2. Restore the previous backend image or checkout.
-3. Restart with the previous `DATABASE_URL` (data is backward compatible:
-   additive columns only).
-4. Reinstall the previous Android APK if needed; Keystore-bound tokens from the
-   new build will not carry over, so users sign in again.
+1. Reinstall the previous APK/AAB. Local data stays on the device.
+2. If an ingestion change is bad, re-run `03-sync-jobs.yml` from the previous
+   commit. The dataset keeps the last good shards until the next publish.
 
 ## 7. Known limitations
 
-- Postgres RLS tests need a reachable `DATABASE_URL`; not run here.
 - No emulator or device: instrumented and UI tests, release R8 build, real ML
   Kit OCR, PDF/DOCX rendering and visual checks not run.
 - Room migrations tested only under Robolectric with framework SQLite, not
   SQLCipher on device.
 - No UK sponsor register configured, so `sponsor_licence` stays `UNKNOWN`.
-- In-memory state (rate limiter, idempotency, profile ETag, login throttle) is
-  per process when `REDIS_URL` is unset; single worker required in that case.
 - CV parsing limits: DOCX pages depend on breaks; tables are flattened; OCR
   needs a device.
 - Preferred countries field not modelled in job preferences.
-- Feed filters for remote scope, seniority and date are applied on the client
-  over fetched listings; they are not pushed to the backend.
+- Feed filters for remote scope, seniority and date are applied on the device
+  over fetched listings.
 
 ## 8. Phase 10 hardening run (2026-12-15)
 

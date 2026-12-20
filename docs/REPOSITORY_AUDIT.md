@@ -41,40 +41,30 @@ flowchart TB
         VM["RadarViewModel + SplitViewModels"]
         RANK["RadarRanker<br/>(core MatchScorer, TrustEngine, MinHash)"]
         CVP["CV pipeline<br/>LayoutCvExtractor -> GoldStandardCvParser<br/>(PDFBox, ML Kit OCR)"]
-        DB[("Room + SQLCipher<br/>radar.db v7")]
-        OB["Outbox + OutboxSyncWorker<br/>(WorkManager)"]
-        NET["DiscoveryClient / RemoteRadarClient / AuthClient<br/>(HttpURLConnection)"]
+        DB[("Room + SQLCipher<br/>radar.db")]
+        OB["Outbox (local, WorkManager)"]
+        NET["DiscoveryClient"]
         SEED["Seed packs (assets/*.json.gz)"]
         PUB["Public feeds<br/>Remotive / Arbeitnow"]
     end
 
-    subgraph Backend["FastAPI backend (optional)"]
-        API["main.py + api_v24.py"]
-        SEARCH["job_search.py -> ranking.py<br/>BM25 + hashed embeddings + RRF"]
-        DISC["discovery.py<br/>Greenhouse / Lever / Ashby /<br/>SmartRecruiters / Workable"]
-        ENG["engines/<br/>ATS, boards (JobSpy), public feeds,<br/>schema.org crawler, optional paid API"]
-        IDX[("job_index<br/>Postgres FTS or DuckDB")]
-        TENANT[("tenant store<br/>users, feed, outbox receipts, prefs")]
-        HF[("Hugging Face Parquet<br/>job catalog")]
+    subgraph Ops["GitHub Actions (no server)"]
+        FETCH["fetch_sources.py / harvest<br/>free public sources + ATS boards"]
+        HF[("Hugging Face dataset<br/>Ferax12/applyallai-jobs<br/>Parquet shards")]
     end
 
     UI --> VM --> RANK
     VM --> CVP --> DB
-    VM --> NET
-    NET -->|/api/v1/jobs/search, /radar/feed,<br/>/discovery/scan, /sync/outbox| API
-    API --> SEARCH --> IDX
-    API --> DISC --> ENG
-    SEARCH --> HF
-    API --> TENANT
-    VM --> OB --> NET
+    NET --> HF
+    NET --> PUB
+    VM --> OB --> DB
     VM --> SEED
-    NET -.->|fallback when backend unreachable| PUB
+    FETCH --> HF
 ```
-
 Module boundaries: `core/` is pure Kotlin (no Android). `app/` holds Android code.
-`backend/` is a separate FastAPI service; the app works without it (seed packs and
-public feeds). The repository is a Gradle multi-project build (`:app`, `:core`)
-plus a Python service. There is only one Gradle module for Android UI and data;
+The app has no server. It reads the Hugging Face shards and free public feeds,
+and falls back to seed packs when offline. The repository is a Gradle
+multi-project build (`:app`, `:core`) plus Python ingestion scripts. There is only one Gradle module for Android UI and data;
 the README's "three parts" describes directories, not Gradle modules.
 
 ## 3. User journey map (as implemented)
@@ -347,18 +337,15 @@ places. (Verified)**
 ## 6. Security, privacy, scaling and reliability notes
 
 Verified:
-- Password hashing: Argon2 when importable, PBKDF2-SHA256 (210k) otherwise
-  (`auth.py:25-50`). Access JWT TTL 15 min, refresh TTL 7 days, refresh rotation
-  revokes the old `jti` (`auth.py:150-165`, `215-240`) — good.
-- `JWT_SECRET` is mandatory in production (`auth.py:14-19`).
+- Sign-in, password hashing and JWT handling were removed with the backend on
+  2026-12-20. The app has no account or token.
 - Uploads are size/type checked, sanitised, and URL fetching has an SSRF guard
   (`main.py:73`, `_read_upload_sync`, `assert_public_url`).
 - `allowBackup=false`; release builds require HTTPS
   (`CvImportClient.isAllowedUrl`); debug cleartext is limited to `10.0.2.2` and
   `localhost`.
 - Logging uses `safe_log_fields` and never logs CV text (`main.py:1-10`).
-- Postgres schema has tenant tables and forced RLS (the RLS test suite is
-  present; see skipped integration tests below).
+- PostgreSQL and its tenant/RLS schema were removed with the backend.
 
 Risks:
 - **P1-6** plaintext tokens on the device.
@@ -393,7 +380,7 @@ No application source was changed.
 | --- | --- | --- |
 | Core + app unit tests | `./gradlew :core:test :app:testDebugUnitTest --no-daemon` | **BUILD SUCCESSFUL** (3m29s). `:core` 124 tests, `:app` 56 tests, 0 failures, 0 errors, 0 skipped (JUnit XML totals). |
 | Debug build + lint | `./gradlew :app:assembleDebug :app:lintDebug --no-daemon` | **BUILD SUCCESSFUL** (2m52s). APK at `app/build/outputs/apk/debug/app-debug.apk`. Lint: 0 errors, 67 warnings. |
-| Backend tests | `.venv/bin/python -m pytest backend/tests -o addopts="" -q -rs` | **189 passed, 2 skipped** in 17.24s. Skips: both in `test_postgres_rls_isolation.py` (need `DATABASE_URL`). |
+| Backend tests | removed with the backend | n/a |
 | Release build | not run | R8 release build requires `assembleRelease`; deferred to Phase 9 per plan. |
 | Android instrumented/UI tests | not run | No emulator in this environment; Roborazzi runs as local unit tests (no goldens committed). |
 | Backend Docker/SBOM/Trivy | not run | Requires Docker; CI defines them. |
@@ -435,7 +422,6 @@ Suspected (need a test or external check before Phase 5/7 decisions):
 - board-scraper ToS compliance (P1-7 second half);
 - OCR quality on real multi-column/scanned CVs (the parser tests use synthetic
   text; no real-world CV corpus in the repository);
-- Postgres RLS behaviour (integration tests skipped without `DATABASE_URL`);
 - rate-limit fairness behind a shared NAT (P2-10);
 - dependency CVE status (no scan run here).
 

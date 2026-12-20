@@ -384,7 +384,7 @@ class RadarFeedViewModel(
             o.refreshFeedPublic(
                 it.copy(
                     liveListings = merged,
-                    message = "Saved link locally (backend offline for full scrape)",
+                    message = "Saved link locally. Full page scrape is not available.",
                 ),
             )
         }

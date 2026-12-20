@@ -23,11 +23,11 @@ It is the Phase 0 deliverable required before any Phase 1 work.
 
 ## 1. Repository shape
 
-Top-level modules: `core/` (pure Kotlin domain), `app/` (Android),
-`backend/` (FastAPI), plus docs, scripts, data, workflows.
+Top-level modules: `core/` (pure Kotlin domain), `app/` (Android), plus docs,
+scripts, data and workflows. The FastAPI `backend/` module was removed on
+2026-12-20.
 
 - Android Gradle modules: `:app`, `:core`.
-- Backend tests: `backend/tests/` (48 modules).
 - Core tests: `core/src/test/` (24 files).
 - App tests: `app/src/test/` (19 files).
 
@@ -337,8 +337,7 @@ Remaining strategic defects:
   Phase 5 (UI).
 - Phase 2 (eligibility) consumed by Phase 5 (badges/explanations).
 - Phase 4 (ATS) consumes Phase 3 evidence model.
-- Database migrations: additive only (Room v9+ if needed); backend additive
-  columns.
+- Database migrations: additive only (Room v9+ if needed).
 
 ---
 

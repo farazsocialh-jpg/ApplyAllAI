@@ -68,10 +68,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.CompanyAggregator
-import com.jobradar.app.data.PhaseIntelligenceClient
-import com.jobradar.app.data.PhaseOutcome
-import com.jobradar.app.data.PhaseRemoteResult
-import com.jobradar.app.data.PhaseSponsorshipResult
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
@@ -108,8 +104,6 @@ fun JobDeepDiveScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var paused by remember { mutableStateOf(false) }
     var trustExpanded by remember { mutableStateOf(false) }
-    var phaseSponsorship by remember { mutableStateOf<PhaseSponsorshipResult?>(null) }
-    var phaseRemote by remember { mutableStateOf<PhaseRemoteResult?>(null) }
 
     BackHandler { vm.closeJob() }
 
@@ -144,19 +138,6 @@ fun JobDeepDiveScreen(
             }.onFailure {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
             }
-        }
-    }
-
-    LaunchedEffect(listing.id, listing.title, listing.description) {
-        val prefs = context.getSharedPreferences("radar", android.content.Context.MODE_PRIVATE)
-        val allowHttp = true
-        when (val r = PhaseIntelligenceClient.sponsorship(prefs, listing.title, listing.description, allowHttp)) {
-            is PhaseOutcome.Ok -> phaseSponsorship = r.value
-            is PhaseOutcome.Error -> Unit
-        }
-        when (val r = PhaseIntelligenceClient.remote(prefs, listing.description, listing.workMode, allowHttp)) {
-            is PhaseOutcome.Ok -> phaseRemote = r.value
-            is PhaseOutcome.Error -> Unit
         }
     }
 
@@ -336,20 +317,6 @@ fun JobDeepDiveScreen(
                         eligibilityReasonLabels(listing.eligibilityBlockers).forEach { line ->
                             Text("! $line", style = MaterialTheme.typography.bodySmall, color = extras.danger)
                         }
-                    }
-                    phaseSponsorship?.let { ps ->
-                        Text(
-                            "Phase sponsorship: ${ps.state}" + if (ps.evidence.isNotEmpty()) " · ${ps.evidence.first()}" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    phaseRemote?.let { pr ->
-                        Text(
-                            "Phase remote: ${pr.arrangement ?: "unknown"}" + if (pr.worldwide) " · worldwide" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                     Text(
                         "Remote scope: ${listing.remoteScope.name.lowercase().replaceFirstChar { it.uppercase() }}" +

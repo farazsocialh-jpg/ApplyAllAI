@@ -374,8 +374,8 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
             ) { Text("Share") }
         }
         Text(
-            "Typst compiles on the server with an internal ATS parse check when you are signed in. " +
-                "The Android render is the offline fallback. The export message shows which pipeline ran.",
+            "PDFs are rendered on the device with an internal ATS parse check. " +
+                "The export message shows which pipeline ran.",
             style = MaterialTheme.typography.labelSmall,
             color = extras.muted,
         )
@@ -477,8 +477,7 @@ private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
         OutlinedButton(onClick = vm::shareCvLab, modifier = Modifier.weight(1f)) { Text("Share") }
     }
     Text(
-        "Typst compiles on the server with an internal ATS parse check when you are signed in. " +
-            "The Android render is the offline fallback.",
+        "PDFs are rendered on the device with an internal ATS parse check.",
         style = MaterialTheme.typography.labelSmall,
         color = extras.muted,
     )

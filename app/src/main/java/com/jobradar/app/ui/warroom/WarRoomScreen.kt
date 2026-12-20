@@ -427,9 +427,6 @@ private fun ApplicationDetailSheet(
     }
     var contactCatchAll by remember(app.applicationId) { mutableStateOf(false) }
     var contactSource by remember(app.applicationId) { mutableStateOf("") }
-    var researchDomain by remember(app.applicationId) { mutableStateOf("") }
-    var researchName by remember(app.applicationId) { mutableStateOf("") }
-    var researchRole by remember(app.applicationId) { mutableStateOf("") }
 
     LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Application Detail", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall) }
@@ -528,43 +525,6 @@ private fun ApplicationDetailSheet(
             visibleContacts.forEach { contact ->
                 ContactRow(contact)
             }
-
-            Text(
-                "Reveal Hiring Team",
-                style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            OutlinedTextField(
-                value = researchDomain,
-                onValueChange = { researchDomain = it },
-                label = { Text("Company domain (e.g. acme.com)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = researchName,
-                onValueChange = { researchName = it },
-                label = { Text("Contact name (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = researchRole,
-                onValueChange = { researchRole = it },
-                label = { Text("Contact role (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Button(
-                onClick = {
-                    vm.revealHiringTeam(app.applicationId, researchDomain, researchName, researchRole)
-                },
-                enabled = researchDomain.isNotBlank(),
-            ) { Text("Reveal Hiring Team") }
-            Text(
-                "Hiring-team research needs an online service and is not available on-device. Add a contact manually below.",
-                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-            )
 
             Text(
                 "Add Contact",
