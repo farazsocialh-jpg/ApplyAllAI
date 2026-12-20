@@ -42,6 +42,9 @@ data class JobFilterState(
     val maxSalary: Int = 300_000,
     val hideWithoutSalary: Boolean = false,
     val location: String = "",
+    val selectedCountries: List<String> = emptyList(),
+    val selectedCities: List<String> = emptyList(),
+    val includeGlobalRemote: Boolean = false,
     val excludeAgencies: Boolean = false,
 ) {
     val activeFilterCount: Int
@@ -60,6 +63,9 @@ data class JobFilterState(
             minSalary > 0 || maxSalary < 300_000,
             hideWithoutSalary,
             location.isNotBlank(),
+            selectedCountries.isNotEmpty(),
+            selectedCities.isNotEmpty(),
+            includeGlobalRemote,
             excludeAgencies,
         ).count { it }
 
@@ -164,7 +170,18 @@ fun filterJobs(
             filter.seniorities.isNotEmpty() &&
             seniorityLabel(listing.title) !in filter.seniorities
         ) return@filter false
-        if (filter.location.isNotBlank()) {
+        val hasCanonicalLocation =
+            filter.selectedCountries.isNotEmpty() || filter.selectedCities.isNotEmpty() || filter.includeGlobalRemote
+        if (hasCanonicalLocation) {
+            val listingSelection = com.jobradar.app.data.DiscoveryClient.matchRawLocation(listing.location)
+            val countryMatch = filter.selectedCountries.isEmpty() ||
+                listingSelection.selectedCountries.any { it in filter.selectedCountries }
+            val cityMatch = filter.selectedCities.isEmpty() ||
+                listingSelection.selectedCities.any { it in filter.selectedCities }
+            val remoteMatch = filter.includeGlobalRemote &&
+                (listing.remote || listing.workMode.trim().equals("remote", ignoreCase = true))
+            if (!((countryMatch && cityMatch) || remoteMatch)) return@filter false
+        } else if (filter.location.isNotBlank()) {
             val needle = filter.location.trim().lowercase()
             val hay = "${listing.location} ${listing.employer}".lowercase()
             if (!hay.contains(needle)) return@filter false

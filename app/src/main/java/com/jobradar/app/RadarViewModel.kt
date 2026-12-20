@@ -1045,6 +1045,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 certifications = cv.certifications.joinToString(", "),
                 projects = cv.projects.joinToString(", "),
             ),
+            location = cv.location.ifBlank { draft.location },
+            selectedCountries = if (draft.selectedCountries.isEmpty()) {
+                com.jobradar.app.data.DiscoveryClient.matchRawLocation(cv.location.ifBlank { draft.location }).selectedCountries
+            } else draft.selectedCountries,
+            selectedCities = if (draft.selectedCities.isEmpty()) {
+                com.jobradar.app.data.DiscoveryClient.matchRawLocation(cv.location.ifBlank { draft.location }).selectedCities
+            } else draft.selectedCities,
+            includeGlobalRemote = draft.includeGlobalRemote ||
+                com.jobradar.app.data.DiscoveryClient.matchRawLocation(cv.location.ifBlank { draft.location }).includeGlobalRemote,
         )
     }
 
@@ -1191,6 +1200,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val confirmedSkills = (draft.review.skills + "," + draft.review.extraSkills)
             .split(",").map { it.trim().lowercase() }.filter { it.isNotBlank() }
         val demand = confirmedSkills.distinct().take(25)
+        val locMatch = com.jobradar.app.data.DiscoveryClient.matchRawLocation(
+            draft.location.ifBlank { draft.review.location },
+        )
         return Persona(
             id = "p-draft",
             name = titles.firstOrNull() ?: "My persona",
@@ -1202,6 +1214,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             salaryFloor = draft.salaryFloor.toIntOrNull(),
             demandSkills = demand,
             exclusions = draft.exclusions.split(",").map { it.trim() }.filter { it.isNotBlank() },
+            selectedCountries = draft.selectedCountries.ifEmpty { locMatch.selectedCountries },
+            selectedCities = draft.selectedCities.ifEmpty { locMatch.selectedCities },
+            includeGlobalRemote = draft.includeGlobalRemote || locMatch.includeGlobalRemote,
         )
     }
 
@@ -1451,10 +1466,15 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 ?: ""
             val inferredCity = cur.selectedCity.takeIf { it.isNotBlank() }
                 ?: inferCityName(loc)
+            val persona = cur.profile?.persona ?: cur.activePersona
+            val matched = com.jobradar.app.data.DiscoveryClient.matchRawLocation(loc)
             cur.copy(
                 stage = Stage.RADAR,
                 selectedCountry = inferredCountry,
                 selectedCity = inferredCity,
+                selectedCountries = cur.selectedCountries.ifEmpty { persona.selectedCountries.ifEmpty { matched.selectedCountries } },
+                selectedCities = cur.selectedCities.ifEmpty { persona.selectedCities.ifEmpty { matched.selectedCities } },
+                includeGlobalRemote = cur.includeGlobalRemote || persona.includeGlobalRemote || matched.includeGlobalRemote,
                 discoveryInFlight = true,
                 onboarding = cur.onboarding.copy(step = 0),
                 startup = StartupGateState(

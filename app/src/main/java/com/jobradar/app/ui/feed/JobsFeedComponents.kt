@@ -402,12 +402,17 @@ fun AllFiltersBottomSheet(
             }
             Text("Work mode", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("remote" to "Remote", "hybrid" to "Hybrid", "onsite" to "Onsite").forEach { (value, label) ->
+                listOf("All", "Remote", "Hybrid", "Onsite").forEach { label ->
+                    val modeKey = when (label) {
+                        "All" -> "all"
+                        "Onsite" -> "onsite"
+                        else -> label.lowercase()
+                    }
                     FilterPill(
                         label = label,
-                        selected = value in draft.workModes,
+                        selected = if (label == "All") draft.workModes.isEmpty() else modeKey in draft.workModes,
                         onClick = {
-                            val next = if (value in draft.workModes) draft.workModes - value else draft.workModes + value
+                            val next = com.jobradar.app.data.toggleWorkMode(draft.workModes, modeKey)
                             onChange(draft.copy(workModes = next))
                         },
                     )
@@ -468,28 +473,78 @@ fun AllFiltersBottomSheet(
                 onCheckedChange = { onChange(draft.copy(hideWithoutSalary = it)) },
             )
             Text("Location", style = MaterialTheme.typography.titleSmall)
+            var locationQuery by remember(draft.location) { mutableStateOf("") }
             OutlinedTextField(
-                value = draft.location,
-                onValueChange = { onChange(draft.copy(location = it)) },
+                value = locationQuery,
+                onValueChange = { locationQuery = it },
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("City or country") },
+                placeholder = { Text("Type a city or country") },
                 singleLine = true,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Remote", "Worldwide").forEach { label ->
-                    FilterPill(
-                        label = label,
-                        selected = draft.location.equals(label, ignoreCase = true),
-                        onClick = {
-                            onChange(
-                                draft.copy(
-                                    location = if (draft.location.equals(label, ignoreCase = true)) "" else label,
-                                    remoteOnly = label == "Remote" && !draft.remoteOnly,
-                                ),
-                            )
-                        },
-                    )
+            if (locationQuery.trim().isNotEmpty()) {
+                val suggestions = com.jobradar.app.data.DiscoveryClient.searchLocations(locationQuery)
+                Column(Modifier.fillMaxWidth()) {
+                    suggestions.forEach { suggestion ->
+                        TextButton(
+                            onClick = {
+                                val (countries, cities) = if (suggestion.type == "city") {
+                                    com.jobradar.app.data.addLocationCity(
+                                        draft.selectedCountries,
+                                        draft.selectedCities,
+                                        suggestion.name,
+                                        suggestion.countryCode,
+                                    )
+                                } else {
+                                    val nextCountries = (draft.selectedCountries + suggestion.code).distinct()
+                                    nextCountries to draft.selectedCities
+                                }
+                                val display = (cities + countries).joinToString(", ")
+                                onChange(
+                                    draft.copy(
+                                        selectedCountries = countries,
+                                        selectedCities = cities,
+                                        location = display,
+                                    ),
+                                )
+                                locationQuery = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("${suggestion.name} (${suggestion.countryName})")
+                        }
+                    }
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                draft.selectedCities.forEach { city ->
+                    Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp), color = ApplyAllTheme.palette.chipSelectedBg) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(city, modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelSmall)
+                            TextButton(onClick = {
+                                val nextCities = draft.selectedCities - city
+                                onChange(draft.copy(selectedCities = nextCities, location = (nextCities + draft.selectedCountries).joinToString(", ")))
+                            }) { Text("×") }
+                        }
+                    }
+                }
+                draft.selectedCountries.forEach { code ->
+                    val (nextCountries, nextCities) = com.jobradar.app.data.removeLocationCountry(draft.selectedCountries, draft.selectedCities, code)
+                    Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp), color = ApplyAllTheme.palette.chipUnselectedBg) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(code, modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelSmall)
+                            TextButton(onClick = {
+                                onChange(draft.copy(selectedCountries = nextCountries, selectedCities = nextCities, location = (nextCities + nextCountries).joinToString(", ")))
+                            }) { Text("×") }
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Also include global remote roles", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = draft.includeGlobalRemote,
+                    onCheckedChange = { checked -> onChange(draft.copy(includeGlobalRemote = checked)) },
+                )
             }
             ToggleRow(
                 title = "Direct Apply",
