@@ -6,11 +6,11 @@
       StartupLoadingScreen without a colour flash.
     -->
     <style name="Theme.JobRadar" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0D1117</item>
+        <item name="android:windowBackground">@color/splash_bg</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowSplashScreenBackground">#0D1117</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_bg</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#0D1117</item>
     </style>

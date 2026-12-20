@@ -9,11 +9,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import com.jobradar.app.ui.RadarApp
+import com.jobradar.app.ui.splash.SplashScreen
 
 class MainActivity : ComponentActivity() {
 
@@ -53,7 +60,22 @@ class MainActivity : ComponentActivity() {
                     )
                 },
             )
-            RadarApp(radarViewModel)
+            var showSplash by rememberSaveable { mutableStateOf(true) }
+
+            Crossfade(
+                targetState = showSplash,
+                animationSpec = tween(durationMillis = 350),
+                label = "splash_transition",
+            ) { isSplash ->
+                if (isSplash) {
+                    SplashScreen(
+                        onFinished = { showSplash = false },
+                        muteAudio = false,
+                    )
+                } else {
+                    RadarApp(radarViewModel)
+                }
+            }
         }
     }
 

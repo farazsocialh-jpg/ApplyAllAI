@@ -2,4 +2,6 @@
 <resources>
     <!-- Sky Blue, used as the notification accent tint. -->
     <color name="notification_accent">#58A6FF</color>
+    <!-- Video splash background (must match splash_animation_android_9x16.mp4). -->
+    <color name="splash_bg">#090C13</color>
 </resources>
