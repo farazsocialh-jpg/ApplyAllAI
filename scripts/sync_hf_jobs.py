@@ -656,7 +656,14 @@ def main(argv=None):
     def index_select(path):
         """Select INDEX_COLS from an older partition that may lack the extras."""
         names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [path]).description]
-        parts = list(BASE_INDEX_COLS)
+        parts = []
+        for col in BASE_INDEX_COLS:
+            if col == "posted_at":
+                parts.append("TRY_CAST(posted_at AS DATE) AS posted_at")
+            elif col == "closing_date":
+                parts.append("TRY_CAST(closing_date AS DATE) AS closing_date")
+            else:
+                parts.append(col)
         parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
         parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
         parts.append("COALESCE(remote_scope, 'UNCLEAR') AS remote_scope" if "remote_scope" in names else "'UNCLEAR' AS remote_scope")
@@ -747,8 +754,8 @@ def main(argv=None):
         con.execute(
             """
             DELETE FROM merged_index_dedup
-            WHERE (closing_date IS NOT NULL AND closing_date < CURRENT_DATE)
-               OR (closing_date IS NULL AND posted_at IS NOT NULL AND posted_at < CURRENT_DATE - INTERVAL '30 days')
+            WHERE (TRY_CAST(closing_date AS DATE) IS NOT NULL AND TRY_CAST(closing_date AS DATE) < CURRENT_DATE)
+               OR (TRY_CAST(closing_date AS DATE) IS NULL AND TRY_CAST(posted_at AS DATE) IS NOT NULL AND TRY_CAST(posted_at AS DATE) < CURRENT_DATE - INTERVAL '30 days')
             """
         )
 

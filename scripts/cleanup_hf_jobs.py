@@ -136,18 +136,30 @@ def main(argv=None) -> int:
     print(f"Found {len(index_paths)} index partitions")
 
     con = duckdb.connect()
+    files_set = set(files)
     idx_local = []
     desc_local = []
-    for rel in index_paths:
+
+    def _download_one(rel):
         from huggingface_hub import hf_hub_download
         p = hf_hub_download(repo_id=args.repo, filename=rel, repo_type="dataset", token=token)
-        idx_local.append((rel, p))
         drel = rel.replace("index.parquet", "descriptions.parquet")
-        try:
-            dp = hf_hub_download(repo_id=args.repo, filename=drel, repo_type="dataset", token=token)
-            desc_local.append((drel, dp))
-        except Exception:
-            pass
+        dp = None
+        if drel in files_set:
+            try:
+                dp = hf_hub_download(repo_id=args.repo, filename=drel, repo_type="dataset", token=token)
+            except Exception:
+                dp = None
+        return rel, p, drel, dp
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [executor.submit(_download_one, rel) for rel in index_paths]
+        for future in as_completed(futures):
+            rel, p, drel, dp = future.result()
+            idx_local.append((rel, p))
+            if dp is not None:
+                desc_local.append((drel, dp))
 
     if not idx_local:
         print("No index files downloaded; nothing to do.")
@@ -238,16 +250,20 @@ def main(argv=None) -> int:
     old_category = {str(r[0]): str(r[1] or "general") for r in con.execute(
         "SELECT job_id, category FROM joined WHERE lower(coalesce(category, '')) = 'general'"
     ).fetchall()}
+    category_fixes = []
     for rec in recs:
         job_id = str(rec.get("job_id"))
         new_category = str(rec.get("category", "general"))
-        con.execute(
-            "UPDATE joined SET category = ? WHERE job_id = ?",
-            [new_category, job_id],
-        )
         if old_category.get(job_id, "general") != new_category:
             affected_partitions.add((str(rec.get("country") or ""), "general"))
             affected_partitions.add((str(rec.get("country") or ""), new_category))
+            category_fixes.append((job_id, new_category))
+    if category_fixes:
+        con.execute("CREATE TABLE catfix (job_id VARCHAR, new_category VARCHAR)")
+        con.executemany("INSERT INTO catfix VALUES (?, ?)", category_fixes)
+        con.execute(
+            "UPDATE joined SET category = c.new_category FROM catfix c WHERE joined.job_id = c.job_id"
+        )
 
     pruned_expired = 0
     if args.prune_expired_days and args.prune_expired_days > 0:
