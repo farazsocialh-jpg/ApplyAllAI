@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -49,6 +50,7 @@ import com.jobradar.app.Stage
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.FeedMode
+import com.jobradar.app.ui.components.LogoSplashScreen
 import com.jobradar.app.ui.components.StartupLoadingScreen
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.cvlab.EditMasterProfileSheet
@@ -90,6 +92,7 @@ fun RadarApp(vm: RadarViewModel) {
         var lastBackAt by remember { mutableStateOf(0L) }
         var insideTrackOpen by remember { mutableStateOf(false) }
         var starDrawerOpen by remember { mutableStateOf(false) }
+        var showSplash by rememberSaveable { mutableStateOf(true) }
 
         LaunchedEffect(state.message) {
             val message = state.message ?: return@LaunchedEffect
@@ -156,12 +159,20 @@ fun RadarApp(vm: RadarViewModel) {
         }
         BackHandler(enabled = state.stage == Stage.RADAR) { handlePredictiveBack() }
 
-        // Option 2 startup gate: render the loading screen on frame 1 while
-        // bootstrapping; crossfade out to the main scaffold when it finishes.
+        // Cold-start logo splash, then the existing startup gate.
         Crossfade(
-            targetState = state.startup.isBootstrapping,
-            label = "startup-gate",
-        ) { bootstrapping ->
+            targetState = showSplash,
+            label = "splash-gate",
+        ) { splash ->
+            if (splash) {
+                LogoSplashScreen(onFinished = { showSplash = false })
+            } else {
+                // Option 2 startup gate: render the loading screen on frame 1 while
+                // bootstrapping; crossfade out to the main scaffold when it finishes.
+                Crossfade(
+                    targetState = state.startup.isBootstrapping,
+                    label = "startup-gate",
+                ) { bootstrapping ->
             if (bootstrapping) {
                 StartupLoadingScreen(
                     state = state,
@@ -219,6 +230,8 @@ fun RadarApp(vm: RadarViewModel) {
                         )
                     }
                 }
+            }
+        }
             }
         }
 
