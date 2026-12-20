@@ -20,14 +20,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -55,19 +53,13 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ui.theme.ApplyAllTheme
 
-private val stepTitles = listOf("Add your CV", "Quick Review", "Job Preferences")
-
 @Composable
 fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
     val draft = state.onboarding
     val extras = ApplyAllTheme.extras
     androidx.activity.compose.BackHandler(enabled = draft.step >= 4) { backVisual(vm, draft.step) }
 
-    val visualStep = when (draft.step) {
-        in 0..3 -> 0
-        in 4..6 -> 1
-        else -> 2
-    }
+    val visualStep = if (draft.step < 4) 0 else 1
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Column(
@@ -75,7 +67,7 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                "Step ${visualStep + 1} of 3 · ${stepTitles[visualStep]}",
+                "Step ${visualStep + 1} of 3 · ${if (visualStep == 0) "Upload your CV" else "Job Preferences"}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -105,25 +97,40 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             when (visualStep) {
-                0 -> AddCvStep(state, draft, vm)
-                1 -> QuickReviewStep(draft, vm)
+                0 -> UploadCvStep(state, draft, vm)
                 else -> JobPreferencesStep(draft, vm)
             }
-            Box(Modifier.height(4.dp))
+            Box(Modifier.height(8.dp))
         }
 
-        if (visualStep == 2) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-            ) {
+        // Pinned bottom button
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            if (visualStep == 0 && draft.parseStatus == "done") {
+                Button(
+                    onClick = { vm.goToStep(4) },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApplyAllTheme.palette.accentPill,
+                        contentColor = ApplyAllTheme.palette.onAccentPill,
+                    ),
+                    shape = RoundedCornerShape(999.dp),
+                ) { Text("Looks Good, Continue") }
+            }
+            if (visualStep == 1) {
                 Button(
                     onClick = { vm.enterRadar() },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
-                ) { Text("Start Finding Jobs") }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApplyAllTheme.palette.accentPill,
+                        contentColor = ApplyAllTheme.palette.onAccentPill,
+                    ),
+                    shape = RoundedCornerShape(999.dp),
+                ) { Text("Start Matching Jobs") }
             }
         }
     }
@@ -138,28 +145,32 @@ private fun backVisual(vm: RadarViewModel, step: Int) {
 }
 
 @Composable
-private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarViewModel) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun UploadCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showPaste by remember { mutableStateOf(false) }
     val extras = ApplyAllTheme.extras
     val borderColor = ApplyAllTheme.palette.border
 
-    StepTitle("Add your CV", "We'll auto-fill your profile in seconds.")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Upload your CV", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Text(
+            "We extract your roles and skills to rank matches locally.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 
-    Text(
-        "We read your CV on this device, check the details with a second pass, then build one reviewed profile.",
-        style = MaterialTheme.typography.bodySmall,
-        color = extras.muted,
-    )
-
-    // Dashed white card with upload button
+    // Upload card
     Box(
         Modifier
             .fillMaxWidth()
             .drawBehind {
                 val stroke = 1.5.dp.toPx()
                 val corner = 16.dp.toPx()
-                val path = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), CornerRadius(corner))) }
+                val path = Path().apply {
+                    addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height), androidx.compose.ui.geometry.CornerRadius(corner)))
+                }
                 drawPath(path, color = borderColor, style = Stroke(width = stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
             }
             .background(ApplyAllTheme.palette.surfaceCard, RoundedCornerShape(16.dp))
@@ -190,9 +201,12 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
         }
         Button(
             onClick = { launcher.launch(arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain", "text/markdown")) },
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ApplyAllTheme.palette.accentPill,
+                contentColor = ApplyAllTheme.palette.onAccentPill,
+            ),
             shape = RoundedCornerShape(999.dp),
-        ) { Text(if (draft.selectedFileName != null) "Replace CV file" else "Upload PDF or Word CV") }
+        ) { Text(if (draft.selectedFileName != null || draft.uploadedFileName.isNotBlank()) "Replace" else "Upload PDF or Word CV") }
     }
 
     val fileName = draft.selectedFileName ?: draft.uploadedFileName.takeIf { it.isNotBlank() }
@@ -210,22 +224,73 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
             color = extras.danger,
         )
     }
+
+    // Uploaded filename with green checkmark
     if (!parsing && draft.parseStatus == "done" && fileName != null) {
-        Text("✓ $fileName", style = MaterialTheme.typography.bodyMedium, color = extras.muted)
-        val skillCount = draft.review.skills.split(",").count { it.isNotBlank() }
-        Text(
-            "Found: ${draft.review.fullName.ifBlank { "Profile" }} · " +
-                "${draft.review.experiences.size} role(s) · $skillCount skill(s)",
-            style = MaterialTheme.typography.bodySmall,
-            color = extras.muted,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("✓", color = Color(0xFF238636), fontWeight = FontWeight.Bold)
+            Text(fileName, style = MaterialTheme.typography.bodyMedium, color = extras.muted)
+            TextButton(onClick = { /* replace via upload button above */ }) { Text("Replace") }
+        }
     }
-    if (draft.parseStatus == "done" && draft.step == 3) {
-        Button(
-            onClick = { vm.goToStep(4) },
-            modifier = Modifier.fillMaxWidth(),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
-        ) { Text("Continue") }
+
+    // Inline Quick Check
+    if (!parsing && draft.parseStatus == "done") {
+        val review = draft.review
+        val firstExp = review.experiences.firstOrNull()
+        val roleTitle = firstExp?.title?.ifBlank { review.fullName } ?: review.fullName
+        val company = firstExp?.employer ?: ""
+        val location = firstExp?.let { "" } ?: ""
+        val dates = firstExp?.dateRange ?: ""
+        val subtitle = listOf(company, location, dates).filter { it.isNotBlank() }.joinToString(" · ")
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Quick Check", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFFFFFFFF))
+            // Role card
+            QuickCheckCard(
+                title = roleTitle.ifBlank { "Role" },
+                subtitle = subtitle.ifBlank { "Company · Location · Dates" },
+                onTitleChange = { v ->
+                    vm.updateReview { cur ->
+                        if (cur.experiences.isEmpty()) cur.copy(experiences = listOf(com.jobradar.app.data.ExperienceEntry(title = v)))
+                        else cur.copy(experiences = cur.experiences.toMutableList().also { it[0] = it[0].copy(title = v) })
+                    }
+                },
+            )
+            // Company card
+            QuickCheckCard(
+                title = company.ifBlank { "Company" },
+                subtitle = "Company · Location · Dates",
+                onTitleChange = { v ->
+                    vm.updateReview { cur ->
+                        if (cur.experiences.isEmpty()) cur.copy(experiences = listOf(com.jobradar.app.data.ExperienceEntry(employer = v)))
+                        else cur.copy(experiences = cur.experiences.toMutableList().also { it[0] = it[0].copy(employer = v) })
+                    }
+                },
+            )
+
+            // Top Skills Detected
+            val skills = review.skills.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            var showAllSkills by remember { mutableStateOf(false) }
+            Text("Top Skills Detected", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Color(0xFFFFFFFF))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val visible = if (showAllSkills) skills else skills.take(4)
+                visible.forEach { skill ->
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFF262C36),
+                        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF58A6FF)),
+                    ) {
+                        Text(skill, color = Color(0xFFFFFFFF), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    }
+                }
+                if (skills.size > 4) {
+                    TextButton(onClick = { showAllSkills = !showAllSkills }) {
+                        Text(if (showAllSkills) "Show less" else "+${skills.size - 4} more", color = Color(0xFF58A6FF), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
     }
 
     // or divider
@@ -257,7 +322,10 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = ApplyAllTheme.palette.accentPill,
+                contentColor = ApplyAllTheme.palette.onAccentPill,
+            ),
         ) { Text("Parse text") }
     }
 
@@ -270,165 +338,135 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
-    val review = draft.review
-    val extras = ApplyAllTheme.extras
-    StepTitle("Quick Review", "Check the details we extracted.")
-
-    val feedback = remember(draft.review) { vm.previewCvFeedback() }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+private fun QuickCheckCard(title: String, subtitle: String, onTitleChange: (String) -> Unit) {
+    var editing by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ApplyAllTheme.palette.surfaceCard,
+        border = androidx.compose.foundation.BorderStroke(1.dp, ApplyAllTheme.palette.border),
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("CV Feedback", style = MaterialTheme.typography.titleSmall)
-        Text("CV Score: ${feedback.score}/100", style = MaterialTheme.typography.headlineSmall)
-        if (feedback.improvements.isEmpty()) {
-            Text(
-                "No blocking issues found in this pass.",
-                style = MaterialTheme.typography.bodySmall,
-                color = extras.muted,
-            )
-        } else {
-            feedback.improvements.forEach { improvement ->
-                Text("• $improvement", style = MaterialTheme.typography.bodySmall, color = extras.muted)
-            }
-        }
-    }
-
-    if (draft.ocrPages.isNotEmpty()) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(extras.warningBg, RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text("Some text came from OCR", style = MaterialTheme.typography.titleSmall, color = extras.warning)
-            Text(
-                "Page(s) ${draft.ocrPages.joinToString(", ")}. " +
-                    "${draft.ocrLowConfidenceLines} line(s) are below 70% recognition confidence. " +
-                    "Check the name, employer and date fields below.",
-                style = MaterialTheme.typography.bodySmall,
-                color = extras.muted,
-            )
-        }
-    }
-
-    if (draft.provenance.isNotEmpty()) {
-        var showEvidence by remember(draft.provenance) { mutableStateOf(false) }
-        TextButton(onClick = { showEvidence = !showEvidence }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-            Text(if (showEvidence) "Hide parse evidence" else "Show parse evidence")
-        }
-        if (showEvidence) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                draft.provenance.take(24).forEach { entry ->
-                    val page = entry.page?.let { " · page $it" }.orEmpty()
-                    val section = entry.section.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                    Text(
-                        "${entry.field} · ${entry.pass} · ${entry.origin.name.lowercase()}$page$section",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = extras.muted,
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (editing) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = onTitleChange,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-            }
-        }
-        if (draft.diagnostics.isNotEmpty()) {
-            draft.diagnostics.take(3).forEach { line ->
-                Text(line, style = MaterialTheme.typography.labelSmall, color = extras.muted)
-            }
-        }
-        if (draft.careerDomain.isNotBlank()) {
-            Text(
-                "Career domain: ${draft.careerDomain}",
-                style = MaterialTheme.typography.labelSmall,
-                color = extras.muted,
-            )
-        }
-        val statusCounts = draft.fieldEvidence.groupingBy { it.validationStatus.name }.eachCount()
-        if (statusCounts.isNotEmpty()) {
-            Text(
-                "Field status: " + statusCounts.entries.joinToString(", ") { "${it.key} ${it.value}" },
-                style = MaterialTheme.typography.labelSmall,
-                color = extras.muted,
-            )
-        }
-    }
-
-    OutlinedTextField(
-        value = review.fullName,
-        onValueChange = { value -> vm.updateReview { it.copy(fullName = value) } },
-        label = { Text("Name") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-
-    OutlinedTextField(
-        value = review.skills,
-        onValueChange = { value -> vm.updateReview { it.copy(skills = value) } },
-        label = { Text("Skills (comma separated)") },
-        modifier = Modifier.fillMaxWidth(),
-    )
-
-    if (review.skills.isNotBlank()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            review.skills.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { skill ->
-                FilterChip(selected = true, onClick = {}, label = { Text(skill) })
-            }
-        }
-    }
-
-    // Current role (first experience)
-    val currentRole = review.experiences.firstOrNull()?.title ?: ""
-    OutlinedTextField(
-        value = currentRole,
-        onValueChange = { value ->
-            vm.updateReview { current ->
-                if (current.experiences.isEmpty()) {
-                    current.copy(experiences = listOf(com.jobradar.app.data.ExperienceEntry(title = value)))
                 } else {
-                    current.copy(experiences = current.experiences.toMutableList().also { it[0] = it[0].copy(title = value) })
+                    Text(title, fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF))
                 }
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFD1D9E0))
             }
-        },
-        label = { Text("Current role") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-
-    Text(
-        "Experience: ${review.experiences.size} role(s)",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    Button(
-        onClick = {
-            vm.prepareProfile()
-            vm.confirmProfile()
-            vm.goToStep(7)
-        },
-        modifier = Modifier.fillMaxWidth(),
-        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = ApplyAllTheme.palette.accentPill, contentColor = ApplyAllTheme.palette.onAccentPill),
-    ) { Text("Continue") }
+            TextButton(onClick = { editing = !editing }) { Text("✎", color = Color(0xFF58A6FF)) }
+        }
+    }
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun JobPreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
-    StepTitle("Job Preferences", "Tell us what you're looking for.")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Job Preferences", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+        Text(
+            "Tailor your Matched feed. You can tweak these anytime in Filters.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 
-    OutlinedTextField(
-        value = draft.targetTitles,
-        onValueChange = { value -> vm.updateOnboarding { it.copy(targetTitles = value) } },
-        label = { Text("Target role(s)") },
-        modifier = Modifier.fillMaxWidth(),
-    )
+    // Target Roles chips
+    val parsedTitles = remember(draft.review) {
+        draft.review.experiences.map { it.title }.filter { it.isNotBlank() }.distinct()
+    }
+    val selectedTitles = remember(draft.targetTitles) {
+        draft.targetTitles.split(",").map { it.trim() }.filter { it.isNotBlank() }.toMutableSet()
+    }
+    if (selectedTitles.isEmpty() && parsedTitles.isNotEmpty()) {
+        selectedTitles.addAll(parsedTitles)
+    }
+    Text("Target Roles", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        (selectedTitles + parsedTitles).distinct().forEach { role ->
+            val isSelected = role in selectedTitles
+            FilterChip(
+                selected = isSelected,
+                onClick = {
+                    if (isSelected) selectedTitles.remove(role) else selectedTitles.add(role)
+                    vm.updateOnboarding { it.copy(targetTitles = selectedTitles.joinToString(", ")) }
+                },
+                label = { Text(role) },
+                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    containerColor = ApplyAllTheme.palette.chipUnselectedBg,
+                    labelColor = ApplyAllTheme.palette.chipUnselectedText,
+                    selectedContainerColor = ApplyAllTheme.palette.chipSelectedBg,
+                    selectedLabelColor = ApplyAllTheme.palette.chipSelectedText,
+                ),
+                border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isSelected,
+                    borderColor = ApplyAllTheme.palette.chipUnselectedBorder,
+                    selectedBorderColor = ApplyAllTheme.palette.chipSelectedBorder,
+                    borderWidth = 1.dp,
+                    selectedBorderWidth = 1.5.dp,
+                ),
+            )
+        }
+        // + Add chip
+        var showAdd by remember { mutableStateOf(false) }
+        var newRole by remember { mutableStateOf("") }
+        FilterChip(
+            selected = false,
+            onClick = { showAdd = true },
+            label = { Text("+ Add") },
+        )
+        if (showAdd) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = newRole,
+                    onValueChange = { newRole = it },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = {
+                    if (newRole.isNotBlank()) {
+                        selectedTitles.add(newRole.trim())
+                        vm.updateOnboarding { it.copy(targetTitles = selectedTitles.joinToString(", ")) }
+                        newRole = ""
+                        showAdd = false
+                    }
+                }) { Text("Add") }
+            }
+        }
+    }
 
-    ChipRow("Work mode", listOf("Remote", "Hybrid", "On-site"), selectedValue = draft.workMode) { value ->
-        vm.updateOnboarding { it.copy(workMode = value) }
+    // Work mode
+    Text("Work Mode (Select any)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        listOf("Remote", "Hybrid", "On-site").forEach { mode ->
+            val isSelected = draft.workMode == mode
+            FilterChip(
+                selected = isSelected,
+                onClick = { vm.updateOnboarding { it.copy(workMode = mode) } },
+                label = { Text(mode) },
+                colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                    containerColor = ApplyAllTheme.palette.chipUnselectedBg,
+                    labelColor = ApplyAllTheme.palette.chipUnselectedText,
+                    selectedContainerColor = ApplyAllTheme.palette.chipSelectedBg,
+                    selectedLabelColor = ApplyAllTheme.palette.chipSelectedText,
+                ),
+                border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isSelected,
+                    borderColor = ApplyAllTheme.palette.chipUnselectedBorder,
+                    selectedBorderColor = ApplyAllTheme.palette.chipSelectedBorder,
+                    borderWidth = 1.dp,
+                    selectedBorderWidth = 1.5.dp,
+                ),
+            )
+        }
     }
 
     OutlinedTextField(
@@ -439,6 +477,14 @@ private fun JobPreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
         modifier = Modifier.fillMaxWidth(),
     )
 
+    // Also include global remote roles toggle
+    var globalRemote by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Also include global remote roles", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = globalRemote, onCheckedChange = { globalRemote = it })
+    }
+
+    // Salary
     val isQatar = draft.location.contains("Qatar", ignoreCase = true) ||
         draft.location.contains("Doha", ignoreCase = true)
     val currencyLabel = if (isQatar) "QAR / month" else "${draft.currency} / year"
@@ -450,60 +496,4 @@ private fun JobPreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-@Composable
-private fun StepTitle(title: String, body: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun ChipRow(
-    label: String,
-    options: List<String>,
-    multi: Boolean = false,
-    selected: Set<String> = emptySet(),
-    selectedValue: String? = null,
-    onSelect: (String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            options.forEach { option ->
-                val isSelected = if (multi) option in selected else option == selectedValue
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onSelect(option) },
-                    label = { Text(option) },
-                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                        containerColor = ApplyAllTheme.palette.chipUnselectedBg,
-                        labelColor = ApplyAllTheme.palette.chipUnselectedText,
-                        selectedContainerColor = ApplyAllTheme.palette.chipSelectedBg,
-                        selectedLabelColor = ApplyAllTheme.palette.chipSelectedText,
-                    ),
-                    border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
-                        enabled = true,
-                        selected = isSelected,
-                        borderColor = ApplyAllTheme.palette.chipUnselectedBorder,
-                        selectedBorderColor = ApplyAllTheme.palette.chipSelectedBorder,
-                        borderWidth = 1.dp,
-                        selectedBorderWidth = 1.5.dp,
-                    ),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-
-private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
 }

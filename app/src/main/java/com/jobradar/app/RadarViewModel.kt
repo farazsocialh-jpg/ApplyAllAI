@@ -1432,42 +1432,52 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             )
         }
         viewModelScope.launch {
-            update {
-                it.copy(
-                    startup = it.startup.step(
-                        StartupStep.SERVICE, StartupStepStatus.DONE, StartupProgress.SERVICE_DONE,
-                    ).step(
-                        StartupStep.FILTERS, StartupStepStatus.IN_PROGRESS, StartupProgress.FILTERS_STARTED,
-                    ),
-                )
-            }
-            update {
-                it.copy(
-                    startup = it.startup.step(
-                        StartupStep.FILTERS, StartupStepStatus.DONE, StartupProgress.FILTERS_DONE,
-                    ).step(
-                        StartupStep.LISTINGS, StartupStepStatus.IN_PROGRESS, StartupProgress.LISTINGS_STARTED,
-                    ),
-                )
-            }
-            refreshLiveFeed()
-            update { cur ->
-                val withMatching = cur.copy(
-                    startup = cur.startup.step(
-                        StartupStep.LISTINGS, StartupStepStatus.DONE, StartupProgress.LISTINGS_DONE,
-                    ).step(
-                        StartupStep.MATCHING, StartupStepStatus.IN_PROGRESS, StartupProgress.MATCHING_STARTED,
-                    ),
-                )
-                refreshFeed(withMatching)
-            }
-            update { cur ->
-                cur.copy(
-                    discoveryInFlight = false,
-                    startup = cur.startup
-                        .step(StartupStep.MATCHING, StartupStepStatus.DONE, StartupProgress.MATCHING_DONE)
-                        .copy(isBootstrapping = false),
-                )
+            try {
+                update {
+                    it.copy(
+                        startup = it.startup.step(
+                            StartupStep.SERVICE, StartupStepStatus.DONE, StartupProgress.SERVICE_DONE,
+                        ).step(
+                            StartupStep.FILTERS, StartupStepStatus.IN_PROGRESS, StartupProgress.FILTERS_STARTED,
+                        ),
+                    )
+                }
+                update {
+                    it.copy(
+                        startup = it.startup.step(
+                            StartupStep.FILTERS, StartupStepStatus.DONE, StartupProgress.FILTERS_DONE,
+                        ).step(
+                            StartupStep.LISTINGS, StartupStepStatus.IN_PROGRESS, StartupProgress.LISTINGS_STARTED,
+                        ),
+                    )
+                }
+                refreshLiveFeed()
+                liveFeedJob?.join()
+                update { cur ->
+                    val count = cur.liveListings.size
+                    val withMatching = cur.copy(
+                        startup = cur.startup
+                            .step(StartupStep.LISTINGS, StartupStepStatus.DONE, StartupProgress.LISTINGS_DONE)
+                            .copy(loadedCount = count)
+                            .step(StartupStep.MATCHING, StartupStepStatus.IN_PROGRESS, StartupProgress.MATCHING_STARTED),
+                    )
+                    refreshFeed(withMatching)
+                }
+                update { cur ->
+                    cur.copy(
+                        discoveryInFlight = false,
+                        startup = cur.startup
+                            .step(StartupStep.MATCHING, StartupStepStatus.DONE, StartupProgress.MATCHING_DONE)
+                            .copy(isBootstrapping = false),
+                    )
+                }
+            } finally {
+                update { cur ->
+                    cur.copy(
+                        discoveryInFlight = false,
+                        startup = cur.startup.copy(isBootstrapping = false, progress = 1f),
+                    )
+                }
             }
         }
     }
