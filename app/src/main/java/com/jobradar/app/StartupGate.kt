@@ -13,21 +13,25 @@ data class StartupGateState(
     val serviceStatus: StartupStepStatus = StartupStepStatus.PENDING,
     val filtersStatus: StartupStepStatus = StartupStepStatus.PENDING,
     val listingsStatus: StartupStepStatus = StartupStepStatus.PENDING,
+    val matchingStatus: StartupStepStatus = StartupStepStatus.PENDING,
+    val loadedCount: Int = 0,
     val errorMessage: String? = null,
     val hasOfflineFallback: Boolean = false,
 )
 
-enum class StartupStep { SERVICE, FILTERS, LISTINGS }
+enum class StartupStep { SERVICE, FILTERS, LISTINGS, MATCHING }
 
-/** Progress checkpoints for the three steps. */
+/** Progress checkpoints for the four steps. */
 object StartupProgress {
     const val START = 0.08f
     const val SERVICE_STARTED = 0.15f
-    const val SERVICE_DONE = 0.40f
-    const val FILTERS_STARTED = 0.50f
-    const val FILTERS_DONE = 0.72f
-    const val LISTINGS_STARTED = 0.80f
-    const val LISTINGS_DONE = 1.0f
+    const val SERVICE_DONE = 0.32f
+    const val FILTERS_STARTED = 0.40f
+    const val FILTERS_DONE = 0.55f
+    const val LISTINGS_STARTED = 0.62f
+    const val LISTINGS_DONE = 0.80f
+    const val MATCHING_STARTED = 0.86f
+    const val MATCHING_DONE = 1.0f
 }
 
 /** Apply one step transition to the gate state. */
@@ -39,6 +43,7 @@ fun StartupGateState.step(
     StartupStep.SERVICE -> copy(serviceStatus = status, progress = progress)
     StartupStep.FILTERS -> copy(filtersStatus = status, progress = progress)
     StartupStep.LISTINGS -> copy(listingsStatus = status, progress = progress)
+    StartupStep.MATCHING -> copy(matchingStatus = status, progress = progress)
 }
 
 /**

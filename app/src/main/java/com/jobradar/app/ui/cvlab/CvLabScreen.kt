@@ -54,7 +54,6 @@ import com.jobradar.app.data.IssueStatus
 import com.jobradar.app.ui.audit.AuditRadarChart
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.pdf.PdfPagePreview
 import com.jobradar.core.cvlab.FixIssue
@@ -68,7 +67,7 @@ import com.jobradar.core.templates.FindingSeverity
 fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
     val audit = state.audit
     val profile = state.profile
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(profile, state.selectedTemplate) {
         if (state.previewPdfPath == null) vm.renderCvPreview(state.selectedTemplate)
@@ -135,18 +134,18 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
         val onboarding = state.onboarding
         if (onboarding.ocrPages.isNotEmpty() || onboarding.provenance.isNotEmpty()) {
             Surface(
-                color = com.jobradar.app.ui.theme.LocalRadarColors.current.warningBg,
+                color = com.jobradar.app.ui.theme.ApplyAllTheme.extras.warningBg,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (onboarding.ocrPages.isNotEmpty()) {
-                        Text("Some text came from OCR", style = MaterialTheme.typography.titleSmall, color = com.jobradar.app.ui.theme.LocalRadarColors.current.warning)
+                        Text("Some text came from OCR", style = MaterialTheme.typography.titleSmall, color = com.jobradar.app.ui.theme.ApplyAllTheme.extras.warning)
                         Text(
                             "Page(s) ${onboarding.ocrPages.joinToString(", ")}. " +
                                 "${onboarding.ocrLowConfidenceLines} line(s) below 70% recognition confidence.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                            color = com.jobradar.app.ui.theme.ApplyAllTheme.extras.muted,
                         )
                     }
                     if (onboarding.provenance.isNotEmpty()) {
@@ -160,7 +159,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                                 Text(
                                     "${entry.field}$page · ${entry.section.ifBlank { "unknown section" }} · ${entry.pass.ifBlank { "parser" }} · ${entry.origin.name.lowercase()}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                                    color = com.jobradar.app.ui.theme.ApplyAllTheme.extras.muted,
                                 )
                             }
                         }
@@ -169,7 +168,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                         Text(
                             "Career domain: ${profile.careerDomain}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                            color = com.jobradar.app.ui.theme.ApplyAllTheme.extras.muted,
                         )
                     }
                     val fieldStatusCounts = profile.fieldEvidence.groupingBy { it.validationStatus.name }.eachCount()
@@ -177,7 +176,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
                         Text(
                             "Field status: " + fieldStatusCounts.entries.joinToString(", ") { "${it.key} ${it.value}" },
                             style = MaterialTheme.typography.labelSmall,
-                            color = com.jobradar.app.ui.theme.LocalRadarColors.current.muted,
+                            color = com.jobradar.app.ui.theme.ApplyAllTheme.extras.muted,
                         )
                     }
                 }
@@ -196,27 +195,70 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
 
         if (tailorTab == 0) {
         // Preview card
+        val paperInk = Color(0xFF1F2328)
+        val paperMuted = Color(0xFF57606A)
+        var showAllSkills by remember { mutableStateOf(false) }
+
         Surface(
             color = Color.White,
+            contentColor = paperInk,
             shape = RoundedCornerShape(16.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD0D7DE)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Professional Summary", style = MaterialTheme.typography.titleMedium)
-                Text(state.review.summary.ifBlank { profile.summary }, style = MaterialTheme.typography.bodySmall)
-                Text("Matching skills", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    profile.skills.forEach { skill ->
+                Text(
+                    "Professional Summary",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = paperInk,
+                )
+                Text(
+                    state.review.summary.ifBlank { profile.summary },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = paperMuted,
+                )
+                Text(
+                    "Matching skills",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = paperInk,
+                )
+                val visibleSkills = if (showAllSkills) profile.skills else profile.skills.take(12)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    visibleSkills.forEach { skill ->
                         Box(
                             Modifier
-                                .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
+                                .background(Color(0xFFEDF2F7), RoundedCornerShape(999.dp))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
-                        ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
+                        ) {
+                            Text(skill, style = MaterialTheme.typography.labelSmall, color = paperInk)
+                        }
+                    }
+                    if (profile.skills.size > 12) {
+                        TextButton(
+                            onClick = { showAllSkills = !showAllSkills },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                if (showAllSkills) "Show less" else "+${profile.skills.size - 12} more",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF0969DA),
+                            )
+                        }
                     }
                 }
-                Text("Tailored bullets", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Tailored bullets",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = paperInk,
+                )
                 (state.review.bullets.ifEmpty { profile.bullets }).forEach { b ->
-                    Text("• $b", style = MaterialTheme.typography.bodySmall)
+                    Text("• $b", style = MaterialTheme.typography.bodySmall, color = paperInk)
                 }
             }
         }
@@ -431,7 +473,7 @@ fun CvLabScreen(state: RadarUiState, vm: RadarViewModel) {
 
 @Composable
 private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val profile = state.profile ?: return
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(AtsTemplateStudio.templates, key = { it.id }) { template ->
@@ -489,7 +531,7 @@ private fun AtsLayoutsSection(state: RadarUiState, vm: RadarViewModel) {
 private fun SectionHeader(title: String, detail: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-        Text(detail, style = MaterialTheme.typography.labelSmall, color = LocalRadarColors.current.muted)
+        Text(detail, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.extras.muted)
     }
 }
 
@@ -500,7 +542,7 @@ private fun FixCard(
     state: RadarUiState,
     vm: RadarViewModel,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     var editing by remember(issue.id) { mutableStateOf(false) }
     var editText by remember(issue.id, card.proposal) { mutableStateOf(card.edited ?: card.proposal.orEmpty()) }
     var answer by remember(issue.id) { mutableStateOf(card.answer) }
@@ -631,7 +673,7 @@ private fun FixCard(
 
 @Composable
 private fun StatusPill(status: IssueStatus) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val (background, content) = when (status) {
         IssueStatus.PENDING -> MaterialTheme.colorScheme.surfaceVariant to
             MaterialTheme.colorScheme.onSurfaceVariant

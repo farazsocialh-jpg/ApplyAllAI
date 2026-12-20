@@ -1,6 +1,7 @@
 package com.jobradar.app.ui.pdf
 
 import android.graphics.Bitmap
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -26,7 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import com.jobradar.app.ui.theme.LocalRadarColors
 import java.io.File
 
 /**
@@ -36,7 +36,7 @@ import java.io.File
  */
 @Composable
 fun PdfPagePreview(path: String?, modifier: Modifier = Modifier) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val pages = remember(path) { path?.let { renderPages(File(it)) }.orEmpty() }
     var zoom by remember(path) { mutableStateOf(1f) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->

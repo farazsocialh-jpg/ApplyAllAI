@@ -1,6 +1,7 @@
 package com.jobradar.app.ui.settings
 
 import androidx.activity.compose.BackHandler
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +48,6 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
-import com.jobradar.app.ui.theme.LocalRadarColors
 
 private val COMMON_TIMEZONES = listOf(
     "UTC", "Europe/Berlin", "Europe/London", "Europe/Lisbon", "America/New_York",
@@ -71,7 +71,7 @@ private fun timezoneMatches(current: String, query: String): List<String> {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     var confirmDelete by remember { mutableStateOf(false) }
     var deletePhrase by remember { mutableStateOf("") }
     var timezoneQuery by remember { mutableStateOf("") }

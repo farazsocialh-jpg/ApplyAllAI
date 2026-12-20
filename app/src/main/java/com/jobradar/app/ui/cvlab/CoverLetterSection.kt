@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.PdfExport
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.core.tailor.CoverLetterWriter
 import com.jobradar.core.tailor.CoverTone
@@ -47,7 +46,7 @@ import com.jobradar.core.tailor.TailorTarget
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CoverLetterSection(state: RadarUiState, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val profile = state.profile ?: return

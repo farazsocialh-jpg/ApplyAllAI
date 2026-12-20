@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
 import com.jobradar.app.data.CvDraftInfo
 import com.jobradar.app.data.RankedListing
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -58,7 +57,7 @@ fun postedLabel(hours: Double): String = when {
 
 @Composable
 fun TrustPill(trust: TrustAssessment, modifier: Modifier = Modifier) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val (background, content) = when (trust.status) {
         TrustStatus.VERIFIED_DIRECT -> ApplyAllTheme.palette.accentPill to ApplyAllTheme.palette.onAccentPill
         TrustStatus.VERIFIED_BOARD_AGENCY -> ApplyAllTheme.palette.accentPill.copy(alpha = 0.35f) to
@@ -100,7 +99,7 @@ fun blockedBadgeText(ranked: RankedListing): String? = ranked.score.blockedBadge
 /** Blocked-state badge, following the same icon + text pill pattern as TrustPill. */
 @Composable
 fun BlockedPill(badge: String, modifier: Modifier = Modifier) {
-    val danger = LocalRadarColors.current.danger
+    val danger = ApplyAllTheme.extras.danger
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
@@ -171,12 +170,12 @@ fun MatchScoreBadge(
             text = "$percent%",
             style = MaterialTheme.typography.headlineSmall.merge(MonoTextStyle),
             fontWeight = FontWeight.Bold,
-            color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurface,
+            color = if (blocked) ApplyAllTheme.extras.danger else MaterialTheme.colorScheme.onSurface,
         )
         Text(
             text = if (blocked) "blocked" else tierLabel,
             style = MaterialTheme.typography.labelSmall,
-            color = if (blocked) LocalRadarColors.current.danger else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (blocked) ApplyAllTheme.extras.danger else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -57,8 +57,8 @@ import com.jobradar.app.ui.job.JobDeepDiveScreen
 import com.jobradar.app.ui.onboarding.OnboardingScreen
 import com.jobradar.app.ui.settings.SettingsScreen
 import com.jobradar.app.ui.sniper.SniperReviewSheet
-import com.jobradar.app.ui.theme.JobRadarTheme
-import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.ApplyAllTheme
+import com.jobradar.app.ui.theme.ApplyAllAppTheme
 import com.jobradar.app.ui.theme.MonoTextStyle
 
 private val dismissReasons = listOf(
@@ -79,7 +79,7 @@ fun RadarApp(vm: RadarViewModel) {
         ThemeChoice.SWISS_LIGHT -> false
         ThemeChoice.OLED_DARK -> true
     }
-    JobRadarTheme(
+    ApplyAllAppTheme(
         darkTheme = darkTheme,
         fontScale = state.fontScale,
     ) {
@@ -304,7 +304,7 @@ fun RadarApp(vm: RadarViewModel) {
 
 @Composable
 private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     NavigationBar {
         NavigationBarItem(
             selected = state.tab == RadarTab.RADAR,

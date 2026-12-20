@@ -52,7 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.TextStyle
-import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.theme.MonoTextStyle
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarViewModel
@@ -201,7 +201,7 @@ private fun ApplicationCard(app: ApplicationEntity, onClick: () -> Unit) {
 
 @Composable
 private fun WeeklyTimeBlockGrid() {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val days = listOf("Mon","Tue","Wed","Thu","Fri")
     // simple deterministic block model (no new state persistence needed)
     val blocks = remember { mutableStateOf(days.associateWith { mutableListOf("09:00-11:00 Focus", "14:00-16:00 Interviews") }) }
@@ -250,7 +250,7 @@ private fun FractionalCapacityCard(
     engagementHours: Float,
     onEngagementChange: (Float) -> Unit,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     var exclusiveClause by remember { mutableStateOf(false) }
     var conflictIndustry by remember { mutableStateOf("") }
     val summary = FractionalEngine.capacity(

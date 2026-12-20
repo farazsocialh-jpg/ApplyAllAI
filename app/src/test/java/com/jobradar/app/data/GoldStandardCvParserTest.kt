@@ -234,6 +234,22 @@ class GoldStandardCvParserTest {
     }
 
     @Test
+    fun `combined header merges into open role instead of creating company-as-title`() {
+        val lines = listOf(
+            line("Test User", bold = true, size = 22f),
+            line("PROFESSIONAL EXPERIENCE", bold = true),
+            line("BI Engineer", bold = true),
+            line("Qatar Airways | Doha, Qatar | June 2025 – Present"),
+        )
+        val cv = GoldStandardCvParser.parse(lines)
+        assertEquals(1, cv.experiences.size)
+        assertEquals("BI Engineer", cv.experiences[0].title)
+        assertEquals("Qatar Airways", cv.experiences[0].employer)
+        assertEquals("June 2025", cv.experiences[0].startYm)
+        assertEquals("Present", cv.experiences[0].endYm)
+    }
+
+    @Test
     fun `plain text route keeps wrapped bullets section order and education dates`() {
         val raw = cvFixture().joinToString("\n") { it.text }
         val parsed = CvTextParser.parse(raw)

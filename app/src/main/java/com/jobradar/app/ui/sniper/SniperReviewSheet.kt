@@ -51,7 +51,6 @@ import com.jobradar.app.data.SniperParagraphState
 import com.jobradar.app.data.SniperState
 import com.jobradar.app.data.SniperTab
 import com.jobradar.app.ui.pdf.PdfPagePreview
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.core.tailor.ChangeKind
 import com.jobradar.core.tailor.CoverTone
@@ -65,7 +64,7 @@ fun SniperReviewSheet(
     state: RadarUiState,
     vm: RadarViewModel,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val signature = Triple(sniper.cvRevision, sniper.coverRevision, sniper.templateId)
 
     BackHandler { vm.closeSniper() }
@@ -184,7 +183,7 @@ private fun ChangesTab(
     warning: Color,
     vm: RadarViewModel,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     Text(
         "The Master CV is never mutated. This is a child CVVariant of Master " +
             "${sniper.masterVersionId.take(8)} and job v${sniper.jobVersion}.",
@@ -221,7 +220,7 @@ private fun ChangesTab(
 
 @Composable
 private fun ChangeCard(card: SniperCard, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     var editing by remember(card.id) { mutableStateOf(false) }
     var editText by remember(card.id, card.proposed) { mutableStateOf(card.proposed) }
 
@@ -297,7 +296,7 @@ private fun ChangeCard(card: SniperCard, vm: RadarViewModel) {
 
 @Composable
 private fun CoverLetterTab(sniper: SniperState, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     Text("Tone", style = MaterialTheme.typography.labelLarge, color = extras.muted)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(CoverTone.entries.toList(), key = { it.name }) { tone ->
@@ -329,7 +328,7 @@ private fun CoverLetterTab(sniper: SniperState, vm: RadarViewModel) {
 
 @Composable
 private fun CoverParagraphCard(paragraph: SniperParagraphState, vm: RadarViewModel) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     var editing by remember(paragraph.index) { mutableStateOf(false) }
     var editText by remember(paragraph.index, paragraph.text) { mutableStateOf(paragraph.edited ?: paragraph.text) }
     val effective = paragraph.effectiveText
@@ -384,7 +383,7 @@ private fun CoverParagraphCard(paragraph: SniperParagraphState, vm: RadarViewMod
 
 @Composable
 private fun PdfTab(sniper: SniperState, vm: RadarViewModel, state: RadarUiState) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     Text("Template", style = MaterialTheme.typography.labelLarge, color = extras.muted)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(AtsTemplateStudio.templates, key = { it.id }) { template ->
@@ -426,7 +425,7 @@ private fun PdfTab(sniper: SniperState, vm: RadarViewModel, state: RadarUiState)
 
 @Composable
 private fun DecisionPill(decision: ReviewDecision) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val (background, content) = when (decision) {
         ReviewDecision.PROPOSED -> MaterialTheme.colorScheme.surfaceVariant to
             MaterialTheme.colorScheme.onSurfaceVariant

@@ -76,7 +76,6 @@ import com.jobradar.app.ui.components.RemoteScopeBadge
 import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.ApplyAllTheme
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.insidetrack.OrgChart
 import com.jobradar.core.jobs.DescriptionBlock
@@ -99,7 +98,7 @@ fun JobDeepDiveScreen(
     val listing = ranked.listing
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val lifecycleOwner = LocalLifecycleOwner.current
     var paused by remember { mutableStateOf(false) }
     var trustExpanded by remember { mutableStateOf(false) }
@@ -654,7 +653,7 @@ fun JobDeepDiveScreen(
 /** POSTED / CLOSES / SOURCE strip. */
 @Composable
 private fun TimelineStrip(listing: com.jobradar.app.data.Listing) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val posted = dateLabel(listing.postedAt) ?: postedLabel(listing.postedHoursAgo)
     val closes = closingLabel(listing.closingAt)
     Row(
@@ -678,7 +677,7 @@ private fun TimelineCell(label: String, value: String, modifier: Modifier = Modi
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = LocalRadarColors.current.muted,
+                color = ApplyAllTheme.extras.muted,
             )
             Text(value, style = MaterialTheme.typography.labelLarge, maxLines = 2)
         }
@@ -882,7 +881,7 @@ private fun BentoSkillCard(
     emptyText: String,
     positive: Boolean,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     SectionCard {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Text(subtitle, style = MaterialTheme.typography.labelSmall, color = extras.muted)
@@ -922,7 +921,7 @@ private fun BentoSkillCard(
 @Composable
 private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit) {
     val listing = ranked.listing
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val displayPercent = ranked.percent
     // The card and the deep dive must show the same tier label.
     val fitLabel = ranked.fit.label

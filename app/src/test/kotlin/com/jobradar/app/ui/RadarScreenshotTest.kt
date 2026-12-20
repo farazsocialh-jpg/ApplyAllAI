@@ -22,7 +22,7 @@ import com.jobradar.app.ui.feed.RadarFeedScreen
 import com.jobradar.app.ui.intel.IntelScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
 import com.jobradar.app.ui.sniper.SniperReviewSheet
-import com.jobradar.app.ui.theme.JobRadarTheme
+import com.jobradar.app.ui.theme.ApplyAllAppTheme
 import com.jobradar.app.ui.warroom.WarRoomScreen
 import org.junit.Rule
 import org.junit.Test
@@ -107,7 +107,7 @@ class RadarScreenshotTest {
 
     private fun capture(name: String, dark: Boolean, content: @androidx.compose.runtime.Composable () -> Unit) {
         compose.setContent {
-            JobRadarTheme(darkTheme = dark) { content() }
+            ApplyAllAppTheme(darkTheme = dark) { content() }
         }
         compose.waitForIdle()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")

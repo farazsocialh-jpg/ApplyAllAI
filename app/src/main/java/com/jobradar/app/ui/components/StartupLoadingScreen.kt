@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.StartupGateState
 import com.jobradar.app.StartupStepStatus
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.ApplyAllTheme
 
 
@@ -55,7 +54,7 @@ fun StartupLoadingScreen(
     onContinueOffline: () -> Unit,
 ) {
     val startup = state.startup
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val dark = ApplyAllTheme.palette.isDark
     val track = if (dark) ApplyAllTheme.palette.surfaceTrack.copy(alpha = 0.7f)
         else ApplyAllTheme.palette.surfaceTrack
@@ -90,7 +89,7 @@ fun StartupLoadingScreen(
             Spacer(Modifier.weight(1f))
 
             Text(
-                "Preparing your workspace...",
+                "Building your job radar",
                 style = MaterialTheme.typography.labelSmall,
                 color = extras.muted,
                 modifier = Modifier.padding(bottom = 8.dp),
@@ -156,12 +155,17 @@ private fun StartupChecklistCard(
                 startup.listingsStatus,
                 offlineFallback = startup.hasOfflineFallback,
             )
+            StartupStepRow(
+                pending = "Matching roles to your CV profile...",
+                done = "Profile matches ready",
+                status = startup.matchingStatus,
+            )
 
             if (startup.errorMessage != null && !startup.hasOfflineFallback) {
                 Text(
                     startup.errorMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = LocalRadarColors.current.warning,
+                    color = ApplyAllTheme.extras.warning,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onRetry) { Text("Retry") }
@@ -181,7 +185,7 @@ private fun StartupStepRow(
     status: StartupStepStatus,
     offlineFallback: Boolean = false,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val offline = status == StartupStepStatus.FAILED && offlineFallback
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {

@@ -85,7 +85,6 @@ import com.jobradar.app.data.RadarTab
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.data.seniorityLabel
 import com.jobradar.app.ui.theme.ApplyAllTheme
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
@@ -168,7 +167,7 @@ fun RadarFeedScreen(
 ) {
     val persona = state.activePersona
     val listState = listStates.getOrPut(persona.id) { LazyListState() }
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val p = ApplyAllTheme.palette
     val filtersSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val locationSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -823,7 +822,7 @@ private fun CompactJobCard(
     onTailor: () -> Unit,
 ) {
     val listing = ranked.listing
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val p = ApplyAllTheme.palette
     val monogram = listing.employer.trim().firstOrNull()?.uppercase() ?: "?"
     Surface(

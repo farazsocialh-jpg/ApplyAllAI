@@ -270,10 +270,15 @@ object GoldStandardCvParser {
                         awaitingCompany = false
                         continue
                     }
-                    val combined = parseCombinedHeader(text)
+                    val openBeforeCombined = experiences.getOrNull(currentIndex)
+                    val combined = parseCombinedHeader(text, openBeforeCombined)
                     if (combined != null) {
-                        experiences.add(combined)
-                        currentIndex = experiences.lastIndex
+                        if (combined.mergedIntoOpen && currentIndex >= 0) {
+                            experiences[currentIndex] = combined.entry
+                        } else {
+                            experiences.add(combined.entry)
+                            currentIndex = experiences.lastIndex
+                        }
                         awaitingCompany = false
                         continue
                     }
@@ -337,7 +342,7 @@ object GoldStandardCvParser {
                     val nextText = nextContent(lines, index)?.text?.trim()
                     val nextIsCompany = nextText != null &&
                         (parseCompanyLine(nextText) != null ||
-                            parseCombinedHeader(nextText) != null ||
+                            parseCombinedHeader(nextText, null) != null ||
                             dateOnlyRange(nextText) != null ||
                             splitEmployerLine(nextText)?.let {
                                 isLocationPhrase(it.second) || containsEmployerSuffix(it.first)
@@ -692,18 +697,62 @@ object GoldStandardCvParser {
         )
     }
 
-    private fun parseCombinedHeader(text: String): ExperienceEntry? {
+    private data class CombinedHeaderResult(
+        val entry: ExperienceEntry,
+        val mergedIntoOpen: Boolean,
+    )
+
+    private fun parseCombinedHeader(
+        text: String,
+        openRole: ExperienceEntry?,
+    ): CombinedHeaderResult? {
         if (!text.contains('|')) return null
         val parts = text.split('|').map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.size < 3) return null
         val dateIndex = parts.indexOfFirst { DATE_RANGE.containsMatchIn(it) }
         if (dateIndex < 2) return null
         val (start, end) = splitDateRange(parts[dateIndex])
-        return ExperienceEntry(
-            employer = stripEmployerLocation(parts.subList(1, dateIndex).joinToString(", ").trim()),
-            title = parts.first(),
-            startYm = start,
-            endYm = end,
+
+        val first = parts.first()
+        val middle = parts.subList(1, dateIndex).joinToString(", ").trim()
+        val middleIsLocation = isLocationPhrase(middle)
+        val firstLooksLikeCompany =
+            (openRole != null && isOpenRole(openRole) && middleIsLocation) ||
+                containsEmployerSuffix(first) ||
+                (middleIsLocation && !ROLE_WORD.containsMatchIn(first))
+
+        if (firstLooksLikeCompany) {
+            val employer = stripEmployerLocation(first)
+            return if (openRole != null && isOpenRole(openRole)) {
+                CombinedHeaderResult(
+                    entry = openRole.copy(
+                        employer = employer,
+                        startYm = start,
+                        endYm = end,
+                    ),
+                    mergedIntoOpen = true,
+                )
+            } else {
+                CombinedHeaderResult(
+                    entry = ExperienceEntry(
+                        title = "",
+                        employer = employer,
+                        startYm = start,
+                        endYm = end,
+                    ),
+                    mergedIntoOpen = false,
+                )
+            }
+        }
+
+        return CombinedHeaderResult(
+            entry = ExperienceEntry(
+                employer = stripEmployerLocation(middle),
+                title = first,
+                startYm = start,
+                endYm = end,
+            ),
+            mergedIntoOpen = false,
         )
     }
 

@@ -53,7 +53,6 @@ import androidx.compose.ui.unit.dp
 import com.jobradar.app.OnboardingDraft
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
-import com.jobradar.app.ui.theme.LocalRadarColors
 import com.jobradar.app.ui.theme.ApplyAllTheme
 
 private val stepTitles = listOf("Add your CV", "Quick Review", "Job Preferences")
@@ -61,7 +60,7 @@ private val stepTitles = listOf("Add your CV", "Quick Review", "Job Preferences"
 @Composable
 fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
     val draft = state.onboarding
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     androidx.activity.compose.BackHandler(enabled = draft.step >= 4) { backVisual(vm, draft.step) }
 
     val visualStep = when (draft.step) {
@@ -71,14 +70,17 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Text(
                 "Step ${visualStep + 1} of 3 · ${stepTitles[visualStep]}",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 repeat(3) { i ->
@@ -139,7 +141,7 @@ private fun backVisual(vm: RadarViewModel, step: Int) {
 private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var showPaste by remember { mutableStateOf(false) }
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     val borderColor = ApplyAllTheme.palette.border
 
     StepTitle("Add your CV", "We'll auto-fill your profile in seconds.")
@@ -271,7 +273,7 @@ private fun AddCvStep(state: RadarUiState, draft: OnboardingDraft, vm: RadarView
 @OptIn(ExperimentalLayoutApi::class)
 private fun QuickReviewStep(draft: OnboardingDraft, vm: RadarViewModel) {
     val review = draft.review
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     StepTitle("Quick Review", "Check the details we extracted.")
 
     val feedback = remember(draft.review) { vm.previewCvFeedback() }
@@ -437,10 +439,13 @@ private fun JobPreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
         modifier = Modifier.fillMaxWidth(),
     )
 
+    val isQatar = draft.location.contains("Qatar", ignoreCase = true) ||
+        draft.location.contains("Doha", ignoreCase = true)
+    val currencyLabel = if (isQatar) "QAR / month" else "${draft.currency} / year"
     OutlinedTextField(
         value = draft.salaryFloor,
         onValueChange = { value -> vm.updateOnboarding { it.copy(salaryFloor = value.filter { c -> c.isDigit() }) } },
-        label = { Text("Minimum salary (${draft.currency} / year)") },
+        label = { Text("Minimum salary ($currencyLabel)") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
@@ -469,10 +474,25 @@ private fun ChipRow(
         Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             options.forEach { option ->
+                val isSelected = if (multi) option in selected else option == selectedValue
                 FilterChip(
-                    selected = if (multi) option in selected else option == selectedValue,
+                    selected = isSelected,
                     onClick = { onSelect(option) },
                     label = { Text(option) },
+                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                        containerColor = ApplyAllTheme.palette.chipUnselectedBg,
+                        labelColor = ApplyAllTheme.palette.chipUnselectedText,
+                        selectedContainerColor = ApplyAllTheme.palette.chipSelectedBg,
+                        selectedLabelColor = ApplyAllTheme.palette.chipSelectedText,
+                    ),
+                    border = androidx.compose.material3.FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = ApplyAllTheme.palette.chipUnselectedBorder,
+                        selectedBorderColor = ApplyAllTheme.palette.chipSelectedBorder,
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.5.dp,
+                    ),
                 )
             }
         }

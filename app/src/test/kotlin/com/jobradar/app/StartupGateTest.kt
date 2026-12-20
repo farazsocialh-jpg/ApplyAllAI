@@ -38,7 +38,7 @@ class StartupGateTest {
         assertEquals(StartupStepStatus.DONE, result.serviceStatus)
         assertEquals(StartupStepStatus.DONE, result.filtersStatus)
         assertEquals(StartupStepStatus.DONE, result.listingsStatus)
-        assertEquals(1f, result.progress)
+        assertEquals(0.8f, result.progress)
         assertNull(result.errorMessage)
         // The gate itself never closes the state; the ViewModel does after a delay.
         assertTrue(result.isBootstrapping)
@@ -60,7 +60,7 @@ class StartupGateTest {
         assertTrue(result.hasOfflineFallback)
         assertEquals(StartupStepStatus.DONE, result.filtersStatus)
         assertEquals(StartupStepStatus.DONE, result.listingsStatus)
-        assertEquals(1f, result.progress)
+        assertEquals(0.8f, result.progress)
         assertTrue(order.contains("cache"))
         assertTrue(order.contains("listings"))
         assertEquals("Search service is offline. Showing saved jobs.", result.errorMessage)
@@ -88,7 +88,7 @@ class StartupGateTest {
     fun `empty listings finish the gate with a failed listing step`() = runBlocking {
         val result = gate(listed = false).run()
         assertEquals(StartupStepStatus.FAILED, result.listingsStatus)
-        assertEquals(1f, result.progress)
+        assertEquals(0.8f, result.progress)
         assertNull(result.errorMessage)
     }
 
@@ -107,9 +107,9 @@ class StartupGateTest {
         assertTrue(result.hasOfflineFallback)
         assertEquals(StartupStepStatus.DONE, result.filtersStatus)
         assertEquals(StartupStepStatus.DONE, result.listingsStatus)
-        assertEquals(1f, result.progress)
+        assertEquals(0.8f, result.progress)
         // Progress moves past the 15% service-started checkpoint to completion.
-        assertTrue(emitted.map { it.progress }.maxOrNull() == 1f)
+        assertTrue(emitted.map { it.progress }.maxOrNull() == 0.8f)
         assertTrue(emitted.none { it.progress == 0.15f && it === emitted.last() })
     }
 

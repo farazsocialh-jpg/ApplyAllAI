@@ -1410,7 +1410,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     }
 
     fun enterRadar() {
-        // Derive country ISO from CV/persona location if not already selected.
         update { cur ->
             val loc = cur.profile?.location ?: cur.activePersona.location.ifBlank { cur.onboarding.location }
             val inferredCountry = cur.selectedCountry.takeIf { it.isNotBlank() }
@@ -1418,17 +1417,59 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 ?: ""
             val inferredCity = cur.selectedCity.takeIf { it.isNotBlank() }
                 ?: inferCityName(loc)
-            val next = cur.copy(
+            cur.copy(
                 stage = Stage.RADAR,
                 selectedCountry = inferredCountry,
                 selectedCity = inferredCity,
                 discoveryInFlight = true,
                 onboarding = cur.onboarding.copy(step = 0),
-                message = "Loading jobs for your CV...",
+                startup = StartupGateState(
+                    isBootstrapping = true,
+                    progress = StartupProgress.SERVICE_STARTED,
+                    serviceStatus = StartupStepStatus.IN_PROGRESS,
+                ),
+                message = null,
             )
-            refreshFeed(next)
         }
-        refreshLiveFeed()
+        viewModelScope.launch {
+            update {
+                it.copy(
+                    startup = it.startup.step(
+                        StartupStep.SERVICE, StartupStepStatus.DONE, StartupProgress.SERVICE_DONE,
+                    ).step(
+                        StartupStep.FILTERS, StartupStepStatus.IN_PROGRESS, StartupProgress.FILTERS_STARTED,
+                    ),
+                )
+            }
+            update {
+                it.copy(
+                    startup = it.startup.step(
+                        StartupStep.FILTERS, StartupStepStatus.DONE, StartupProgress.FILTERS_DONE,
+                    ).step(
+                        StartupStep.LISTINGS, StartupStepStatus.IN_PROGRESS, StartupProgress.LISTINGS_STARTED,
+                    ),
+                )
+            }
+            refreshLiveFeed()
+            update { cur ->
+                val withMatching = cur.copy(
+                    startup = cur.startup.step(
+                        StartupStep.LISTINGS, StartupStepStatus.DONE, StartupProgress.LISTINGS_DONE,
+                    ).step(
+                        StartupStep.MATCHING, StartupStepStatus.IN_PROGRESS, StartupProgress.MATCHING_STARTED,
+                    ),
+                )
+                refreshFeed(withMatching)
+            }
+            update { cur ->
+                cur.copy(
+                    discoveryInFlight = false,
+                    startup = cur.startup
+                        .step(StartupStep.MATCHING, StartupStepStatus.DONE, StartupProgress.MATCHING_DONE)
+                        .copy(isBootstrapping = false),
+                )
+            }
+        }
     }
 
     /**

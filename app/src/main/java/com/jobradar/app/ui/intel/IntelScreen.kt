@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RankedListing
-import com.jobradar.app.ui.theme.LocalRadarColors
+import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.app.ui.theme.MonoTextStyle
 import com.jobradar.core.intel.FunnelCounts
 import com.jobradar.core.intel.IntelEngine
@@ -112,7 +112,7 @@ fun IntelScreen(
 
 @Composable
 private fun SalaryIntelCard(quantiles: SalaryQuantiles) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Salary Intelligence", style = MaterialTheme.typography.titleMedium)
@@ -220,7 +220,7 @@ private fun SkillRoiCard(
     roi: SkillRoiResult?,
     onSimulate: () -> Unit,
 ) {
-    val extras = LocalRadarColors.current
+    val extras = ApplyAllTheme.extras
     Card(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(),
