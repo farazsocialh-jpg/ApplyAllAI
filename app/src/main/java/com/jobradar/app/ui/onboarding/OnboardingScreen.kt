@@ -112,7 +112,11 @@ fun OnboardingScreen(state: RadarUiState, vm: RadarViewModel) {
         ) {
             if (visualStep == 0 && draft.parseStatus == "done") {
                 Button(
-                    onClick = { vm.goToStep(4) },
+                    onClick = {
+                        vm.prepareProfile()
+                        vm.confirmProfile()
+                        vm.goToStep(7)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ApplyAllTheme.palette.accentPill,
