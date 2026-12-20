@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.ui.theme.ApplyAllTheme
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
@@ -73,8 +75,9 @@ fun JobsHubScreen(
 
     // Explore owns the server query so it can page all matching results.
     // Matched keeps its own query local and never sends it to the server.
-    LaunchedEffect(pagerState.currentPage, exploreFilter.query) {
-        val explore = pagerState.currentPage == 1
+    // Only react once the swipe has settled to avoid per-pixel recomposition.
+    LaunchedEffect(pagerState.settledPage, exploreFilter.query) {
+        val explore = pagerState.settledPage == 1
         val targetQuery = if (explore) exploreFilter.query.trim() else ""
         if (state.search != targetQuery) vm.setSearch(targetQuery)
         if (state.allJobsMode != explore) vm.setAllJobsMode(explore)
@@ -88,7 +91,7 @@ fun JobsHubScreen(
         previousExploreFilter = exploreFilter
         val initialLoadRunning = state.exploreInFlight && state.currentPage == 1
         if (
-            pagerState.currentPage == 1 &&
+            pagerState.settledPage == 1 &&
             previous != exploreFilter &&
             previous.query == exploreFilter.query &&
             !initialLoadRunning
@@ -169,16 +172,12 @@ fun JobsHubScreen(
             }
         }
 
-        SegmentedPillTabBar(
-            selected = if (pagerState.currentPage == 0) JobsTab.MATCHED else JobsTab.EXPLORE,
-            onSelect = { tab ->
-                scope.launch { pagerState.animateScrollToPage(tab.ordinal) }
-            },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
+        PagerPillBar(pagerState = pagerState, scope = scope)
 
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = 1,
+            key = { it },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->
             val tab = if (page == 0) JobsTab.MATCHED else JobsTab.EXPLORE
@@ -322,7 +321,7 @@ fun JobsHubScreen(
                             ),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            items(pageItems, key = { it.listing.id }) { ranked ->
+                            items(pageItems, key = { it.listing.id }, contentType = { "job_card" }) { ranked ->
                                 JobsHubCard(
                                     ranked = ranked,
                                     saved = ranked.listing.id in state.saved,
@@ -388,6 +387,19 @@ fun JobsHubScreen(
             },
         )
     }
+}
+
+@Composable
+private fun PagerPillBar(
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    scope: CoroutineScope,
+) {
+    val selectedTab by remember { derivedStateOf { pagerState.targetPage } }
+    SegmentedPillTabBar(
+        selected = if (selectedTab == 0) JobsTab.MATCHED else JobsTab.EXPLORE,
+        onSelect = { tab -> scope.launch { pagerState.animateScrollToPage(tab.ordinal) } },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    )
 }
 
 @Composable
