@@ -220,7 +220,10 @@ data class OnboardingDraft(
     val targetTitles: String = "",
     val seniority: String = "",
     val location: String = "",
-    val workMode: String = "Remote",
+    val workMode: String = "All",
+    val selectedCountries: List<String> = emptyList(),
+    val selectedCities: List<String> = emptyList(),
+    val includeGlobalRemote: Boolean = false,
     val employmentTypes: Set<String> = setOf("Full-Time"),
     val salaryFloor: String = "",
     val exclusions: String = "",
@@ -293,6 +296,9 @@ private object OnboardingStore {
             put("seniority", draft.seniority)
             put("location", draft.location)
             put("workMode", draft.workMode)
+            put("selectedCountries", JsonArray(draft.selectedCountries.map { JsonPrimitive(it) }))
+            put("selectedCities", JsonArray(draft.selectedCities.map { JsonPrimitive(it) }))
+            put("includeGlobalRemote", draft.includeGlobalRemote)
             put("employmentTypes", JsonArray(draft.employmentTypes.map { JsonPrimitive(it) }))
             put("salaryFloor", draft.salaryFloor)
             put("exclusions", draft.exclusions)
@@ -339,7 +345,10 @@ private object OnboardingStore {
             targetTitles = obj.string("targetTitles").orEmpty(),
             seniority = obj.string("seniority").orEmpty(),
             location = obj.string("location").orEmpty(),
-            workMode = obj.string("workMode").orEmpty().ifBlank { "Remote" },
+            workMode = obj.string("workMode").orEmpty().ifBlank { "All" },
+            selectedCountries = obj.strings("selectedCountries"),
+            selectedCities = obj.strings("selectedCities"),
+            includeGlobalRemote = obj.bool("includeGlobalRemote"),
             employmentTypes = obj.strings("employmentTypes").toSet().ifEmpty { setOf("Full-Time") },
             salaryFloor = obj.string("salaryFloor").orEmpty(),
             exclusions = obj.string("exclusions").orEmpty(),
@@ -425,6 +434,10 @@ data class RadarUiState(
     /** Location filter chosen from the local country/city lists. */
     val selectedCountry: String = "",
     val selectedCity: String = "",
+    /** Canonical location selection (single source of truth). */
+    val selectedCountries: List<String> = emptyList(),
+    val selectedCities: List<String> = emptyList(),
+    val includeGlobalRemote: Boolean = false,
     val closingSoonOnly: Boolean = false,
     /** Active work-mode chips: `remote`, `hybrid`, `onsite`. Empty means any. */
     val workModeFilter: Set<String> = emptySet(),

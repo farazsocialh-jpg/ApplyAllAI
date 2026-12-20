@@ -26,6 +26,12 @@ data class Persona(
     val salaryCurrency: String? = null,
     /** Default ISO country codes for the location filter, most preferred first. */
     val preferredCountries: List<String> = emptyList(),
+    /** Canonical selected country ISO codes (single source of truth). */
+    val selectedCountries: List<String> = emptyList(),
+    /** Canonical selected major cities belonging to [selectedCountries]. */
+    val selectedCities: List<String> = emptyList(),
+    /** Include global remote roles in addition to the selected countries. */
+    val includeGlobalRemote: Boolean = false,
 )
 
 data class Listing(
@@ -367,3 +373,93 @@ data class FixCardState(
     val edited: String? = null,
     val questionOpen: Boolean = false,
 )
+
+/** Canonical location selection shared by onboarding, CV merge and Explore filters. */
+data class LocationSelection(
+    val selectedCountries: List<String> = emptyList(),
+    val selectedCities: List<String> = emptyList(),
+    val includeGlobalRemote: Boolean = false,
+) {
+    val countries: List<String> get() = selectedCountries
+    val cities: List<String> get() = selectedCities
+    val countryCodes: List<String> get() = selectedCountries
+    val cityNames: List<String> get() = selectedCities
+    val matchedCountries: List<String> get() = selectedCountries
+    val matchedCities: List<String> get() = selectedCities
+}
+
+/** One autocomplete suggestion for the canonical location dropdown. */
+data class LocationSuggestion(
+    val type: String,
+    val code: String,
+    val name: String,
+    val countryCode: String = code,
+    val countryName: String = code,
+)
+
+/** Toggle a Work Mode chip. Empty result means "All". */
+fun toggleWorkMode(current: Set<String>, mode: String): Set<String> {
+    val trimmed = mode.trim()
+    if (trimmed.equals("All", ignoreCase = true) || trimmed.equals("all", ignoreCase = true)) {
+        return emptySet()
+    }
+    val normalized = when (trimmed.lowercase().replace(" ", "").replace("-", "")) {
+        "remote" -> "remote"
+        "hybrid" -> "hybrid"
+        "onsite", "onsite" -> "onsite"
+        else -> trimmed.lowercase()
+    }
+    val next = current.map { it.lowercase() }.toMutableSet()
+    next.remove("all")
+    if (normalized in next) next.remove(normalized) else next.add(normalized)
+    if (next.contains("remote") && next.contains("hybrid") && next.contains("onsite")) return emptySet()
+    if (next.isEmpty()) return emptySet()
+    return next
+}
+
+fun toggleWorkModeFilter(current: Set<String>, mode: String): Set<String> = toggleWorkMode(current, mode)
+fun applyWorkModeToggle(current: Set<String>, mode: String): Set<String> = toggleWorkMode(current, mode)
+fun toggleWorkModes(current: Set<String>, mode: String): Set<String> = toggleWorkMode(current, mode)
+
+object WorkModeToggle {
+    fun toggle(current: Set<String>, mode: String): Set<String> = toggleWorkMode(current, mode)
+}
+
+/** Add a city and ensure its parent country is selected. */
+fun addLocationCity(
+    countries: List<String>,
+    cities: List<String>,
+    city: String,
+    countryCode: String,
+): Pair<List<String>, List<String>> {
+    val nextCountries = countries.toMutableList()
+    val nextCities = cities.toMutableList()
+    val code = countryCode.trim().uppercase()
+    if (code.isNotBlank() && code !in nextCountries) nextCountries += code
+    val c = city.trim()
+    if (c.isNotBlank() && c !in nextCities) nextCities += c
+    return nextCountries.distinct() to nextCities.distinct()
+}
+
+fun addSelectedCity(countries: List<String>, cities: List<String>, city: String, countryCode: String) =
+    addLocationCity(countries, cities, city, countryCode)
+
+fun selectLocationCity(countries: List<String>, cities: List<String>, city: String, countryCode: String) =
+    addLocationCity(countries, cities, city, countryCode)
+
+/** Remove a country and any cities that belong to it. */
+fun removeLocationCountry(
+    countries: List<String>,
+    cities: List<String>,
+    countryCode: String,
+    citiesInCountry: List<String> = emptyList(),
+): Pair<List<String>, List<String>> {
+    val code = countryCode.trim().uppercase()
+    val nextCountries = countries.filterNot { it.equals(code, ignoreCase = true) }
+    val toRemove = (if (citiesInCountry.isEmpty()) DiscoveryClient.MAJOR_CITIES[code].orEmpty() else citiesInCountry).map { it.trim() }.toSet()
+    val nextCities = if (toRemove.isEmpty()) cities else cities.filterNot { it in toRemove }
+    return nextCountries to nextCities
+}
+
+fun removeSelectedCountry(countries: List<String>, cities: List<String>, countryCode: String) =
+    removeLocationCountry(countries, cities, countryCode)

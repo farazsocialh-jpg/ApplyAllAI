@@ -564,6 +564,9 @@ object ProfileCodec {
                 profile.persona.salaryFloor?.let { put("salary_floor", it) }
                 profile.persona.salaryCurrency?.let { put("salary_currency", it) }
                 put("preferred_countries", profile.persona.preferredCountries.asJsonArray())
+                put("selected_countries", profile.persona.selectedCountries.asJsonArray())
+                put("selected_cities", profile.persona.selectedCities.asJsonArray())
+                put("include_global_remote", profile.persona.includeGlobalRemote)
                 put("demand_skills", profile.persona.demandSkills.asJsonArray())
                 put("exclusions", profile.persona.exclusions.asJsonArray())
             },
@@ -594,6 +597,23 @@ object ProfileCodec {
                 preferredCountries = personaObj.strings("preferred_countries")
                     .map { it.trim().uppercase() }
                     .filter { it.isNotBlank() },
+                selectedCountries = personaObj.strings("selected_countries")
+                    .map { it.trim().uppercase() }
+                    .filter { it.isNotBlank() }
+                    .ifEmpty {
+                        // Backward-compatible fallback from legacy location/preferred countries.
+                        personaObj.strings("preferred_countries").map { it.trim().uppercase() }.filter { it.isNotBlank() }
+                            .ifEmpty {
+                                DiscoveryClient.residenceCountryFromLocation(personaObj.string("location"))?.let { listOf(it) }.orEmpty()
+                            }
+                    },
+                selectedCities = personaObj.strings("selected_cities")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .ifEmpty {
+                        DiscoveryClient.matchRawLocation(personaObj.string("location").orEmpty()).selectedCities
+                    },
+                includeGlobalRemote = personaObj.bool("include_global_remote"),
                 demandSkills = personaObj.strings("demand_skills"),
                 exclusions = personaObj.strings("exclusions"),
             ),

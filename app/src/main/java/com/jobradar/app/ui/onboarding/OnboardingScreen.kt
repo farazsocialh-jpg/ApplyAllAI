@@ -449,11 +449,15 @@ private fun JobPreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
     // Work mode
     Text("Work Mode (Select any)", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        listOf("Remote", "Hybrid", "On-site").forEach { mode ->
-            val isSelected = draft.workMode == mode
+        listOf("All", "Remote", "Hybrid", "On-site").forEach { mode ->
+            val selectedModes = draft.workMode.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
+            val isSelected = if (mode == "All") selectedModes.isEmpty() || "All" in selectedModes else mode in selectedModes
             FilterChip(
                 selected = isSelected,
-                onClick = { vm.updateOnboarding { it.copy(workMode = mode) } },
+                onClick = {
+                    val next = com.jobradar.app.data.toggleWorkMode(selectedModes, mode)
+                    vm.updateOnboarding { it.copy(workMode = if (next.isEmpty()) "All" else next.joinToString(", ")) }
+                },
                 label = { Text(mode) },
                 colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
                     containerColor = ApplyAllTheme.palette.chipUnselectedBg,
@@ -473,19 +477,89 @@ private fun JobPreferencesStep(draft: OnboardingDraft, vm: RadarViewModel) {
         }
     }
 
+    // Canonical location selection: type to open; empty query keeps dropdown closed.
+    var locationQuery by remember(draft.location) { mutableStateOf("") }
     OutlinedTextField(
-        value = draft.location,
-        onValueChange = { value -> vm.updateOnboarding { it.copy(location = value) } },
+        value = locationQuery,
+        onValueChange = { value ->
+            locationQuery = value
+            vm.updateOnboarding { it.copy(location = value) }
+        },
         label = { Text("Location") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
+    if (locationQuery.trim().isNotEmpty()) {
+        val suggestions = com.jobradar.app.data.DiscoveryClient.searchLocations(locationQuery)
+        Column(Modifier.fillMaxWidth()) {
+            suggestions.forEach { suggestion ->
+                TextButton(
+                    onClick = {
+                        val (countries, cities) = if (suggestion.type == "city") {
+                            com.jobradar.app.data.addLocationCity(
+                                draft.selectedCountries,
+                                draft.selectedCities,
+                                suggestion.name,
+                                suggestion.countryCode,
+                            )
+                        } else {
+                            val nextCountries = (draft.selectedCountries + suggestion.code).distinct()
+                            nextCountries to draft.selectedCities
+                        }
+                        val display = (cities + countries).joinToString(", ")
+                        vm.updateOnboarding {
+                            it.copy(
+                                selectedCountries = countries,
+                                selectedCities = cities,
+                                location = display,
+                            )
+                        }
+                        locationQuery = ""
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("${suggestion.name} (${suggestion.countryName})")
+                }
+            }
+        }
+    }
+
+    // Selected location chips
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        draft.selectedCities.forEach { city ->
+            val country = draft.selectedCountries.firstOrNull { c ->
+                com.jobradar.app.data.DiscoveryClient.MAJOR_CITIES[c]?.contains(city) == true
+            }.orEmpty()
+            Surface(shape = RoundedCornerShape(999.dp), color = ApplyAllTheme.palette.chipSelectedBg) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(city, modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = {
+                        val nextCities = draft.selectedCities - city
+                        vm.updateOnboarding { it.copy(selectedCities = nextCities, location = (nextCities + draft.selectedCountries).joinToString(", ")) }
+                    }) { Text("×") }
+                }
+            }
+        }
+        draft.selectedCountries.forEach { code ->
+            val (nextCountries, nextCities) = com.jobradar.app.data.removeLocationCountry(draft.selectedCountries, draft.selectedCities, code)
+            Surface(shape = RoundedCornerShape(999.dp), color = ApplyAllTheme.palette.chipUnselectedBg) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(code, modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.labelSmall)
+                    TextButton(onClick = {
+                        vm.updateOnboarding { it.copy(selectedCountries = nextCountries, selectedCities = nextCities, location = (nextCities + nextCountries).joinToString(", ")) }
+                    }) { Text("×") }
+                }
+            }
+        }
+    }
 
     // Also include global remote roles toggle
-    var globalRemote by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Also include global remote roles", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = globalRemote, onCheckedChange = { globalRemote = it })
+        Switch(
+            checked = draft.includeGlobalRemote,
+            onCheckedChange = { checked -> vm.updateOnboarding { it.copy(includeGlobalRemote = checked) } },
+        )
     }
 
     // Salary

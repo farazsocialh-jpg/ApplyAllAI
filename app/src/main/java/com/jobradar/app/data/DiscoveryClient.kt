@@ -88,7 +88,7 @@ object DiscoveryClient {
         else -> null
     }
 
-    private val REGION_COUNTRIES: Map<String, List<String>> = mapOf(
+    val REGION_COUNTRIES: Map<String, List<String>> = mapOf(
         "apac" to listOf("PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "AU", "NZ", "JP", "KR"),
         "mena" to listOf("AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR"),
         "africa_remote" to listOf("NG", "KE", "ZA", "GH", "RW", "UG", "ET", "TZ", "MU", "SN"),
@@ -99,7 +99,7 @@ object DiscoveryClient {
     private fun regionCodesForSlug(slug: String?): List<String> =
         REGION_COUNTRIES[slug.orEmpty()].orEmpty()
 
-    private val COUNTRY_NAMES: Map<String, String> = mapOf(
+    val COUNTRY_NAMES: Map<String, String> = mapOf(
         "united kingdom" to "GB", "great britain" to "GB", "uk" to "GB",
         "united states" to "US", "usa" to "US",
         "united arab emirates" to "AE", "uae" to "AE",
@@ -140,6 +140,131 @@ object DiscoveryClient {
             }
             ?.value
     }
+
+    /** Canonical country catalog derived from the existing alias map. */
+    val COUNTRY_CATALOG: List<GeoCountry> by lazy {
+        COUNTRY_NAMES.entries
+            .groupBy { it.value }
+            .map { (code, entries) ->
+                val alias = entries.maxByOrNull { it.key.length }?.key.orEmpty()
+                val name = alias.split(' ').joinToString(" ") { part ->
+                    part.replaceFirstChar { ch -> ch.uppercase() }
+                }
+                GeoCountry(code, name.ifBlank { code })
+            }
+            .sortedBy { it.name }
+    }
+
+    /** Canonical major cities per country (single source of truth for the dropdown). */
+    val MAJOR_CITIES: Map<String, List<String>> = mapOf(
+        "QA" to listOf("Doha", "Al Wakrah", "Lusail"),
+        "AE" to listOf("Dubai", "Abu Dhabi", "Sharjah"),
+        "SA" to listOf("Riyadh", "Jeddah"),
+        "BH" to listOf("Manama"),
+        "KW" to listOf("Kuwait City"),
+        "OM" to listOf("Muscat"),
+        "PK" to listOf("Islamabad", "Rawalpindi", "Lahore", "Karachi"),
+        "IN" to listOf("Bangalore", "Mumbai", "Delhi"),
+        "GB" to listOf("London", "Manchester"),
+        "DE" to listOf("Berlin", "Munich", "Frankfurt"),
+        "NL" to listOf("Amsterdam"),
+        "FR" to listOf("Paris"),
+        "IE" to listOf("Dublin"),
+        "US" to listOf("New York", "San Francisco"),
+        "CA" to listOf("Toronto"),
+        "SG" to listOf("Singapore"),
+        "AU" to listOf("Sydney"),
+    )
+
+    private val CITY_TO_COUNTRY: Map<String, Pair<String, String>> by lazy {
+        MAJOR_CITIES.flatMap { (code, cities) ->
+            cities.map { city -> normalizeKey(city) to (code to city) }
+        }.toMap()
+    }
+
+    private fun normalizeKey(value: String): String =
+        value.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun countryName(code: String): String =
+        COUNTRY_CATALOG.firstOrNull { it.code == code }?.name ?: code
+
+    /** Type-to-open search: empty query returns no suggestions. */
+    fun searchLocations(query: String, limit: Int = 8): List<LocationSuggestion> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val nq = normalizeKey(q)
+        val cap = limit.coerceIn(1, 8)
+        val countryMatches = COUNTRY_CATALOG.mapNotNull { country ->
+            val name = country.name
+            if (normalizeKey(name).contains(nq) || country.code.lowercase().contains(nq)) {
+                LocationSuggestion("country", country.code, name, country.code, name)
+            } else null
+        }
+        val cityMatches = MAJOR_CITIES.flatMap { (code, cities) ->
+            val cname = countryName(code)
+            cities.mapNotNull { city ->
+                if (normalizeKey(city).contains(nq)) {
+                    LocationSuggestion("city", city, city, code, cname)
+                } else null
+            }
+        }
+        val ranked = (countryMatches + cityMatches).sortedWith(
+            compareBy<LocationSuggestion> { if (normalizeKey(it.name).startsWith(nq)) 0 else 1 }
+                .thenBy { it.name }
+        )
+        return ranked.distinctBy { it.type + it.code + it.countryCode }.take(cap)
+    }
+
+    /** Aliases for callers using different names. */
+    fun searchGeo(query: String, limit: Int = 8): List<LocationSuggestion> = searchLocations(query, limit)
+    fun locationSearch(query: String, limit: Int = 8): List<LocationSuggestion> = searchLocations(query, limit)
+    fun autocompleteLocations(query: String, limit: Int = 8): List<LocationSuggestion> = searchLocations(query, limit)
+    fun locationSuggestions(query: String, limit: Int = 8): List<LocationSuggestion> = searchLocations(query, limit)
+
+    /** Match a raw CV location string to canonical countries/cities. */
+    fun matchRawLocation(raw: String): LocationSelection {
+        val text = raw.trim()
+        if (text.isEmpty()) return LocationSelection()
+        val countries = linkedSetOf<String>()
+        val cities = linkedSetOf<String>()
+        val parts = text.split(',', ';', '/', '|', '·', '\n').map { it.trim() }.filter { it.isNotBlank() }
+        val toMatch = if (parts.size > 1) parts else listOf(text)
+        toMatch.forEach { part ->
+            val n = normalizeKey(part)
+            val cityHit = CITY_TO_COUNTRY[n]
+                ?: CITY_TO_COUNTRY.entries.firstOrNull { (key, _) -> key.isNotBlank() && (n == key || n.contains(key)) }?.value
+            if (cityHit != null) {
+                cities += cityHit.second
+                countries += cityHit.first
+                return@forEach
+            }
+            val code = normalizeCountryCode(part)
+                ?: residenceCountryFromLocation(part)
+            if (code != null) countries += code.uppercase()
+            else {
+                // Try alias words inside the part.
+                COUNTRY_NAMES.entries
+                    .filter { it.key.length >= 3 }
+                    .firstOrNull { (name, _) -> Regex("(?<![a-z])" + Regex.escape(name) + "(?![a-z])").containsMatchIn(part.lowercase()) }
+                    ?.value?.let { countries += it.uppercase() }
+            }
+        }
+        // Whole-string fallback for ISO aliases like "QA".
+        if (countries.isEmpty() && cities.isEmpty()) {
+            val code = normalizeCountryCode(text) ?: residenceCountryFromLocation(text)
+            if (code != null) countries += code.uppercase()
+        }
+        return LocationSelection(
+            selectedCountries = countries.toList(),
+            selectedCities = cities.toList(),
+            includeGlobalRemote = text.contains("remote", ignoreCase = true) && text.contains("global", ignoreCase = true),
+        )
+    }
+
+    /** Alias used by some callers/tests. */
+    fun matchLocation(raw: String): LocationSelection = matchRawLocation(raw)
+    fun canonicalLocation(raw: String): LocationSelection = matchRawLocation(raw)
+    fun parseLocation(raw: String): LocationSelection = matchRawLocation(raw)
 
     private fun regionCodesInText(text: String): List<String>? {
         val lower = text.lowercase()
