@@ -395,11 +395,18 @@ fun RadarFeedScreen(
             }
         }
 
-        if (state.crawlInProgress) {
+        if (state.feedFetchedAt > 0L) {
+            val ageMinutes = ((System.currentTimeMillis() - state.feedFetchedAt) / 60_000L).coerceAtLeast(0L)
+            val ageLabel = when {
+                ageMinutes < 1L -> "Feed updated just now"
+                ageMinutes < 60L -> "Feed updated $ageMinutes min ago"
+                ageMinutes < 24L * 60L -> "Feed updated ${ageMinutes / 60L} h ago"
+                else -> "Feed updated ${ageMinutes / (24L * 60L)} d ago · may be out of date"
+            }
             Text(
-                "Discovering companies in ${state.selectedCity.ifBlank { state.selectedCountry }}…",
+                ageLabel,
                 style = MaterialTheme.typography.labelSmall,
-                color = extras.muted,
+                color = if (ageMinutes >= 6L * 60L) extras.danger else extras.muted,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
             )
         }
@@ -865,16 +872,17 @@ private fun CompactJobCard(
                 overflow = TextOverflow.Ellipsis,
             )
             // Gates are shown, not hidden, and the reason comes from the
-            // backend decision.
+            // publisher's stated facts.
             blockedBadgeText(ranked)?.let { reason ->
                 BlockedPill(badge = reason, modifier = Modifier.fillMaxWidth())
             }
-            // Only known facts are shown; an unclear or unknown state is not a pill.
+            // Eligibility and sponsorship are always shown, so an unclear or
+            // unstated state is visible instead of silently looking eligible.
             androidx.compose.foundation.layout.FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (listing.eligibility != EligibilityState.UNCLEAR) EligibilityBadge(listing.eligibility)
-                if (listing.sponsorship != SponsorshipState.UNKNOWN) SponsorshipBadge(listing.sponsorship)
+                EligibilityBadge(listing.eligibility)
+                SponsorshipBadge(listing.sponsorship)
                 if (listing.sponsorLicence != SponsorLicence.UNKNOWN) SponsorLicenceBadge(listing.sponsorLicence)
                 if (listing.remoteScope != RemoteScope.UNCLEAR) {
                     RemoteScopeBadge(listing.remoteScope, region = listing.remoteRegion, countries = listing.remoteCountries)

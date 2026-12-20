@@ -34,7 +34,6 @@ sealed interface DiscoveryResult {
         val total: Int = listings.size,
         val hasMore: Boolean = false,
         val nextCursor: Int? = null,
-        val crawlInProgress: Boolean = false,
     ) : DiscoveryResult
     data class Failure(val error: String) : DiscoveryResult
 }
@@ -70,7 +69,12 @@ object DiscoveryClient {
     private fun isHttps(url: URL): Boolean = url.protocol == "https" && url.host.isNotBlank()
 
     sealed interface EdgeShardResult {
-        data class Updated(val listings: List<Listing>, val total: Int = listings.size) : EdgeShardResult
+        data class Updated(
+            val listings: List<Listing>,
+            val total: Int = listings.size,
+            /** When these rows were last confirmed fresh, in epoch millis. */
+            val fetchedAtMillis: Long = System.currentTimeMillis(),
+        ) : EdgeShardResult
         data object NotModified : EdgeShardResult
         data class Failure(val error: String) : EdgeShardResult
     }
@@ -217,7 +221,7 @@ object DiscoveryClient {
         synchronized(shardCacheLock) {
             val entry = shardCache[cacheKey]
             if (entry != null && System.currentTimeMillis() - entry.fetchedAt < 10 * 60 * 1000L) {
-                return@withContext EdgeShardResult.Updated(entry.listings, entry.total)
+                return@withContext EdgeShardResult.Updated(entry.listings, entry.total, entry.fetchedAt)
             }
         }
 
@@ -331,7 +335,7 @@ object DiscoveryClient {
         )
     }
 
-    private fun parseGzipShard(gzBytes: ByteArray): Pair<List<Listing>, Int> {
+    internal fun parseGzipShard(gzBytes: ByteArray): Pair<List<Listing>, Int> {
         val body = GZIPInputStream(gzBytes.inputStream()).use { gz ->
             String(gz.readBytes(), Charsets.UTF_8)
         }
@@ -345,7 +349,7 @@ object DiscoveryClient {
     }
 
     /**
-     * Local geographic suggestions. The former backend country/city service was
+     * Local geographic suggestions. The former backend country service was
      * removed, so filters use the codes already published in the dataset.
      */
     suspend fun fetchCountries(
@@ -357,12 +361,67 @@ object DiscoveryClient {
         .distinctBy { it.code }
         .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
 
+    /**
+     * City suggestions derived from the country shard itself: the first part of
+     * each listing location. No city list is hardcoded and no service is called.
+     */
     suspend fun fetchCities(
         preferences: SharedPreferences,
         country: String,
         query: String = "",
         allowHttp: Boolean,
-    ): List<GeoCity> = emptyList()
+        cacheDir: java.io.File? = null,
+    ): List<GeoCity> {
+        val code = country.trim().uppercase()
+        if (code.isEmpty()) return emptyList()
+        val shard = fetchEdgeShard(
+            preferences = preferences,
+            country = code,
+            roleText = "",
+            allJobs = true,
+            cacheDir = cacheDir,
+        )
+        val listings = (shard as? EdgeShardResult.Updated)?.listings.orEmpty()
+        return citiesFromListings(listings, code, query)
+    }
+
+    /** Turn listing locations into unique, sorted city names for one country. */
+    internal fun citiesFromListings(
+        listings: List<Listing>,
+        countryCode: String,
+        query: String = "",
+    ): List<GeoCity> {
+        val code = countryCode.trim().uppercase()
+        if (code.isEmpty()) return emptyList()
+        val countryName = COUNTRY_NAMES.entries
+            .firstOrNull { it.value == code }?.key
+            ?.replaceFirstChar { it.uppercase() }
+            ?: code
+        val excluded = COUNTRY_NAMES.entries.filter { it.value == code }.map { it.key } + code
+        return listings
+            .mapNotNull { cityFromLocation(it.location, excluded) }
+            .distinctBy { it.lowercase() }
+            .sorted()
+            .filter { query.isBlank() || it.contains(query.trim(), ignoreCase = true) }
+            .map { GeoCity(it, code, countryName) }
+    }
+
+    private fun cityFromLocation(location: String?, excluded: List<String>): String? {
+        val text = location?.trim().orEmpty()
+        if (text.isEmpty()) return null
+        val first = text.split(',', '|', '/', '·')[0].trim()
+        if (first.isEmpty() || first.length > 40) return null
+        if (!first.first().isLetter()) return null
+        val lower = first.lowercase()
+        if (lower in NON_CITY_VALUES) return null
+        if (excluded.any { first.equals(it, ignoreCase = true) }) return null
+        return first
+    }
+
+    private val NON_CITY_VALUES = setOf(
+        "remote", "remote only", "anywhere", "worldwide", "global", "global remote",
+        "unknown", "unspecified", "multiple locations", "various", "n/a", "-",
+    )
 
     /**
      * On-device fallback: the zero-key Remotive and Arbeitnow feeds, normalized

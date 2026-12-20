@@ -662,42 +662,6 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
         }
     }
 
-    /**
-     * Map the backend's fact ranking onto the existing review model: bullets are
-     * ordered by job-description overlap and the unmatched keyword hits become
-     * suggested skills. Anything the service could not support becomes a
-     * Fact-Diff question instead of output.
-     */
-    private fun applyRemoteTailor(jobId: String, remote: com.jobradar.app.data.RemoteTailor) {
-        if (remote.bulletOrder.isEmpty()) return
-        update { current ->
-            val active = current.sniper ?: return@update current
-            if (active.jobId != jobId) return@update current
-            val byIndex = active.bullets.associateBy { it.sourceIndex }
-            val ordered = remote.bulletOrder.mapNotNull { byIndex[it] } +
-                active.bullets.filter { it.sourceIndex !in remote.bulletOrder }
-            val originalOrder = active.bullets.map { it.sourceIndex }.sorted()
-            val reorders = remote.bulletOrder.mapIndexedNotNull { position, sourceIndex ->
-                val from = originalOrder.indexOf(sourceIndex)
-                if (from < 0 || from == position) null else SniperReorderState(
-                    sourceIndex = sourceIndex,
-                    fromPosition = from,
-                    toPosition = position,
-                    decision = ReviewDecision.KEEP,
-                )
-            }
-            current.copy(
-                sniper = active.copy(
-                    bullets = ordered,
-                    reorders = reorders,
-                    emphasizedSkills = (active.emphasizedSkills + remote.matchedKeywords)
-                        .distinct().take(12),
-                    questions = (active.questions + remote.questions).distinct(),
-                ),
-            )
-        }
-    }
-
     fun setSniperTab(index: Int) = update {
         val sniper = it.sniper ?: return@update it
         val tabs = SniperTab.entries

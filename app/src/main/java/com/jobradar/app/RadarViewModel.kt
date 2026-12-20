@@ -422,7 +422,7 @@ data class RadarUiState(
     val review: ReviewDraft = ReviewDraft(),
     val feed: List<RankedListing> = emptyList(),
     val search: String = "",
-    /** Dynamic location filter chosen from the backend country/city lists. */
+    /** Location filter chosen from the local country/city lists. */
     val selectedCountry: String = "",
     val selectedCity: String = "",
     val closingSoonOnly: Boolean = false,
@@ -438,12 +438,12 @@ data class RadarUiState(
     val postedWithinDays: Int = 0,
     /** Minimum match percent (0-90) applied to the ranked feed. */
     val minMatchPercent: Int = 0,
-    /** Dynamic country/city options loaded from the backend. */
+    /** Country list, plus the city list derived from the loaded shard. */
     val geoCountries: List<com.jobradar.app.data.GeoCountry> = emptyList(),
     val geoCities: List<com.jobradar.app.data.GeoCity> = emptyList(),
     val geoLoading: Boolean = false,
-    /** Backend is discovering companies in the selected market. */
-    val crawlInProgress: Boolean = false,
+    /** When the shard behind the current feed was last confirmed fresh. */
+    val feedFetchedAt: Long = 0L,
     val filter: FeedFilter = FeedFilter.ALL,
     val mode: FeedMode = FeedMode.COMPACT_LIST,
     val focusIndex: Int = 0,
@@ -2435,6 +2435,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         }
                         cur.copy(
                             liveListings = merged,
+                            feedFetchedAt = shard.fetchedAtMillis,
                             discoveryInFlight = false,
                             jobOffset = merged.size,
                             hasMoreJobs = false,
@@ -2512,6 +2513,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val pageListings = sorted.drop(localOffset).take(EXPLORE_PAGE_SIZE)
                 update { current ->
                     val next = current.withExplorePageResult(page, pageListings, total).copy(
+                        feedFetchedAt = result.fetchedAtMillis,
                         discoveryInFlight = false,
                         exploreInFlight = false,
                         exploreError = null,
@@ -2586,6 +2588,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         refreshFeed(
                             it.copy(
                                 liveListings = shard.listings,
+                                feedFetchedAt = shard.fetchedAtMillis,
                                 startup = it.startup.copy(isBootstrapping = false, progress = 1f),
                                 message = "Loaded ${shard.listings.size} jobs",
                             ),
@@ -2711,7 +2714,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         }
     }
 
-    /** Load cities for one country code; the list is never hardcoded. */
+    /** Load cities for one country code from the loaded shard; never hardcoded. */
     fun loadGeoCities(country: String, query: String = "") {
         geoCitiesJob?.cancel()
         if (country.isBlank()) {
@@ -2721,7 +2724,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         update { it.copy(geoLoading = true) }
         geoCitiesJob = viewModelScope.launch {
             val allowHttp = true
-            val rows = com.jobradar.app.data.DiscoveryClient.fetchCities(preferences, country, query, allowHttp)
+            val rows = com.jobradar.app.data.DiscoveryClient.fetchCities(
+                preferences = preferences,
+                country = country,
+                query = query,
+                allowHttp = allowHttp,
+                cacheDir = getApplication<Application>().cacheDir,
+            )
             update { it.copy(geoCities = rows, geoLoading = false) }
         }
     }

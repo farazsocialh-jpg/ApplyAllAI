@@ -2,6 +2,7 @@ package com.jobradar.app.data
 
 import com.jobradar.core.audit.ExperienceMath
 import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.discovery.DuplicateDetector
 import com.jobradar.core.discovery.JobDocument
 import com.jobradar.core.discovery.MinHash
@@ -151,9 +152,10 @@ object RadarRanker {
             // MatchScoring keeps the blended suitability score and exposes blockers +
             // blockedBadge so the card can render blocked roles separately.
             //
-            // Eligibility is the backend's decision (Phase 1 authority rule).
+            // Eligibility comes from the publisher's stated facts in the dataset.
             // The client never re-derives it from a defaulted boolean, and an
-            // UNCLEAR state is not a rejection: only NOT_ELIGIBLE blocks.
+            // UNCLEAR state is not a rejection: only NOT_ELIGIBLE blocks. It is
+            // still shown on the card, so unclear never looks eligible.
             val gates = HardGates(
                 eligibilityMet = listing.eligibility != EligibilityState.NOT_ELIGIBLE,
                 // The backend sends the reason codes; the badge shows them
@@ -214,6 +216,17 @@ object RadarRanker {
                 }
                 append(" · ")
                 append(trust.status.label)
+                // A candidate who needs a visa must see when sponsorship is unstated.
+                if (profile.needsSponsorship && listing.sponsorship != SponsorshipState.PROVIDED) {
+                    append(" · ")
+                    append(
+                        if (listing.sponsorship == SponsorshipState.NOT_PROVIDED) {
+                            "no sponsorship stated"
+                        } else {
+                            "sponsorship not stated"
+                        },
+                    )
+                }
                 score.blockedBadge?.let { append(" · ").append(it) }
             }
 
