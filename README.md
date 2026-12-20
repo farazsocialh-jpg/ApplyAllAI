@@ -5,10 +5,14 @@ parser that fills your profile from a PDF, DOCX or pasted text, a ranked radar
 of traceable job listings, a 5-pillar CV audit with a guided Fix Queue, and a
 one-change-at-a-time CV tailor with Fact-Diff guardrails.
 
-The repository has three parts: the Android client (`app/`), the pure-Kotlin
-domain logic it shares (`core/`), and the optional FastAPI + Postgres job
-discovery service (`backend/`). The app works without a backend; the backend
-adds live multi-engine discovery.
+The repository has two parts:
+
+1. **Android client** (`app/` + `core/`) — the app itself, with on-device
+   storage and direct reads from free public feeds and the Hugging Face
+   dataset CDN. It needs no server, no account and no cloud database.
+2. **Ingestion pipeline** (`scripts/` + `.github/workflows/03-sync-jobs.yml`) —
+   GitHub Actions fetch jobs from free sources and publish partitioned Parquet
+   files plus gzipped JSON shards to the public dataset `Ferax12/applyallai-jobs`.
 
 ## What is implemented
 
@@ -27,13 +31,10 @@ adds live multi-engine discovery.
   `Tailor CV` (CV Lab, Fix Queue, templates, PDF export), and `Tracker`
   (War Room pipeline, follow-ups, outreach, offers). A `Tools` sheet in the
   Tracker opens exports, appearance and data controls.
-- **Multi-engine job discovery (`backend/`)** — direct ATS boards, Schema.org
-  JSON-LD on career pages, free public/national feeds (Remotive, Arbeitnow and
-  others), best-effort board connectors, and the free Hugging Face catalog.
-  Paid third-party job APIs (JSearch, SerpAPI, Jooble, Adzuna, Reed) are
-  disabled for zero-paid-API compliance; see `docs/ZERO_PAID_COMPLIANCE.md`.
-  The Android app falls back to free public feeds and pasted job links when the
-  backend is unreachable.
+- **Direct job discovery** — the app reads the public Hugging Face dataset
+  (`Ferax12/applyallai-jobs`) gzipped edge shards over HTTPS, falls back to the
+  zero-key Remotive and Arbeitnow public feeds, and accepts pasted job URLs.
+  Ranking, trust and eligibility run on the device.
 - **Trust and ranking** — hard eligibility gates, trust dimensions, calibrated
   match scoring, MinHash duplicate collapsing.
 - **Local-first persistence** — Room encrypted with SQLCipher; the passphrase is
@@ -45,14 +46,13 @@ adds live multi-engine discovery.
 - JDK 17
 - Android SDK 35 (`compileSdk = 35`, `minSdk = 26`, `targetSdk = 35`)
 - Gradle wrapper (Gradle 8.x, version catalog in `gradle/libs.versions.toml`)
-- Python 3.11+ only if you run the backend
 
 Set `ANDROID_HOME` (or `sdk.dir` in `local.properties`) before building.
 
 ## Build and test
 
 ```bash
-./gradlew :core:test :app:testDebugUnitTest :app:lintDebug assembleDebug --no-daemon
+./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
 ```
 
 - `:core:test` — JVM domain tests (matching, trust, audit, Fix Queue, Fact-Diff).
@@ -68,11 +68,20 @@ pass a native override:
   -Pandroid.aapt2FromMavenOverride=/path/to/aapt2
 ```
 
-Backend:
+## Ingestion pipeline
+
+The `.github/workflows/03-sync-jobs.yml` workflow runs on a schedule. It:
+
+1. installs only `requirements-fetch.txt`,
+2. fetches jobs with `scripts/fetch_sources.py` and gates on ingestion health,
+3. publishes partitioned Parquet and gzipped edge shards to the Hugging Face
+   dataset `Ferax12/applyallai-jobs` with `scripts/sync_hf_jobs.py`.
+
+It needs the `HF_TOKEN` repository secret and no database, cache or API server.
+You can compile all ingestion scripts without any server dependencies:
 
 ```bash
-cd backend
-python3 -m pytest -q
+python3 -m py_compile scripts/*.py
 ```
 
 ## Module layout
@@ -93,13 +102,8 @@ python3 -m pytest -q
   - `ui/` — onboarding, radar feed, job deep dive, CV Lab, Sniper sheet,
     War Room, Intel, settings
   - `RadarViewModel.kt` — orchestration and UI state
-- `backend/` — FastAPI service:
-  - `app/main.py` — REST surface (`/api/v1/jobs/search`, discovery scan,
-    radar feed, profile import); `app/api_v24.py` adds tailoring routes
-  - `app/services/engines/` — ATS, boards, schema.org/web crawler and JobSpy
-    engines
-  - `app/services/` — indexing, linkage, CV parsing, grounded tailoring
-  - `tests/` — pytest suite
+- `scripts/` — ingestion helpers and jobs (fetch, classify, sync, cleanup,
+  report). They use HTTP fetch, DuckDB, PyArrow/Parquet and Hugging Face Hub.
 
 ## Data and privacy notes
 
@@ -109,21 +113,10 @@ python3 -m pytest -q
   copied into the encrypted database on first launch with `sqlcipher_export`;
   the passphrase is generated once, encrypted with an Android Keystore AES-GCM
   key, and never stored in plaintext.
-- CV files are parsed entirely on the device. Nothing is uploaded unless you
-  configure a backend URL and token in Settings.
+- CV files are parsed entirely on the device. Nothing is uploaded.
 - The outbox is local-only: it records feedback events and is reconciled on
   launch.
 - Notification permission and the `radar_alerts` channel are wired.
 - "Delete everything" clears profile versions, personas, drafts, snapshots,
-  exports, outbox rows, exported files, and appearance preferences.
-
-## Remaining production items
-
-1. Server-side scheduling and rate limits for the discovery engines (client
-   connectors already use bounded concurrency, caching and circuit breakers).
-2. Tenant authentication and Postgres row-level security for the hosted API
-   (optional; Postgres is not required and is not provisioned by CI).
-3. WorkManager outbox replay and the First-Mover alert engine against a live
-   feed.
-4. Additional ATS connectors and richer salary normalization.
-5. Multi-page OCR review UI beyond the current local PDF preview.
+  exports, outbox rows, exported files, and appearance preferences. It is
+  local-only.

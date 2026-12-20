@@ -645,23 +645,6 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
                 ),
             )
         }
-        // Live tailoring: the backend ranks verified profile facts against the
-        // posting. The local engine above is already on screen, so an offline or
-        // unauthenticated call simply keeps that local draft.
-        if (current.apiAuthToken.isNotBlank()) {
-            viewModelScope.launch {
-                val allowHttp = CvImportClient.isDebuggable(host!!.getApplication<android.app.Application>())
-                val remote = RemoteRadarClient.tailor(
-                    preferences = host!!.preferences,
-                    jobId = jobId,
-                    jobDescription = listing.description,
-                    masterFacts = profile.bullets,
-                    allowHttp = allowHttp,
-                    consent = ProcessingConsentStore.load(host!!.preferences),
-                )
-                if (remote is RemoteOutcome.Ok) applyRemoteTailor(jobId, remote.value)
-            }
-        }
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 val application = host!!.ensureApplicationPublic(
@@ -905,52 +888,6 @@ class CvLabViewModel(shared: RadarSharedState, host: RadarHost? = null) : RadarS
             it.copy(sniper = active.copy(cvPdfPath = cvFile.absolutePath, coverPdfPath = coverFile.absolutePath))
         }
 
-        if (current.apiAuthToken.isBlank()) return
-        val resume = buildResume(profile, sniper)
-        val employer = current.ranked(sniper.jobId)?.listing?.employer.orEmpty()
-        viewModelScope.launch {
-            val allowHttp = CvImportClient.isDebuggable(host!!.getApplication<android.app.Application>())
-            val remoteCv = withContext(Dispatchers.IO) {
-                RemoteRadarClient.cvPdf(
-                    preferences = host!!.preferences,
-                    resume = resume,
-                    templateId = sniper.templateId,
-                    allowHttp = allowHttp,
-                    consent = ProcessingConsentStore.load(host!!.preferences),
-                )
-            }
-            if (remoteCv is RemoteOutcome.Ok) {
-                val file = withContext(Dispatchers.IO) {
-                    writePreviewPdf("pending-cv-${sniper.jobId}-server.pdf", remoteCv.value)
-                }
-                update { cur ->
-                    val active = cur.sniper ?: return@update cur
-                    if (active.jobId != sniper.jobId) return@update cur
-                    cur.copy(sniper = active.copy(cvPdfPath = file.absolutePath))
-                }
-            }
-            val remoteCover = withContext(Dispatchers.IO) {
-                RemoteRadarClient.coverPdf(
-                    preferences = host!!.preferences,
-                    fullName = profile.fullName,
-                    company = employer,
-                    role = sniper.jobTitle,
-                    paragraphs = SniperContent.coverLetter(sniper),
-                    allowHttp = allowHttp,
-                    consent = ProcessingConsentStore.load(host!!.preferences),
-                )
-            }
-            if (remoteCover is RemoteOutcome.Ok) {
-                val file = withContext(Dispatchers.IO) {
-                    writePreviewPdf("pending-cover-${sniper.jobId}-server.pdf", remoteCover.value)
-                }
-                update { cur ->
-                    val active = cur.sniper ?: return@update cur
-                    if (active.jobId != sniper.jobId) return@update cur
-                    cur.copy(sniper = active.copy(coverPdfPath = file.absolutePath))
-                }
-            }
-        }
     }
 
     private fun writePreviewPdf(name: String, bytes: ByteArray): File {
@@ -1413,57 +1350,7 @@ class WarRoomViewModel(shared: RadarSharedState, host: RadarHost? = null) : Rada
         contactName: String,
         contactRole: String,
     ) {
-        val o = host ?: return
-        val application = state.application(applicationId) ?: return
-        if (state.apiAuthToken.isBlank()) {
-            update { it.copy(message = "Sign in to reveal the hiring team.") }
-            return
-        }
-        if (companyDomain.isBlank()) {
-            update { it.copy(message = "Enter the company domain, e.g. acme.com") }
-            return
-        }
-        viewModelScope.launch {
-            val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
-            val result = com.jobradar.app.data.RemoteRadarClient.research(
-                preferences = o.preferences,
-                jobId = application.jobId,
-                companyDomain = companyDomain,
-                contactName = contactName,
-                contactRole = contactRole,
-                allowHttp = allowHttp,
-                consent = com.jobradar.app.data.ProcessingConsentStore.load(o.preferences),
-            )
-            when (result) {
-                is com.jobradar.app.data.RemoteOutcome.Ok -> {
-                    val contact = result.value
-                    val verification = when (contact.verification.lowercase()) {
-                        "public_verified" -> com.jobradar.app.data.ContactVerification.PUBLIC_VERIFIED
-                        "pattern_inferred" -> com.jobradar.app.data.ContactVerification.PATTERN_INFERRED
-                        "smtp_deliverable" -> com.jobradar.app.data.ContactVerification.SMTP_DELIVERABLE
-                        else -> com.jobradar.app.data.ContactVerification.UNKNOWN
-                    }
-                    withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        o.store.saveHiringContact(
-                            com.jobradar.app.data.HiringContactEntity(
-                                contactId = contact.contactId.ifBlank { java.util.UUID.randomUUID().toString() },
-                                applicationId = applicationId,
-                                name = contact.name,
-                                roleTitle = contact.roleTitle,
-                                email = contact.email.lowercase(),
-                                verification = verification,
-                                catchAllDomain = contact.catchAllDomain,
-                                sourceNote = contact.sourceNote,
-                                createdAt = System.currentTimeMillis(),
-                            ),
-                        )
-                    }
-                    o.refreshWarRoomSuspend()
-                    update { it.copy(message = "Inside Track verified ${contact.email}") }
-                }
-                is com.jobradar.app.data.RemoteOutcome.Error -> update { it.copy(message = result.message) }
-            }
-        }
+        update { it.copy(message = "Hiring-team research is not available on-device.") }
     }
 
     fun recordInboxSignal(
@@ -1738,7 +1625,7 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
             it.copy(
                 remoteProcessingConsent = consent.granted.isNotEmpty(),
                 message = if (enabled) {
-                    "Remote processing on · backend features allowed"
+                    "Remote processing on · on-device features only"
                 } else {
                     "Remote processing off · on-device only"
                 },
@@ -1752,140 +1639,6 @@ class AuthSettingsViewModel(shared: RadarSharedState, host: RadarHost? = null) :
         if (resolved == state.timezone) return
         o.preferences.edit().putString("timezone", resolved).apply()
         update { it.copy(timezone = resolved, message = "Quiet hours use $resolved") }
-        if (state.apiAuthToken.isBlank()) return
-        viewModelScope.launch {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.jobradar.app.data.RemoteRadarClient.patchPreferences(
-                    preferences = o.preferences,
-                    patch = kotlinx.serialization.json.buildJsonObject { put("timezone", resolved) },
-                    allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication()),
-                    consent = com.jobradar.app.data.ProcessingConsentStore.load(o.preferences),
-                )
-            }
-        }
-    }
-
-    fun setApiBaseUrl(value: String) {
-        val o = host ?: return
-        val candidate = value.trim().trimEnd('/')
-        val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
-        val valid = runCatching { java.net.URL(candidate) }.getOrNull()
-            ?.let { com.jobradar.app.data.CvImportClient.isAllowedUrl(it, allowHttp) } == true
-        if (!valid) {
-            update {
-                it.copy(
-                    message = if (allowHttp) {
-                        "Enter an http(s) API base URL, e.g. ${com.jobradar.app.data.CvImportClient.DEFAULT_BASE_URL}"
-                    } else {
-                        "Release builds require an https:// API base URL"
-                    },
-                )
-            }
-            return
-        }
-        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.PREFS_KEY, candidate).apply()
-        update { it.copy(apiBaseUrl = candidate, message = "Import service set to $candidate") }
-    }
-
-    fun setApiAuthToken(token: String) {
-        val o = host ?: return
-        val clean = token.trim()
-        val stored = runCatching { com.jobradar.app.data.AuthTokenCrypto.encrypt(clean) }.getOrNull()
-        if (clean.isNotBlank() && stored == null) {
-            update { it.copy(message = "Could not store the token securely on this device") }
-            return
-        }
-        o.preferences.edit().putString(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY, stored.orEmpty()).apply()
-        update {
-            it.copy(
-                apiAuthToken = clean,
-                message = if (clean.isBlank()) "Backend token cleared" else "Backend token saved",
-            )
-        }
-        o.refreshLiveFeedPublic()
-    }
-
-    fun registerAccount(email: String, password: String, fullName: String) {
-        val o = host ?: return
-        viewModelScope.launch {
-            update { it.copy(authLoading = true, message = "Creating account…") }
-            val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
-            when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, true, email, password, fullName, allowHttp)) {
-                is com.jobradar.app.data.AuthResult.Success -> {
-                    o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Account created", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
-                    o.refreshLiveFeedPublic()
-                }
-                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
-            }
-        }
-    }
-
-    fun signInAccount(email: String, password: String) {
-        val o = host ?: return
-        viewModelScope.launch {
-            update { it.copy(authLoading = true, message = "Signing in…") }
-            val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
-            when (val result = com.jobradar.app.data.AuthClient.authenticate(o.preferences, false, email, password, "", allowHttp)) {
-                is com.jobradar.app.data.AuthResult.Success -> {
-                    o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, authLoading = false, message = "Signed in", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
-                    o.refreshLiveFeedPublic()
-                }
-                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(authLoading = false, message = result.error) }
-            }
-        }
-    }
-
-    fun signOutAccount() {
-        val o = host ?: return
-        o.preferences.edit()
-            .remove(com.jobradar.app.data.CvImportClient.TOKEN_PREFS_KEY)
-            .remove(com.jobradar.app.data.AuthClient.REFRESH_TOKEN_PREFS_KEY)
-            .apply()
-        runCatching { com.jobradar.app.data.AuthTokenCrypto.delete(o.getApplication()) }
-        update { it.copy(apiAuthToken = "", authLoading = false, message = "Signed out") }
-        o.refreshLiveFeedPublic()
-    }
-
-    fun verifyPlayBilling(purchaseToken: String) {
-        val o = host ?: return
-        viewModelScope.launch {
-            val result = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.jobradar.app.data.AuthClient.verifyPlayPurchase(o.preferences, purchaseToken, com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication()))
-            }
-            update { it.copy(message = result) }
-        }
-    }
-
-    fun continueWithGoogle(activity: android.app.Activity?) {
-        val o = host ?: return
-        if (activity == null) {
-            update { it.copy(message = "Google Sign-In needs a foreground activity.") }
-            return
-        }
-        val clientId = o.getApplication<android.app.Application>()
-            .getString(com.jobradar.app.R.string.google_server_client_id).trim()
-        if (clientId.isBlank()) {
-            update { it.copy(message = "Google Sign-In is not configured for this build.") }
-            return
-        }
-        viewModelScope.launch {
-            val idToken = runCatching { com.jobradar.app.data.GoogleSignIn.idToken(activity, clientId) }.getOrNull()
-            if (idToken.isNullOrBlank()) {
-                update { it.copy(message = "Google Sign-In was cancelled.") }
-                return@launch
-            }
-            val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(o.getApplication())
-            when (val result = com.jobradar.app.data.AuthClient.google(o.preferences, idToken, allowHttp)) {
-                is com.jobradar.app.data.AuthResult.Success -> {
-                    o.scheduleOutboxSyncPublic()
-                    update { it.copy(apiAuthToken = result.accessToken, message = "Signed in with Google", syncState = com.jobradar.app.data.SyncState.PENDING, syncStatus = com.jobradar.app.data.SyncState.PENDING, outboxSyncState = com.jobradar.app.data.SyncState.PENDING) }
-                    o.refreshLiveFeedPublic()
-                }
-                is com.jobradar.app.data.AuthResult.Failure -> update { it.copy(message = result.error) }
-            }
-        }
     }
 }
 

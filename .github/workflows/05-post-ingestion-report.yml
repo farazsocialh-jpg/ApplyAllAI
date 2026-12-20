@@ -115,7 +115,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --quiet -r requirements.txt
+      - run: python -m pip install --quiet -r requirements-fetch.txt
       - name: Run DuckDB aggregation
         run: python scripts/analyze_hf_jobs.py | tee analysis_output.txt
         env:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Sharded, time-budgeted batch harvester for employer career pages.
 
-Reuses ``backend.app.services.engines.web_crawler_engine.crawl_site`` (sitemap +
-Schema.org JobPosting JSON-LD) and ``scripts.fetch_sources.normalize_record``.
+Reuses ``scripts.web_crawler_engine.crawl_site`` (sitemap + Schema.org
+JobPosting JSON-LD) and ``scripts.fetch_sources.normalize_record``.
 No new crawler, no new job schema, no new dedupe tier.
 """
 
@@ -24,10 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import fetch_sources  # noqa: E402
 
-try:
-    from backend.app.services.engines.web_crawler_engine import crawl_site
-except Exception:  # pragma: no cover - fallback import path
-    from web_crawler_engine import crawl_site  # type: ignore
+from web_crawler_engine import crawl_site
 
 
 def _as_dt(value) -> Optional[datetime]:

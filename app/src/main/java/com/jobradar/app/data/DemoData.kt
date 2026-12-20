@@ -11,15 +11,14 @@ import com.jobradar.core.trust.TrustDraft
 /**
  * Offline demo fixtures.
  *
- * Phase 1's discovery workers (Tier 1-3 ATS/sitemap collection) live on the FastAPI
- * side and are not part of this Android increment. Until they exist the app runs on
- * these clearly-labelled demo listings so the radar, trust gate, outbox and Direct
- * Apply loop can be exercised end to end. The employers, links and listings are
+ * Debug builds run on these clearly-labelled demo listings so the radar, trust
+ * gate, outbox and Direct Apply loop can be exercised end to end without a
+ * network. The employers, links and listings are
  * invented and the URLs are example.com placeholders, never real postings.
  */
 object DemoData {
 
-    val DEMO_NOTICE: String = if (BuildConfig.DEBUG) "Demo listings · not real postings · discovery workers land in the backend increment" else ""
+    val DEMO_NOTICE: String = if (BuildConfig.DEBUG) "Demo listings · not real postings" else ""
 
     val personas: List<Persona> = if (BuildConfig.DEBUG) listOf(
         Persona(

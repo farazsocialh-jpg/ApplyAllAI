@@ -1,10 +1,8 @@
 package com.jobradar.core.contracts
 
 /**
- * Canonical job data contracts shared by the Android client and the FastAPI
- * backend. Wire values are stable strings; this file is the Kotlin half of the
- * contract and `backend/app/contracts.py` is the Python half. A contract test
- * compares the two vocabularies.
+ * Canonical job data contracts for the Android client. Wire values are stable
+ * strings produced by the ingestion pipeline and read by the client.
  *
  * Rule: an unknown or missing value never becomes a positive answer. Every
  * `fromWire` overload falls back to the neutral state (`UNKNOWN` / `UNCLEAR`).

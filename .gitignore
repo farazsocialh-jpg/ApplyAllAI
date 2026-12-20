@@ -20,11 +20,6 @@ __pycache__/
 .venv/
 *.egg-info/
 
-# Cloudflare Worker
-cloudflare-api/node_modules/
-
 # Generated company universe (large; use artifacts/HF)
 data/company_universe.jsonl
 data/company_universe.jsonl.tmp
-cloudflare-api/.wrangler/
-cloudflare-api/dist/

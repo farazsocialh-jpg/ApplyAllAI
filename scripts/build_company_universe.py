@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a bounded company-universe JSONL file from public discovery sources.
 
-Reuses ``backend.app.services.company_discovery`` helpers (Wikidata + GLEIF).
+Reuses ``scripts.company_discovery`` helpers (Wikidata + GLEIF).
 Does not re-implement SPARQL or GLEIF HTTP.  Writes atomically so a failed
 run never clobbers a previous output file.
 """
@@ -55,7 +55,7 @@ def normalize_domain(url: str) -> str:
 
 def _dedupe_key(candidate, domain: str) -> str:
     try:
-        from backend.app.services.company_discovery import normalize_company_name
+        from company_discovery import normalize_company_name
 
         name_key = normalize_company_name(candidate.company_name)
     except Exception:
@@ -70,7 +70,7 @@ def build_for_country(
     max_per_country: int,
     sleep_seconds: float,
 ) -> List[Dict[str, Any]]:
-    from backend.app.services.company_discovery import (
+    from company_discovery import (
         gleif_companies,
         wikidata_companies,
     )
@@ -99,7 +99,7 @@ def build_for_country(
         if not domain:
             continue
         try:
-            from backend.app.services.company_discovery import normalize_company_name
+            from company_discovery import normalize_company_name
 
             name_key = normalize_company_name(cand.company_name)
         except Exception:
@@ -116,7 +116,7 @@ def build_for_country(
         normalized_name = (getattr(cand, "normalized_name", "") or "").strip()
         if not normalized_name:
             try:
-                from backend.app.services.company_discovery import normalize_company_name
+                from company_discovery import normalize_company_name
 
                 normalized_name = normalize_company_name(company_name)
             except Exception:

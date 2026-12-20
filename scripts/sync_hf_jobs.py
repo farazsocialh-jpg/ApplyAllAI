@@ -422,7 +422,7 @@ def main(argv=None):
                 worldwide = False
                 remote_scope = "UNCLEAR"
                 try:
-                    from backend.app.services.remote_eligibility import classify_remote
+                    from remote_eligibility import classify_remote
                     elig = classify_remote(
                         r.get("description_text") or r.get("description"),
                         r.get("work_mode") or ("remote" if r.get("remote") else None),

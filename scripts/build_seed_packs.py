@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """Build gzipped ATS/career-page seed packs for offline Android use.
 
-Heavy discovery (Wikidata/Common Crawl/CT) belongs in CI or a CLI run, never
-in the SnapDeploy web server. This script writes
-``app/src/main/assets/seeds/{region}.json.gz`` and, when ``NEON_DATABASE_URL``
-is set, upserts discovered company sources into Postgres.
+Heavy discovery (Wikidata/Common Crawl/CT) belongs in CI or a CLI run. This
+script writes ``app/src/main/assets/seeds/{region}.json.gz`` for offline use.
 """
 
 from __future__ import annotations
 
 import gzip
 import json
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -67,36 +64,5 @@ def write_packs() -> None:
         print(f"wrote {path}")
 
 
-def upsert_neon() -> None:
-    dsn = os.environ.get("NEON_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if not dsn:
-        return
-    try:
-        import psycopg  # type: ignore[import-not-found]
-    except Exception:
-        print("psycopg unavailable; skipping Neon upsert")
-        return
-    rows = []
-    for region, companies in STARTER.items():
-        for c in companies:
-            rows.append((c["domain"], c.get("careers_url"), c.get("ats_provider"), c.get("ats_slug"), c.get("country"), c.get("language"), float(c.get("confidence") or 0)))
-    try:
-        with psycopg.connect(dsn) as conn:
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS company_sources (domain TEXT PRIMARY KEY, careers_url TEXT, ats_provider TEXT, ats_slug TEXT, country TEXT, language TEXT, confidence DOUBLE PRECISION, updated_at TIMESTAMPTZ DEFAULT now())"
-            )
-            for row in rows:
-                conn.execute(
-                    "INSERT INTO company_sources (domain, careers_url, ats_provider, ats_slug, country, language, confidence) VALUES (%s,%s,%s,%s,%s,%s,%s) "
-                    "ON CONFLICT (domain) DO UPDATE SET careers_url=EXCLUDED.careers_url, ats_provider=EXCLUDED.ats_provider, ats_slug=EXCLUDED.ats_slug, country=EXCLUDED.country, language=EXCLUDED.language, confidence=EXCLUDED.confidence, updated_at=now()",
-                    row,
-                )
-            conn.commit()
-        print(f"upserted {len(rows)} company sources into Neon")
-    except Exception as exc:
-        print(f"Neon upsert failed: {exc}")
-
-
 if __name__ == "__main__":
     write_packs()
-    upsert_neon()

@@ -83,7 +83,7 @@ SKILL_VOCAB = (
     "python", "sql", "java", "kotlin", "javascript", "typescript", "react", "node",
     "aws", "azure", "gcp", "docker", "kubernetes", "terraform", "linux", "git",
     "power bi", "tableau", "excel", "spark", "airflow", "dbt", "snowflake",
-    "machine learning", "pytorch", "tensorflow", "fastapi", "django", "spring",
+    "machine learning", "pytorch", "tensorflow", "django", "spring",
     "figma", "salesforce", "sap", "autocad", "accounting", "nursing", "logistics",
     "ftir", "xrd", "sem", "gc-ms", "hplc", "aas", "spss", "arcgis", "osemosys",
     "origin", "chemdraw", "nanomaterials", "fuel cells", "wastewater",

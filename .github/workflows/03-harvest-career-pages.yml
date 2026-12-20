@@ -44,8 +44,8 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-          cache-dependency-path: 'requirements.txt'
-      - run: pip install -r requirements.txt
+          cache-dependency-path: 'requirements-fetch.txt'
+      - run: pip install -r requirements-fetch.txt
       - name: Harvest career pages
         run: >-
           python scripts/harvest_career_pages.py
@@ -80,8 +80,8 @@ jobs:
         with:
           python-version: '3.11'
           cache: 'pip'
-          cache-dependency-path: 'requirements.txt'
-      - run: pip install -r requirements.txt
+          cache-dependency-path: 'requirements-fetch.txt'
+      - run: pip install -r requirements-fetch.txt
       - uses: actions/download-artifact@v4
         with:
           path: career_artifacts/

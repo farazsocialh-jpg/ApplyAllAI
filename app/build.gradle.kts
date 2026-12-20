@@ -19,7 +19,6 @@ extensions.configure<ApplicationExtension> {
         targetSdk = 35
         versionCode = 2
         versionName = "0.3.0-phase3"
-        buildConfigField("String", "DEFAULT_API_BASE_URL", "\"${project.findProperty("APPLYALLAI_API_BASE_URL") ?: System.getenv("APPLYALLAI_API_BASE_URL") ?: "https://applyallai.onrender.com"}\"")
     }
 
     signingConfigs {
@@ -124,10 +123,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.browser)
-    // AndroidX Credential Manager for Google Sign-In (Apache-2.0).
-    implementation("androidx.credentials:credentials:1.3.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.0")
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     implementation(libs.sqlcipher.android)

@@ -149,7 +149,7 @@ fun JobDeepDiveScreen(
 
     LaunchedEffect(listing.id, listing.title, listing.description) {
         val prefs = context.getSharedPreferences("radar", android.content.Context.MODE_PRIVATE)
-        val allowHttp = com.jobradar.app.data.CvImportClient.isDebuggable(context)
+        val allowHttp = true
         when (val r = PhaseIntelligenceClient.sponsorship(prefs, listing.title, listing.description, allowHttp)) {
             is PhaseOutcome.Ok -> phaseSponsorship = r.value
             is PhaseOutcome.Error -> Unit

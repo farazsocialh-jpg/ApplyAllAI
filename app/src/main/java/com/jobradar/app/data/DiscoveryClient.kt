@@ -15,15 +15,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPInputStream
-import java.net.URLEncoder
 import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -39,14 +34,18 @@ sealed interface DiscoveryResult {
         val total: Int = listings.size,
         val hasMore: Boolean = false,
         val nextCursor: Int? = null,
-        /** Backend is discovering companies/crawling jobs for this market. */
         val crawlInProgress: Boolean = false,
     ) : DiscoveryResult
     data class Failure(val error: String) : DiscoveryResult
 }
 
+/**
+ * Client-side discovery: the Hugging Face dataset CDN (`Ferax12/applyallai-jobs`)
+ * gzipped edge shards plus the zero-key Remotive/Arbeitnow public feeds.
+ *
+ * There is no backend: no /api/… endpoint, no auth token and no server URL.
+ */
 object DiscoveryClient {
-    private const val ENDPOINT = "/api/v1/discovery/scan"
 
     private data class CachedShard(val listings: List<Listing>, val total: Int, val fetchedAt: Long)
     private val shardCacheLock = Any()
@@ -68,222 +67,7 @@ object DiscoveryClient {
         }
     }
 
-    suspend fun scan(
-        preferences: SharedPreferences,
-        connector: String,
-        board: String,
-        allowHttp: Boolean,
-    ): DiscoveryResult = withContext(Dispatchers.IO) {
-        val base = CvImportClient.baseUrl(preferences)
-        val encConnector = URLEncoder.encode(connector.trim(), "UTF-8")
-        val encBoard = URLEncoder.encode(board.trim(), "UTF-8")
-        val parsedUrl = runCatching { URL("$base$ENDPOINT?connector=$encConnector&board=$encBoard") }.getOrNull()
-        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
-            return@withContext DiscoveryResult.Failure(
-                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
-            )
-        }
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                doInput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 discovery")
-                val token = CvImportClient.authToken(preferences)
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-            }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext DiscoveryResult.Failure("Board scan failed (HTTP $code).")
-            }
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            val root = Json.parseToJsonElement(body).jsonObject
-            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                parseListing(obj, connector, board)
-            }
-            DiscoveryResult.Success(items)
-        } catch (_: Exception) {
-            DiscoveryResult.Failure("Could not reach discovery service.")
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    suspend fun fetchFeed(
-        preferences: SharedPreferences,
-        allowHttp: Boolean,
-    ): DiscoveryResult = withContext(Dispatchers.IO) {
-        val token = CvImportClient.authToken(preferences)
-        if (token.isBlank()) {
-            return@withContext DiscoveryResult.Success(emptyList())
-        }
-        val base = CvImportClient.baseUrl(preferences)
-        val parsedUrl = runCatching { URL("$base/api/v1/radar/feed") }.getOrNull()
-        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
-            return@withContext DiscoveryResult.Failure(
-                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
-            )
-        }
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                doInput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 discovery")
-                setRequestProperty("Authorization", "Bearer $token")
-            }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                return@withContext DiscoveryResult.Failure("Feed fetch failed (HTTP $code).")
-            }
-            val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-            val root = Json.parseToJsonElement(body).jsonObject
-            val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val prov = obj["provenance"] as? JsonObject
-                val connector = prov?.str("connector") ?: obj.str("connector") ?: "live"
-                val board = prov?.str("board") ?: obj.str("board") ?: connector
-                parseListing(obj, connector, board)
-            }
-            DiscoveryResult.Success(items)
-        } catch (_: Exception) {
-            DiscoveryResult.Failure("Could not reach discovery service.")
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    /**
-     * Multi-engine catalog search: local FTS/ranking plus the backend's feeds,
-     * boards and (on the pro tier) paid API results.
-     */
-    suspend fun searchJobs(
-        preferences: SharedPreferences,
-        roles: List<String> = emptyList(),
-        skills: List<String> = emptyList(),
-        location: String? = null,
-        country: String? = null,
-        city: String? = null,
-        workModes: List<String> = emptyList(),
-        employmentTypes: List<String> = emptyList(),
-        remoteScopes: List<String> = emptyList(),
-        seniorities: List<String> = emptyList(),
-        postedWithinDays: Int = 0,
-        query: String? = null,
-        closingSoon: Boolean = false,
-        tier: String = "free",
-        limit: Int = 25,
-        offset: Int = 0,
-        allJobs: Boolean = false,
-        mode: String = "matched",
-        needsSponsorship: Boolean = false,
-        allowHttp: Boolean,
-        residenceCountry: String? = null,
-    ): DiscoveryResult = withContext(Dispatchers.IO) {
-        val base = CvImportClient.baseUrl(preferences)
-        val parsedUrl = runCatching { URL("$base/api/v1/jobs/search") }.getOrNull()
-        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
-            return@withContext DiscoveryResult.Failure(
-                if (allowHttp) "Invalid API base URL." else "Release builds require an https:// API base URL.",
-            )
-        }
-        val payload = buildJsonObject {
-            put("roles", buildJsonArray { roles.forEach { add(it) } })
-            put("skills", buildJsonArray { skills.forEach { add(it) } })
-            put("work_modes", buildJsonArray { workModes.forEach { add(it) } })
-            put("employment_types", buildJsonArray { employmentTypes.forEach { add(it) } })
-            put("remote_scopes", buildJsonArray { remoteScopes.forEach { add(it) } })
-            put("seniorities", buildJsonArray { seniorities.forEach { add(it) } })
-            put("posted_within_days", postedWithinDays)
-            put("tier", tier)
-            put("limit", limit)
-            put("offset", offset)
-            put("all_jobs", allJobs)
-            put("mode", mode)
-            // Eligibility facts: the backend decides, the client only states them.
-            put("needs_sponsorship", needsSponsorship)
-            residenceCountry?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all { c -> c.isLetter() } }
-                ?.let { put("residence_country", it) }
-            location?.trim()?.takeIf { it.isNotEmpty() }?.let { put("location", it) }
-            country?.trim()?.takeIf { it.isNotEmpty() }?.let { put("country", it) }
-            city?.trim()?.takeIf { it.isNotEmpty() }?.let { put("city", it) }
-            if (closingSoon) put("closing_soon", true)
-            query?.trim()?.takeIf { it.isNotEmpty() }?.let { put("query", it) }
-        }
-        val backoffs = longArrayOf(4_000L, 8_000L, 12_000L)
-        var lastError = "Could not reach the job search service."
-        for (attempt in 0..3) {
-            var connection: HttpURLConnection? = null
-            try {
-                connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 10_000
-                    readTimeout = 45_000
-                    doInput = true
-                    doOutput = true
-                    useCaches = false
-                    instanceFollowRedirects = false
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("User-Agent", "APPLYALLAI/0.3 jobs-search")
-                    val token = CvImportClient.authToken(preferences)
-                    if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-                }
-                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                val code = connection.responseCode
-                if (code in 200..299) {
-                    val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-                    val root = Json.parseToJsonElement(body).jsonObject
-                    val items = (root["listings"] as? JsonArray).orEmpty().mapNotNull { el ->
-                        val obj = el as? JsonObject ?: return@mapNotNull null
-                        parseSearchListing(obj)
-                    }
-                    val total = (root["total"] as? JsonPrimitive)?.content?.toIntOrNull()
-                        ?: (root["total_count"] as? JsonPrimitive)?.content?.toIntOrNull()
-                        ?: items.size
-                    val hasMore = (root["has_more"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
-                    val nextCursor = (root["next_cursor"] as? JsonPrimitive)?.content?.toIntOrNull()
-                    val crawlInProgress = (root["crawl_in_progress"] as? JsonPrimitive)
-                        ?.content?.toBooleanStrictOrNull() ?: false
-                    return@withContext DiscoveryResult.Success(
-                        items,
-                        total = total,
-                        hasMore = hasMore,
-                        nextCursor = nextCursor,
-                        crawlInProgress = crawlInProgress,
-                    )
-                }
-                if (code in setOf(502, 503, 504) && attempt < 3) {
-                    lastError = "Job search failed (HTTP $code)."
-                    Thread.sleep(backoffs[attempt])
-                    continue
-                }
-                return@withContext DiscoveryResult.Failure("Job search failed (HTTP $code).")
-            } catch (e: Exception) {
-                val retryable = e is java.net.SocketTimeoutException
-                lastError = e.message ?: "Could not reach the job search service."
-                if (retryable && attempt < 3) {
-                    Thread.sleep(backoffs[attempt])
-                    continue
-                }
-                return@withContext DiscoveryResult.Failure("Could not reach the job search service.")
-            } finally {
-                connection?.disconnect()
-            }
-        }
-        return@withContext DiscoveryResult.Failure(lastError)
-    }
+    private fun isHttps(url: URL): Boolean = url.protocol == "https" && url.host.isNotBlank()
 
     sealed interface EdgeShardResult {
         data class Updated(val listings: List<Listing>, val total: Int = listings.size) : EdgeShardResult
@@ -291,7 +75,6 @@ object DiscoveryClient {
         data class Failure(val error: String) : EdgeShardResult
     }
 
-    /** Region bucket for the geo-ring shard fallback. */
     private fun regionForCountry(cc: String): String? = when (cc.uppercase()) {
         "PK", "IN", "BD", "LK", "NP", "SG", "MY", "PH", "ID", "VN", "TH", "AU", "NZ", "JP", "KR" -> "apac"
         "AE", "SA", "QA", "KW", "BH", "OM", "EG", "JO", "LB", "MA", "TN", "TR" -> "mena"
@@ -490,8 +273,6 @@ object DiscoveryClient {
         }
     }
 
-    // Removed dead datasets-server paths (searchHuggingFaceCatalog, fetchExplorePage).
-
     internal fun parseExploreListing(obj: JsonObject): Listing? {
         val title = obj.str("title") ?: return null
         val applyUrl = obj.str("apply_url")
@@ -541,7 +322,7 @@ object DiscoveryClient {
                 employer = EmployerLegitimacy.PROBABLE,
                 listing = ListingAuthenticity.PLAUSIBLE,
                 activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
-                evidence = listOf("Explore via backend"),
+                evidence = listOf("Explore via Hugging Face catalog"),
             ),
             postedAt = postedAt,
             closingAt = obj.str("closing_date") ?: obj.str("closing_at"),
@@ -564,142 +345,33 @@ object DiscoveryClient {
     }
 
     /**
-     * Pre-warm the search service for the startup gate. A cold Render instance
-     * often times out on the first request, so one retry is allowed here.
+     * Local geographic suggestions. The former backend country/city service was
+     * removed, so filters use the codes already published in the dataset.
      */
-    suspend fun wakeService(
-        preferences: SharedPreferences,
-        allowHttp: Boolean,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val base = CvImportClient.baseUrl(preferences)
-        val parsedUrl = runCatching { URL("$base/api/v1/health") }.getOrNull()
-            ?: return@withContext false
-        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext false
-        val token = CvImportClient.authToken(preferences)
-        if (probeHealth(parsedUrl, token)) return@withContext true
-        Thread.sleep(2_000L)
-        if (probeHealth(parsedUrl, token)) return@withContext true
-        Thread.sleep(3_000L)
-        probeHealth(parsedUrl, token)
-    }
-
-    /** One HEAD-style liveness probe against `/api/v1/health`. */
-    private fun probeHealth(url: URL, token: String): Boolean {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 20_000
-                doInput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 startup")
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-            }
-            connection.responseCode in 200..299
-        } catch (_: Exception) {
-            false
-        } finally {
-            connection?.disconnect()
-        }
-    }
-
-    /** Dynamic country list from the backend (GeoNames + live catalog). */
     suspend fun fetchCountries(
         preferences: SharedPreferences,
         query: String = "",
         allowHttp: Boolean,
-    ): List<GeoCountry> = withContext(Dispatchers.IO) {
-        val base = CvImportClient.baseUrl(preferences)
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val parsedUrl = runCatching { URL("$base/api/v1/geo/countries?q=$encoded") }.getOrNull()
-            ?: return@withContext emptyList()
-        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext emptyList()
-        getJson(parsedUrl, preferences)?.let { root ->
-            (root["countries"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val code = obj.str("code") ?: return@mapNotNull null
-                val name = obj.str("name") ?: code
-                GeoCountry(code, name)
-            }
-        } ?: emptyList()
-    }
+    ): List<GeoCountry> = COUNTRY_NAMES.entries
+        .map { (name, code) -> GeoCountry(code, name.replaceFirstChar { it.uppercase() }) }
+        .distinctBy { it.code }
+        .filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
 
-    /** Dynamic city list for one country code. */
     suspend fun fetchCities(
         preferences: SharedPreferences,
         country: String,
         query: String = "",
         allowHttp: Boolean,
-    ): List<GeoCity> = withContext(Dispatchers.IO) {
-        val base = CvImportClient.baseUrl(preferences)
-        val encCountry = URLEncoder.encode(country.trim(), "UTF-8")
-        val encQuery = URLEncoder.encode(query.trim(), "UTF-8")
-        val parsedUrl = runCatching {
-            URL("$base/api/v1/geo/cities?country=$encCountry&q=$encQuery")
-        }.getOrNull() ?: return@withContext emptyList()
-        if (!CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) return@withContext emptyList()
-        getJson(parsedUrl, preferences)?.let { root ->
-            (root["cities"] as? JsonArray).orEmpty().mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val name = obj.str("name") ?: return@mapNotNull null
-                GeoCity(name, obj.str("country_code") ?: country, obj.str("country_name") ?: "")
-            }
-        } ?: emptyList()
-    }
-
-    private suspend fun getJson(url: URL, preferences: SharedPreferences): JsonObject? {
-        val token = CvImportClient.authToken(preferences)
-        var attempt = 0
-        while (true) {
-            attempt++
-            val connection = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8_000
-                readTimeout = 25_000
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 geo")
-                if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
-            }
-            try {
-                val code = connection.responseCode
-                if (code in 200..299) {
-                    val body = String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
-                    return Json.parseToJsonElement(body).jsonObject
-                }
-                if (code in listOf(502, 503, 504) && attempt == 1) {
-                    connection.disconnect()
-                    kotlinx.coroutines.delay(2_000L)
-                    continue
-                }
-                return null
-            } catch (e: java.net.SocketTimeoutException) {
-                if (attempt == 1) {
-                    connection.disconnect()
-                    kotlinx.coroutines.delay(2_000L)
-                    continue
-                }
-                return null
-            } catch (_: Exception) {
-                return null
-            } finally {
-                connection.disconnect()
-            }
-        }
-    }
+    ): List<GeoCity> = emptyList()
 
     /**
-     * On-device fallback used when the backend is unreachable: the zero-key
-     * Remotive and Arbeitnow feeds, normalized into the same Listing model.
+     * On-device fallback: the zero-key Remotive and Arbeitnow feeds, normalized
+     * into the same Listing model.
      */
     suspend fun fetchPublicFeed(): DiscoveryResult = withContext(Dispatchers.IO) {
         val listings = mutableListOf<Listing>()
         val remotiveUrl = runCatching { URL("https://remotive.com/api/remote-jobs?limit=100") }.getOrNull()
-        if (remotiveUrl != null && CvImportClient.isAllowedUrl(remotiveUrl, allowHttp = true)) {
+        if (remotiveUrl != null && isHttps(remotiveUrl)) {
             runCatching {
                 val root = Json.parseToJsonElement(getText(remotiveUrl)).jsonObject
                 (root["jobs"] as? JsonArray).orEmpty().forEach { el ->
@@ -714,14 +386,13 @@ object DiscoveryClient {
                         postedAt = obj.str("publication_date"),
                         employmentType = obj.str("job_type"),
                         remote = true,
-                        salary = obj.str("salary"),
                         label = "Remotive",
                     )?.let(listings::add)
                 }
             }
         }
         val arbeitnowUrl = runCatching { URL("https://www.arbeitnow.com/api/job-board-api") }.getOrNull()
-        if (arbeitnowUrl != null && CvImportClient.isAllowedUrl(arbeitnowUrl, allowHttp = true)) {
+        if (arbeitnowUrl != null && isHttps(arbeitnowUrl)) {
             runCatching {
                 val root = Json.parseToJsonElement(getText(arbeitnowUrl)).jsonObject
                 (root["data"] as? JsonArray).orEmpty().take(100).forEach { el ->
@@ -736,7 +407,6 @@ object DiscoveryClient {
                         postedAt = obj.str("created_at"),
                         employmentType = (obj["job_types"] as? JsonArray)?.firstOrNull()?.let { (it as? JsonPrimitive)?.content },
                         remote = (obj["remote"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false,
-                        salary = null,
                         label = "Arbeitnow",
                     )?.let(listings::add)
                 }
@@ -778,7 +448,6 @@ object DiscoveryClient {
         postedAt: String?,
         employmentType: String?,
         remote: Boolean,
-        salary: String?,
         label: String,
     ): Listing? {
         val cleanTitle = title?.trim().orEmpty()
@@ -842,7 +511,6 @@ object DiscoveryClient {
             postedHoursAgo = hoursSince(obj.str("posted_at")) ?: 24.0,
             postedAt = obj.str("posted_at"),
             closingAt = obj.str("closing_at") ?: obj.str("expires_at"),
-            // Canonical contract fields; absent values stay neutral (never positive).
             sponsorship = SponsorshipState.fromWire(obj.str("sponsorship")),
             sponsorLicence = SponsorLicence.fromWire(obj.str("sponsor_licence")),
             remoteScope = RemoteScope.fromWire(obj.str("remote_scope")),
@@ -887,7 +555,6 @@ object DiscoveryClient {
         )
     }
 
-    /** Normalize a backend work-mode string to `remote`/`hybrid`/`onsite`/`unknown`. */
     private fun normalizeWorkMode(value: String?, location: String?): String = when (value?.trim()?.lowercase()) {
         "remote" -> "remote"
         "hybrid" -> "hybrid"
@@ -916,11 +583,6 @@ object DiscoveryClient {
         return ((System.currentTimeMillis() - instant.toEpochMilli()) / 3_600_000.0).coerceAtLeast(0.0)
     }
 
-    /**
-     * Structure-preserving HTML-to-text for the on-device feed fallback: keeps
-     * headings, paragraph breaks and bullets so the Job Deep Dive can render
-     * sections instead of one flattened sentence.
-     */
     private fun stripHtml(value: String): String =
         value.replace(Regex("(?is)<(script|style|head|noscript|template|svg)\\b[^>]*>.*?</\\1\\s*>"), " ")
             .replace(Regex("(?i)<br\\s*/?>"), "\n")
@@ -948,45 +610,6 @@ object DiscoveryClient {
     private fun JsonObject.num(key: String): Double? {
         val primitive = this[key] as? JsonPrimitive ?: return null
         return primitive.content.toDoubleOrNull()
-    }
-
-    private fun parseListing(obj: JsonObject, connector: String, board: String): Listing? {
-        val extId = obj.str("external_id") ?: return null
-        val title = obj.str("title") ?: return null
-        val url = obj.str("url") ?: return null
-        val location = obj.str("location") ?: "Unspecified"
-        val isRemote = location.contains("remote", ignoreCase = true)
-        val employer = obj.str("employer") ?: obj.str("company") ?: board.replaceFirstChar { it.uppercase() }
-        val description = obj.str("description") ?: "$title at $employer ($location)"
-        val employmentType = displayEmploymentType(obj.str("employment_type"))
-        val sourceUrl = obj.str("source_url") ?: url
-        val skills = (obj["skills"] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-            .orEmpty()
-        return Listing(
-            id = "live-$connector-$board-$extId",
-            title = title,
-            employer = employer,
-            location = location,
-            remote = isRemote,
-            workMode = if (isRemote) "remote" else "unknown",
-            employmentType = employmentType,
-            salaryMin = obj.num("salary_min")?.toInt(),
-            salaryMax = obj.num("salary_max")?.toInt(),
-            salaryCurrency = obj.str("salary_currency")?.uppercase(),
-            description = description,
-            skills = skills,
-            postedHoursAgo = 1.0,
-            sourceTier = 1,
-            sourceLabel = "$connector · $board",
-            applyUrl = sourceUrl,
-            trust = TrustDraft(
-                employer = EmployerLegitimacy.PROBABLE,
-                listing = ListingAuthenticity.OFFICIAL_DIRECT,
-                activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
-                evidence = listOf("Scanned live from $connector ($board)"),
-            ),
-        )
     }
 
     private fun JsonObject.str(key: String): String? =

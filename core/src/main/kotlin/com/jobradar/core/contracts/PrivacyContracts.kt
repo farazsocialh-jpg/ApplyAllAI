@@ -1,9 +1,7 @@
 package com.jobradar.core.contracts
 
 /**
- * Privacy processing contract shared by the Android client and the FastAPI
- * backend. `backend/app/contracts.py` holds the Python half and
- * `backend/tests/test_core_data_contracts.py` compares the wire vocabularies.
+ * Privacy processing contract for the Android client.
  *
  * Rule: processing is on-device by default. Every remote purpose needs an
  * explicit grant; an unknown or missing purpose is denied.

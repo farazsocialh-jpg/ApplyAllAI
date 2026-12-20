@@ -1,32 +1,27 @@
-"""Sitemap + Schema.org ``JobPosting`` crawler.
+"""Standalone sitemap + Schema.org ``JobPosting`` crawler for the ingestion scripts.
 
-Used for employer career sites that are neither on a supported ATS nor in the
-public feeds.  JSON-LD is the authoritative shape because Google requires it
-for job rich results.
+This is the pure-Python subset of the former
+former backend web-crawler engine: it discovers job URLs from
+robots.txt/sitemaps and extracts JSON-LD ``JobPosting`` items into a minimal
+[`NormalizedJob`].  It keeps no HTTP server, database, cache or auth code and
+uses only the standard library plus ``scripts/html_text.py`` and ``httpx``.
 """
 
 from __future__ import annotations
 
+import hashlib
+import html
 import json
 import logging
 import re
 import time
-from typing import Any, Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Callable, Iterable, Mapping, Optional
 from urllib.parse import urljoin, urlparse
 
-from ..html_text import html_to_markdown
-try:
-    from ..connector_registry import get_connector_registry
-except Exception:  # pragma: no cover
-    def get_connector_registry():  # type: ignore[misc]
-        return None
-from ..job_index import (
-    NormalizedJob,
-    normalize_employment_type,
-    normalize_work_mode,
-    parse_salary_range,
-    strip_html,
-)
+from html_text import html_to_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +30,135 @@ Fetcher = Callable[[str], str]
 _JOB_PATH = re.compile(r"/(job|jobs|career|careers|position|positions|opening|openings|vacanc)", re.I)
 _LOC_RE = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>", re.I)
 
+WORK_MODES = {"remote", "hybrid", "onsite", "unknown"}
+EMPLOYMENT_TYPES = {"full-time", "part-time", "contract", "fractional", "internship", "unknown"}
+_MAX_TEXT = 200_000
+
+
+@dataclass
+class NormalizedJob:
+    """Minimal job row produced by the crawler (schema kept stable)."""
+
+    source: str
+    title: str
+    company: str
+    job_url: str
+    source_job_id: Optional[str] = None
+    location_text: Optional[str] = None
+    country: Optional[str] = None
+    work_mode: str = "unknown"
+    employment_type: str = "unknown"
+    salary_min: Optional[Decimal] = None
+    salary_max: Optional[Decimal] = None
+    salary_currency: Optional[str] = None
+    description: Optional[str] = None
+    posted_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    role_family: Optional[str] = None
+    skills: list[str] = field(default_factory=list)
+    raw: dict = field(default_factory=dict)
+
+
+def _as_decimal(value: Any) -> Optional[Decimal]:
+    if value is None or value == "":
+        return None
+    try:
+        number = Decimal(str(value).replace(",", "").strip())
+    except (InvalidOperation, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def normalize_work_mode(value: Any, *, location: str = "", title: str = "", description: str = "") -> str:
+    text = str(value or "").strip().lower().replace("_", "-")
+    if text in WORK_MODES:
+        return text
+    if text in {"telecommute", "telecommuting", "fully remote", "work from home", "wfh", "anywhere"}:
+        return "remote"
+    if text in {"partially remote", "part-remote", "hybrid-remote"}:
+        return "hybrid"
+    if text in {"in-person", "in person", "on-site", "office"}:
+        return "onsite"
+    haystack = f"{location} {title} {description[:600]}".lower()
+    if re.search(r"\b(remote|anywhere|work from home|distributed)\b", haystack):
+        return "remote"
+    if re.search(r"\bhybrid\b", haystack):
+        return "hybrid"
+    if re.search(r"\b(on-?site|in-?office|in person)\b", haystack):
+        return "onsite"
+    return "unknown"
+
+
+def normalize_employment_type(value: Any, *, description: str = "") -> str:
+    text = str(value or "").strip().lower().replace("_", "-")
+    if text in EMPLOYMENT_TYPES:
+        return text
+    if text in {"fulltime", "full time", "permanent", "regular"}:
+        return "full-time"
+    if text in {"parttime", "part time"}:
+        return "part-time"
+    if text in {"temporary", "temp", "freelance", "contractor", "fixed-term"}:
+        return "contract"
+    if text in {"intern", "co-op", "coop"}:
+        return "internship"
+    if "fractional" in text:
+        return "fractional"
+    lowered = description[:800].lower()
+    if "fractional" in lowered:
+        return "fractional"
+    return "unknown"
+
+
+def parse_salary_range(
+    minimum: Any = None,
+    maximum: Any = None,
+    currency: Any = None,
+    *,
+    text: Any = None,
+) -> tuple[Optional[Decimal], Optional[Decimal], Optional[str]]:
+    """Best-effort salary parsing shared by every connector."""
+    min_value = _as_decimal(minimum)
+    max_value = _as_decimal(maximum)
+    code = str(currency or "").strip().upper()[:3] or None
+    if (min_value is None or max_value is None) and text:
+        raw = str(text)
+        numbers = [n.replace(",", "") for n in re.findall(r"\d[\d,.]*", raw)]
+        parsed: list[Decimal] = []
+        for number in numbers[:2]:
+            value = _as_decimal(number)
+            if value is not None:
+                parsed.append(value)
+        if parsed:
+            min_value = min_value if min_value is not None else min(parsed)
+            max_value = max_value if max_value is not None else max(parsed)
+        match = re.search(r"\b(USD|EUR|GBP|CAD|AUD|CHF|INR|AED|SAR|SEK|PLN|BRL|MXN)\b", raw, re.I)
+        if code is None and match:
+            code = match.group(1).upper()
+    if min_value is not None and max_value is not None and max_value < min_value:
+        min_value, max_value = max_value, min_value
+    return min_value, max_value, code
+
+
+def strip_html(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    text = re.sub(r"(?is)<(script|style|head|noscript|template|svg)\b[^>]*>.*?</\1\s*>", " ", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
 
 def _default_fetch(url: str) -> str:
-    from .common import http_get_text
+    import httpx
 
-    return http_get_text(url)
+    response = httpx.get(
+        url,
+        timeout=15.0,
+        follow_redirects=True,
+        headers={"User-Agent": "applyallai-career-crawler/1.0"},
+    )
+    response.raise_for_status()
+    return response.text
 
 
 def _iter_jsonld_items(payload: Any):
@@ -104,8 +223,6 @@ def _job_location(value: Any) -> tuple[str, str | None]:
 def _posted(value: Any):
     if not value:
         return None
-    from datetime import datetime, timezone
-
     text = str(value).strip().replace("Z", "+00:00")
     try:
         parsed = datetime.fromisoformat(text)
@@ -129,20 +246,20 @@ def _salary(value: Any) -> tuple[Any, Any, Any]:
     return None, None, currency
 
 
-def extract_jobpostings(html: str, page_url: str = "") -> list[NormalizedJob]:
+def extract_jobpostings(html_text_input: str, page_url: str = "") -> list[NormalizedJob]:
     """Extract every Schema.org ``JobPosting`` from a page's JSON-LD blocks."""
-    if not html:
+    if not html_text_input:
         return []
+    blocks: list[Any] = []
     try:
         import extruct  # type: ignore[import-not-found]  # lazy
 
-        data = extruct.extract(html, base_url=page_url or None, syntaxes=["json-ld"])
+        data = extruct.extract(html_text_input, base_url=page_url or None, syntaxes=["json-ld"])
         blocks = data.get("json-ld", [])
-    except ImportError:  # pragma: no cover - extruct is a declared dependency
-        blocks = []
+    except ImportError:
         for match in re.finditer(
             r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
-            html,
+            html_text_input,
             re.I | re.S,
         ):
             try:
@@ -171,36 +288,31 @@ def extract_jobpostings(html: str, page_url: str = "") -> list[NormalizedJob]:
         job_url = str(item.get("url") or page_url or "").strip()
         if not title or not job_url:
             continue
-        jobs.append(
-            NormalizedJob(
-                source="schema_jsonld",
-                source_job_id=str(item.get("identifier") or "").strip() or None,
+        job = NormalizedJob(
+            source="schema_jsonld",
+            source_job_id=str(item.get("identifier") or "").strip() or None,
+            title=title,
+            company=company,
+            location_text=location_text or None,
+            country=country,
+            work_mode=normalize_work_mode(
+                "remote" if remote else None,
+                location=location_text,
                 title=title,
-                company=company,
-                location_text=location_text or None,
-                country=country,
-                work_mode=normalize_work_mode(
-                    "remote" if remote else None,
-                    location=location_text,
-                    title=title,
-                    description=description,
-                ),
-                employment_type=normalize_employment_type(employment_raw, description=description),
-                salary_min=None,
-                salary_max=None,
-                salary_currency=None,
-                description=description or None,
-                posted_at=_posted(item.get("datePosted")),
-                expires_at=_posted(item.get("validThrough")),
-                job_url=job_url,
-                raw={"jsonld": dict(item)},
-            )
+                description=description,
+            ),
+            employment_type=normalize_employment_type(employment_raw, description=description),
+            description=description or None,
+            posted_at=_posted(item.get("datePosted")),
+            expires_at=_posted(item.get("validThrough")),
+            job_url=job_url,
+            raw={"jsonld": dict(item)},
         )
-        job = jobs[-1]
         parsed_min, parsed_max, parsed_currency = parse_salary_range(minimum, maximum, currency)
         job.salary_min = parsed_min
         job.salary_max = parsed_max
         job.salary_currency = parsed_currency
+        jobs.append(job)
     return jobs
 
 
@@ -209,14 +321,10 @@ def sitemap_urls(xml: str, *, limit: int = 200) -> list[str]:
 
 
 def _robots_sitemaps(text: str) -> list[str]:
-    return [
-        match.strip()
-        for match in re.findall(r"(?im)^\s*sitemap:\s*(\S+)\s*$", text or "")
-    ]
+    return [match.strip() for match in re.findall(r"(?im)^\s*sitemap:\s*(\S+)\s*$", text or "")]
 
 
 def parse_robots_disallows(text: str) -> list[str]:
-    """Return the ``Disallow`` paths declared in a robots.txt document."""
     disallows: list[str] = []
     for line in (text or "").splitlines():
         match = re.match(r"\s*Disallow\s*:\s*(.*)$", line, re.I)
@@ -229,15 +337,10 @@ def parse_robots_disallows(text: str) -> list[str]:
 
 
 def parse_robots_txt(text: str) -> dict[str, Any]:
-    """Parse sitemaps and disallow rules from a robots.txt document."""
-    return {
-        "sitemaps": _robots_sitemaps(text),
-        "disallows": parse_robots_disallows(text),
-    }
+    return {"sitemaps": _robots_sitemaps(text), "disallows": parse_robots_disallows(text)}
 
 
 def robots_disallowed(path: str, disallows: Iterable[str]) -> bool:
-    """Whether ``path`` matches any robots.txt ``Disallow`` rule."""
     candidate = (path or "").strip() or "/"
     for rule in disallows or ():
         rule = str(rule or "").strip()
@@ -300,9 +403,7 @@ def crawl_site(
                 except Exception:
                     continue
                 fetched_sitemaps += 1
-                page_urls.extend(
-                    item for item in sitemap_urls(child, limit=max_job_pages) if _JOB_PATH.search(item)
-                )
+                page_urls.extend(item for item in sitemap_urls(child, limit=max_job_pages) if _JOB_PATH.search(item))
             elif _JOB_PATH.search(loc):
                 page_urls.append(loc)
             if len(page_urls) >= max_job_pages:
@@ -317,12 +418,12 @@ def crawl_site(
         if sleep_seconds > 0:
             sleeper(sleep_seconds)
         try:
-            html = fetch(page_url)
+            html_body = fetch(page_url)
         except Exception as exc:  # noqa: BLE001
             failures.append(urlparse(page_url).path[:120])
             logger.debug("crawl_page_failed error=%s", type(exc).__name__)
             continue
-        jobs.extend(extract_jobpostings(html, page_url))
+        jobs.extend(extract_jobpostings(html_body, page_url))
     return jobs, failures
 
 
@@ -338,3 +439,16 @@ def crawl_sites(
         found, _failures = crawl_site(site_url, fetcher=fetcher, max_job_pages=max_job_pages, registry=registry)
         jobs.extend(found)
     return jobs
+
+
+__all__ = [
+    "NormalizedJob",
+    "crawl_site",
+    "crawl_sites",
+    "extract_jobpostings",
+    "normalize_employment_type",
+    "normalize_work_mode",
+    "parse_robots_txt",
+    "parse_salary_range",
+    "strip_html",
+]

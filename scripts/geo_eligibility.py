@@ -1,6 +1,6 @@
 """Standalone batch normalizer for geographic and remote-work eligibility.
 
-Usable without an always-on backend. Reads a JSON array of job records from
+Usable without an always-on server. Reads a JSON array of job records from
 stdin (or --input) and writes normalized records to stdout (or --output).
 """
 

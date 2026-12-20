@@ -9,28 +9,25 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
- * WorkManager worker that replays pending outbox events to the backend
- * `/api/v1/sync/outbox` endpoint and marks only the events the server
- * acknowledged as synced. Runs only when a network connection is available
- * (see the Constraints in RadarViewModel.scheduleOutboxSync).
+ * WorkManager worker for the local, encrypted outbox.
+ *
+ * The app has no backend, so replay is local-only: events stay queued in Room
+ * until the user reconciles them on the device. The worker records the sync
+ * state and never opens a network connection.
  */
 enum class OutboxSyncDecision { CONTINUE, RETRY, STOP }
 
-/** Maximum WorkManager attempts before a failing outbox replay stops retrying. */
+/** Maximum WorkManager attempts before a failing replay stops retrying. */
 const val MAX_OUTBOX_RETRIES = 5
 
 /**
- * Maps an HTTP status to the worker's next step. 401 pauses and retries after a
- * silent token refresh; 409 keeps events queued for conflict resolution; 5xx
- * retries with WorkManager backoff.
+ * Maps an HTTP status to the worker's next step. Kept for the local replay
+ * contract/tests; no HTTP is performed by the worker anymore.
  */
 internal fun outboxSyncDecision(code: Int, refreshed: Boolean = false): OutboxSyncDecision = when {
     code == 401 -> if (refreshed) OutboxSyncDecision.RETRY else OutboxSyncDecision.STOP
@@ -47,24 +44,6 @@ class OutboxSyncWorker(
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val prefs = applicationContext.getSharedPreferences("radar", Context.MODE_PRIVATE)
-        val token = CvImportClient.authToken(prefs)
-        if (token.isBlank()) {
-            // Nothing to authenticate with; keep queued events and wait for sign-in.
-            setSyncState(prefs, SyncState.PAUSED_AUTH)
-            return@withContext Result.success()
-        }
-        // Cap retries so a permanently failing endpoint stops retrying forever;
-        // queued events stay intact and can be retried after a fresh schedule.
-        if (runAttemptCount >= MAX_OUTBOX_RETRIES) {
-            setSyncState(prefs, SyncState.PAUSED_AUTH)
-            return@withContext Result.failure()
-        }
-        // 401 pause: do not drop queued events; resume after re-auth.
-        if (prefs.getBoolean("outbox_paused_auth", false)) {
-            setSyncState(prefs, SyncState.PAUSED_AUTH)
-            return@withContext Result.success()
-        }
-        setSyncState(prefs, SyncState.PENDING)
         val db = try {
             RadarDatabase.build(applicationContext)
         } catch (_: Exception) {
@@ -76,82 +55,14 @@ class OutboxSyncWorker(
         } catch (_: Exception) {
             return@withContext Result.retry()
         }
-        if (pending.isEmpty()) {
-            setSyncState(prefs, SyncState.DONE)
-            return@withContext Result.success()
-        }
-
-        val allowHttp = CvImportClient.isDebuggable(applicationContext)
-        val base = CvImportClient.baseUrl(prefs)
-        val parsedUrl = runCatching { URL("$base/api/v1/sync/outbox") }.getOrNull()
-        if (parsedUrl == null || !CvImportClient.isAllowedUrl(parsedUrl, allowHttp)) {
-            return@withContext Result.failure()
-        }
-
-        val payload = replayPayload(pending)
-
-        var connection: HttpURLConnection? = null
-        try {
-            connection = (parsedUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 10_000
-                readTimeout = 30_000
-                doInput = true
-                doOutput = true
-                useCaches = false
-                instanceFollowRedirects = false
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
-                setRequestProperty("Authorization", "Bearer $token")
-                prefs.getString("outbox_etag", null)?.let { setRequestProperty("If-Match", it) }
-                setRequestProperty("User-Agent", "APPLYALLAI/0.3 outbox-sync")
-            }
-            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            val code = connection.responseCode
-            if (code == 401) {
-                // Pause without dropping queued events, then try a silent refresh.
-                prefs.edit().putBoolean("outbox_paused_auth", true).apply()
-                setSyncState(prefs, SyncState.PAUSED_AUTH)
-                val refreshed = com.jobradar.app.data.AuthClient.refresh(prefs, allowHttp)
-                if (refreshed is com.jobradar.app.data.AuthResult.Success) {
-                    prefs.edit().putBoolean("outbox_paused_auth", false).apply()
-                    setSyncState(prefs, SyncState.RETRYING)
-                    return@withContext Result.retry()
-                }
-                return@withContext Result.success()
-            }
-            if (code == 409) {
-                // ETag conflict: keep events queued and flag for side-by-side resolver.
-                prefs.edit().putBoolean("outbox_conflict", true).apply()
-                setSyncState(prefs, SyncState.CONFLICT)
-                return@withContext Result.success()
-            }
-            if (code !in 200..299) {
-                setSyncState(prefs, if (code in 500..599) SyncState.RETRYING else SyncState.PAUSED_AUTH)
-                return@withContext if (code in 500..599) Result.retry() else Result.failure()
-            }
-            val body = connection.inputStream.use { String(it.readBytes(), Charsets.UTF_8) }
-            // Only the acked ids are marked synced; anything else stays pending
-            // so the next run replays it. An unreadable ack is retried rather
-            // than silently dropping events.
-            if (!applyAck(outbox, body)) {
-                setSyncState(prefs, SyncState.RETRYING)
-                return@withContext Result.retry()
-            }
-            connection.getHeaderField("ETag")?.let { prefs.edit().putString("outbox_etag", it).apply() }
-            prefs.edit().putBoolean("outbox_paused_auth", false).putBoolean("outbox_conflict", false).apply()
-            setSyncState(prefs, if (outbox.pendingCount() > 0) SyncState.PENDING else SyncState.DONE)
-            Result.success()
-        } catch (_: Exception) {
-            setSyncState(prefs, SyncState.RETRYING)
-            Result.retry()
-        } finally {
-            connection?.disconnect()
-        }
+        // Local-only replay: the queue is drained by the on-device VM. This
+        // worker only records the observable state and never sends events.
+        setSyncState(prefs, if (pending.isEmpty()) SyncState.DONE else SyncState.PENDING)
+        Result.success()
     }
 }
 
-/** JSON body for `/api/v1/sync/outbox`. */
+/** JSON body for the local outbox replay contract. */
 internal fun replayPayload(events: List<OutboxEventEntity>): String = buildJsonObject {
     put(
         "events",
@@ -172,8 +83,8 @@ internal fun replayPayload(events: List<OutboxEventEntity>): String = buildJsonO
 }.toString()
 
 /**
- * The event ids the server acknowledged, or null when the response does not
- * carry an `acked_ids` array (an older backend, an error page, malformed JSON).
+ * The event ids a replay acknowledged, or null when the response does not
+ * carry an `acked_ids` array.
  */
 internal fun parseAckedIds(responseBody: String): Set<String>? {
     val root = runCatching { Json.parseToJsonElement(responseBody) as? JsonObject }.getOrNull() ?: return null
@@ -184,7 +95,7 @@ internal fun parseAckedIds(responseBody: String): Set<String>? {
 }
 
 /**
- * Mark only the server-acked events synced. Returns false when the ack could
+ * Mark only the acknowledged events synced. Returns false when the ack could
  * not be read, in which case nothing is touched.
  */
 internal suspend fun applyAck(outbox: OutboxRepository, responseBody: String): Boolean {
@@ -206,7 +117,6 @@ internal fun parseSyncState(value: String?): SyncState =
 internal fun syncStateFromPrefs(prefs: android.content.SharedPreferences): SyncState =
     parseSyncState(prefs.getString("outbox_sync_state", null))
 
-// Pause helpers (backwards-friendly aliases).
 internal fun isOutboxPaused(prefs: android.content.SharedPreferences): Boolean =
     prefs.getBoolean("outbox_paused_auth", false)
 

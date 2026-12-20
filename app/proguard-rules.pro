@@ -23,10 +23,8 @@
 
 # AndroidX Credential Manager + Google ID -----------------------------------
 -keep class androidx.credentials.** { *; }
--keep class com.google.android.libraries.identity.googleid.** { *; }
 -keepclassmembers class * implements androidx.credentials.Credential { *; }
 -dontwarn androidx.credentials.**
--dontwarn com.google.android.libraries.identity.googleid.**
 
 # Ktor/OkHttp-style clients used by future connectors -----------------------
 -dontwarn io.ktor.**

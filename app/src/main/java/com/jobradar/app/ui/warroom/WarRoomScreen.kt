@@ -559,14 +559,10 @@ private fun ApplicationDetailSheet(
                 onClick = {
                     vm.revealHiringTeam(app.applicationId, researchDomain, researchName, researchRole)
                 },
-                enabled = state.apiAuthToken.isNotBlank() && researchDomain.isNotBlank(),
+                enabled = researchDomain.isNotBlank(),
             ) { Text("Reveal Hiring Team") }
             Text(
-                if (state.apiAuthToken.isNotBlank()) {
-                    "The backend verifies the contact and only reports the evidence level it can prove."
-                } else {
-                    "Sign in to use live Inside Track research."
-                },
+                "Hiring-team research needs an online service and is not available on-device. Add a contact manually below.",
                 style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
             )
 
