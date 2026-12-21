@@ -233,6 +233,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
+          python-version: '3.11'
+      - uses: actions/setup-python@v5
+        with:
           python-version: '3.12'
           cache: 'pip'
           cache-dependency-path: 'requirements-fetch.txt'
@@ -248,12 +251,14 @@ jobs:
           # the deterministic phrase matcher.
           python -m pip install --no-cache-dir --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
           python -m pip install --no-cache-dir --quiet gliner protobuf sentencepiece || echo "::warning::GLiNER install failed; parser will skip it"
-          # ojd_daps_skills in an isolated venv to avoid dependency conflicts.
+          # ojd_daps_skills in an isolated Python 3.11 venv to avoid dependency conflicts:
+          # ojd-daps-skills 3.0.0 requires torch<2.0.0, which conflicts with the
+          # torch<2.16 used by GLiNER in the main interpreter.
           # No --quiet here so any pip error is visible in the logs.
-          python -m venv .venv-ojd
+          python3.11 -m venv .venv-ojd
           .venv-ojd/bin/python -m pip install --no-cache-dir --upgrade pip
-          .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
-          .venv-ojd/bin/python -m pip install --no-cache-dir ojd-daps-skills || echo "::warning::ojd_daps_skills install failed; parser will skip it"
+          .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.0.0"
+          .venv-ojd/bin/python -m pip install --no-cache-dir ojd-daps-skills==3.0.0 || echo "::warning::ojd_daps_skills install failed; parser will skip it"
       - name: Restore JD parser model cache
         uses: actions/cache@v4
         with:
@@ -281,7 +286,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           JD_OJD_PYTHON: ${{ github.workspace }}/.venv-ojd/bin/python
           JD_GLINER_MODEL: urchade/gliner_medium-v2.1
-          JD_MAX_NEURAL_JOBS: "2000"
+          JD_MAX_NEURAL_JOBS: "1000"
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then
@@ -289,6 +294,13 @@ jobs:
           else
             python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --jd-cache jd_cache.json
           fi
+      - name: Save JD description-hash cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: jd_cache.json
+          key: jd-hash-cache-${{ runner.os }}-${{ github.run_id }}
       - name: Update source health state
         if: always()
         run: |

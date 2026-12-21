@@ -586,6 +586,7 @@ def main(argv=None):
                 r.setdefault("freshness_days", 0)
         print(
             f"JD parser: engines_run={jd_engine.engines_run} "
+            f"neural_jobs_run={jd_engine.neural_jobs_run}/{jd_engine.max_neural_jobs} "
             f"spans={jd_engine.engine_span_counts} "
             f"accepted={jd_engine.engine_accepted_counts}",
             flush=True,

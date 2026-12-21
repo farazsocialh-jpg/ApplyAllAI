@@ -254,29 +254,59 @@ class GlinerEngine(Engine):
         if not self.available or self.model is None or not text:
             return []
         spans: list[SkillSpan] = []
-        try:
-            entities = self.model.predict_entities(text, self.LABELS, threshold=0.5)
-        except Exception:
-            return []
-        for entity in entities or []:
-            raw = str(entity.get("text") or "").strip()
-            if not raw:
+        seen: set[tuple[str, int, int]] = set()
+        # GLiNER truncates input at ~384 tokens, so chunk long sections with
+        # overlap and merge the resulting spans (offsets remapped to the full text).
+        word_matches = list(re.finditer(r"\S+", text))
+        if not word_matches:
+            chunks = [(0, text)]
+        else:
+            chunks = []
+            chunk_size = 250
+            overlap = 30
+            stride = chunk_size - overlap
+            i = 0
+            n = len(word_matches)
+            while i < n:
+                j = min(i + chunk_size, n)
+                start_char = word_matches[i].start()
+                end_char = word_matches[j - 1].end()
+                chunks.append((start_char, text[start_char:end_char]))
+                if j >= n:
+                    break
+                i += stride
+        for offset, chunk_text in chunks:
+            if not chunk_text:
                 continue
-            canonical = self.aliases.canonical(raw)
-            if not canonical:
+            try:
+                entities = self.model.predict_entities(chunk_text, self.LABELS, threshold=0.5)
+            except Exception:
                 continue
-            label = str(entity.get("label") or "skill").lower()
-            kind = "domain" if "domain" in label else "skill"
-            spans.append(
-                SkillSpan(
-                    canonical=canonical,
-                    raw=raw,
-                    engine=self.name,
-                    start=int(entity.get("start") or 0),
-                    end=int(entity.get("end") or 0),
-                    type=kind,
+            for entity in entities or []:
+                raw = str(entity.get("text") or "").strip()
+                if not raw:
+                    continue
+                canonical = self.aliases.canonical(raw)
+                if not canonical:
+                    continue
+                label = str(entity.get("label") or "skill").lower()
+                kind = "domain" if "domain" in label else "skill"
+                e_start = int(entity.get("start") or 0) + offset
+                e_end = int(entity.get("end") or 0) + offset
+                key = (canonical, e_start, e_end)
+                if key in seen:
+                    continue
+                seen.add(key)
+                spans.append(
+                    SkillSpan(
+                        canonical=canonical,
+                        raw=raw,
+                        engine=self.name,
+                        start=e_start,
+                        end=e_end,
+                        type=kind,
+                    )
                 )
-            )
         return spans
 
 
@@ -1086,8 +1116,9 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
                 + "\n"
             )
     print(
-        f"JD parser: engines_run={parser.engines_run} spans={parser.engine_span_counts} "
-        f"accepted={parser.engine_accepted_counts}",
+        f"JD parser: engines_run={parser.engines_run} "
+        f"neural_jobs_run={parser.neural_jobs_run}/{parser.max_neural_jobs} "
+        f"spans={parser.engine_span_counts} accepted={parser.engine_accepted_counts}",
         file=sys.stderr,
         flush=True,
     )
