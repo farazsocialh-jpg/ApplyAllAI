@@ -37,6 +37,10 @@ ENGINE_GLINER = "gliner"
 ENGINE_OJD = "ojd_daps"
 ALL_ENGINES = [ENGINE_GLINER, ENGINE_OJD, ENGINE_PHRASE]
 
+# Smoke text used to verify ojd_daps actually extracts skills (non-zero spans).
+OJD_SMOKE_TEXT = "5+ years of Python, SQL, Power BI, and stakeholder management in asset management"
+_ojd_error_reported = False
+
 # Bump when parser logic or vote thresholds change so cached parses are rebuilt.
 PARSER_VERSION = "3eng-2026-12-21"
 # GLiNER v2/v2.1 checkpoints are Apache-2.0. Older v0/v1 checkpoints are
@@ -337,7 +341,11 @@ def _load_ojd_extractor():
         from ojd_daps_skills.extract_skills.extract_skills import SkillsExtractor  # type: ignore
 
         return SkillsExtractor(taxonomy_name=os.environ.get("JD_OJD_TAXONOMY", "esco"))
-    except Exception:
+    except Exception as exc:
+        global _ojd_error_reported
+        if not _ojd_error_reported:
+            _ojd_error_reported = True
+            print(f"JD parser: ojd_daps extractor failed to load: {exc}", file=sys.stderr, flush=True)
         return None
 
 
@@ -457,6 +465,7 @@ def _ojd_worker_main() -> int:  # pragma: no cover - runs in separate venv
     extractor = _load_ojd_extractor()
     if extractor is None:
         sys.stderr.write("ojd_daps_skills is not installed in this interpreter\n")
+        sys.stderr.flush()
         return 2
     for line in sys.stdin:
         line = line.strip()
@@ -468,6 +477,10 @@ def _ojd_worker_main() -> int:  # pragma: no cover - runs in separate venv
             raws = _ojd_raw_items(_ojd_extract_items(extractor, text))
             response = {"spans": [{"raw": raw, "type": "skill"} for raw in raws]}
         except Exception as exc:
+            global _ojd_error_reported
+            if not _ojd_error_reported:
+                _ojd_error_reported = True
+                print(f"JD parser: ojd_daps worker error: {exc}", file=sys.stderr, flush=True)
             response = {"spans": [], "error": str(exc)}
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
         sys.stdout.flush()
@@ -525,6 +538,55 @@ class OjdDapsEngine(Engine):
                             and "spans" in data
                             and not data.get("error")
                         )
+                # Smoke test: ojd must extract non-zero skills on a known text,
+                # otherwise it is silently useless (e.g. missing NER model).
+                if ready:
+                    smoke_ready = False
+                    smoke_line = ""
+                    smoke_data: Any = {}
+                    try:
+                        if self._proc.stdin and self._proc.stdout:
+                            self._proc.stdin.write(
+                                json.dumps({"text": OJD_SMOKE_TEXT}) + "\n"
+                            )
+                            self._proc.stdin.flush()
+                            if select.select([self._proc.stdout], [], [], 300)[0]:
+                                smoke_line = self._proc.stdout.readline().strip()
+                                if smoke_line:
+                                    try:
+                                        smoke_data = json.loads(smoke_line)
+                                    except Exception:
+                                        smoke_data = {}
+                            smoke_spans = (
+                                smoke_data.get("spans")
+                                if isinstance(smoke_data, dict)
+                                else None
+                            )
+                            smoke_ready = (
+                                isinstance(smoke_spans, list)
+                                and len(smoke_spans) > 0
+                                and not (
+                                    isinstance(smoke_data, dict)
+                                    and smoke_data.get("error")
+                                )
+                            )
+                    except Exception as exc:
+                        smoke_ready = False
+                        print(
+                            f"JD parser: ojd_daps smoke test failed: {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    if not smoke_ready:
+                        ready = False
+                        details = [
+                            "JD parser: ojd_daps smoke test returned 0 spans; marking unavailable"
+                        ]
+                        if smoke_line:
+                            details.append(f"smoke response: {smoke_line[:500]}")
+                        if isinstance(smoke_data, dict) and smoke_data.get("error"):
+                            details.append(f"smoke error: {smoke_data.get('error')}")
+                        print("\n".join(details), file=sys.stderr, flush=True)
                 if ready:
                     atexit.register(self.close)
                     self.available = True
@@ -1205,7 +1267,27 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
     return 0
 
 
+def _ojd_smoke_test() -> int:  # pragma: no cover - manual/CI smoke test
+    """Run ojd_daps on the smoke text and report span count."""
+    extractor = _load_ojd_extractor()
+    if extractor is None:
+        print("ojd_daps unavailable: extractor failed to load", file=sys.stderr, flush=True)
+        return 1
+    try:
+        raws = _ojd_raw_items(_ojd_extract_items(extractor, OJD_SMOKE_TEXT))
+    except Exception as exc:
+        print(f"ojd_daps smoke test error: {exc}", file=sys.stderr, flush=True)
+        return 1
+    print(json.dumps({"spans": raws}, ensure_ascii=False))
+    if not raws:
+        print("ojd_daps smoke test returned 0 spans", file=sys.stderr, flush=True)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":  # pragma: no cover
     if "--ojd-worker" in sys.argv:
         raise SystemExit(_ojd_worker_main())
+    if "--ojd-smoke-test" in sys.argv:
+        raise SystemExit(_ojd_smoke_test())
     raise SystemExit(main())
