@@ -243,14 +243,17 @@ jobs:
           set -euo pipefail
           # Pin CPU-only PyTorch <2.16 first: 2.16 removed torch.jit.script and
           # breaks GLiNER, and CPU wheels avoid multi-GB unused CUDA deps.
-          # GLiNER in the main interpreter. If any install fails the parser
-          # still runs the deterministic phrase matcher.
-          python -m pip install --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
-          python -m pip install --quiet gliner || echo "::warning::GLiNER install failed; parser will skip it"
+          # GLiNER in the main interpreter (CPU PyTorch <2.16 + protobuf/sentencepiece
+          # for the DeBERTa-v3 tokenizer). If any install fails the parser still runs
+          # the deterministic phrase matcher.
+          python -m pip install --no-cache-dir --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
+          python -m pip install --no-cache-dir --quiet gliner protobuf sentencepiece || echo "::warning::GLiNER install failed; parser will skip it"
           # ojd_daps_skills in an isolated venv to avoid dependency conflicts.
+          # No --quiet here so any pip error is visible in the logs.
           python -m venv .venv-ojd
-          .venv-ojd/bin/python -m pip install --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
-          .venv-ojd/bin/python -m pip install --quiet ojd-daps-skills || echo "::warning::ojd_daps_skills install failed; parser will skip it"
+          .venv-ojd/bin/python -m pip install --no-cache-dir --upgrade pip
+          .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
+          .venv-ojd/bin/python -m pip install --no-cache-dir ojd-daps-skills || echo "::warning::ojd_daps_skills install failed; parser will skip it"
       - name: Restore JD parser model cache
         uses: actions/cache@v4
         with:
