@@ -169,14 +169,14 @@ object RadarRanker {
             )
 
             val hits = listing.skills.filter { skill -> confirmedSkills.any { it.equals(skill, true) } }
-            val skillScore = if (listing.skills.isEmpty()) 0.5 else hits.size.toDouble() / listing.skills.size
+            val skillScore = if (listing.skills.isEmpty()) 0.0 else hits.size.toDouble() / listing.skills.size
 
             // Phase 3: one fit score, tier and reasons from the posting text.
             // This value is both displayed and used for the feed order.
             val fit = FitScorer.score(
                 requirements = RequirementExtractor.fromText(
                     title = listing.title,
-                    description = listing.description.take(800),
+                    description = listing.description,
                     listingSkills = listing.skills,
                 ),
                 candidate = CandidateFitProfile(
@@ -185,7 +185,7 @@ object RadarRanker {
                     yearsOfExperience = profileYears,
                     seniorityRank = candidateSeniorityRank,
                 ),
-                requiredYears = RequirementExtractor.requiredYears(listing.description.take(800)),
+                requiredYears = RequirementExtractor.requiredYears(listing.description),
                 jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
             )
 

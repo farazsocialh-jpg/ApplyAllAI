@@ -38,7 +38,8 @@ object JobDescription {
     private val markdownHeading = Regex("^#{1,6}\\s+(.+)$")
     private val bulletPrefix = Regex("^[•·\\-*–—]\\s+(.+)$")
     private val numberedBullet = Regex("^\\d{1,2}[.)]\\s+(.+)$")
-    private val inlineMarkdown = Regex("(\\*\\*\\*|\\*\\*|__|~~|`)")
+    private val nestedBulletPrefix = Regex("^(?:[•·*\\-–—]\\s+){2,}")
+    private val strayMarkdown = Regex("(\\*{2,}|__|~~|`)")
 
     private val knownHeading = Regex(
         "^(about( us| the (role|team|company|position|job))?|the role|role overview|" +
@@ -76,6 +77,16 @@ object JobDescription {
 
     fun blocks(raw: String): List<DescriptionBlock> = blockify(raw)
 
+    private fun stripEmphasis(s: String): String =
+        s.replace(Regex("""(\*{2,3}|__)([^*_]+?)\1"""), "$2")
+            .replace(Regex("""^\*{1,3}|\*{1,3}$"""), "")
+            .replace(strayMarkdown, "")
+            .replace(Regex(" {2,}"), " ")
+            .trim()
+
+    private fun collapseBulletPrefixes(s: String): String =
+        if (nestedBulletPrefix.containsMatchIn(s)) nestedBulletPrefix.replace(s, "- ").trim() else s
+
     private fun blockify(raw: String): List<DescriptionBlock> {
         val blocks = mutableListOf<DescriptionBlock>()
         val paragraph = StringBuilder()
@@ -90,7 +101,7 @@ object JobDescription {
             var line = rawLine.replace(Regex("[\\t\\u00a0\\u200b]+"), " ")
                 .replace(Regex(" {2,}"), " ")
                 .trim()
-            line = inlineMarkdown.replace(line, "").replace(Regex(" {2,}"), " ").trim()
+            line = collapseBulletPrefixes(stripEmphasis(line))
             if (line.isEmpty()) {
                 flush()
                 continue
@@ -98,8 +109,8 @@ object JobDescription {
             // Split inline headings such as "About Acme: We build...".
             val colonIdx = line.indexOf(':')
             if (colonIdx in 1..40) {
-                val head = line.substring(0, colonIdx).trim()
-                val rest = line.substring(colonIdx + 1).trim()
+                val head = stripEmphasis(line.substring(0, colonIdx).trim())
+                val rest = stripEmphasis(line.substring(colonIdx + 1).trim())
                 if (rest.isNotEmpty() &&
                     (knownHeading.matches(head.trimEnd(':')) ||
                         (head.split(' ').size <= 4 && head.length <= 32 && !head.contains('.')))) {
@@ -112,25 +123,26 @@ object JobDescription {
             val mdHeading = markdownHeading.matchEntire(line)
             if (mdHeading != null) {
                 flush()
-                blocks += DescriptionBlock.Heading(mdHeading.groupValues[1].trim())
+                blocks += DescriptionBlock.Heading(stripEmphasis(mdHeading.groupValues[1].trim()))
                 continue
             }
             val mdBullet = bulletPrefix.matchEntire(line)
             if (mdBullet != null) {
                 flush()
-                blocks += DescriptionBlock.Bullet(mdBullet.groupValues[1].trim())
+                blocks += DescriptionBlock.Bullet(stripEmphasis(mdBullet.groupValues[1].trim()))
                 continue
             }
             if (line.length <= 4 && line.first().isDigit()) continue
             val numBullet = numberedBullet.matchEntire(line)
             if (numBullet != null) {
                 flush()
-                blocks += DescriptionBlock.Bullet(numBullet.groupValues[1].trim())
+                blocks += DescriptionBlock.Bullet(stripEmphasis(numBullet.groupValues[1].trim()))
                 continue
             }
-            if (looksLikeHeading(line)) {
+            val headingLine = stripEmphasis(line)
+            if (looksLikeHeading(headingLine)) {
                 flush()
-                blocks += DescriptionBlock.Heading(line.trimEnd(':'))
+                blocks += DescriptionBlock.Heading(headingLine.trimEnd(':'))
                 continue
             }
             if (paragraph.isNotEmpty()) paragraph.append(' ')

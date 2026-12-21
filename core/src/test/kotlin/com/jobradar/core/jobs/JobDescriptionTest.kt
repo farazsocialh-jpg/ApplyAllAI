@@ -52,6 +52,21 @@ class JobDescriptionTest {
         )
     }
 
+    @Test
+    fun `bold markdown heading and nested bullet prefixes are cleaned`() {
+        val parsed = JobDescription.parse(
+            "**What We're Looking For**\n• - Build Python services\n- • Own SQL models",
+        )
+        assertEquals(
+            listOf("What We're Looking For"),
+            parsed.body.filterIsInstance<DescriptionBlock.Heading>().map { it.text },
+        )
+        assertEquals(
+            listOf("Build Python services", "Own SQL models"),
+            parsed.body.filterIsInstance<DescriptionBlock.Bullet>().map { it.text },
+        )
+    }
+
     private fun DescriptionBlock.plainText(): String = when (this) {
         is DescriptionBlock.Heading -> text
         is DescriptionBlock.Paragraph -> text

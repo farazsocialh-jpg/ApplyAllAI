@@ -144,7 +144,9 @@ object RequirementExtractor {
     )
 
     private val mandatoryHeading = Regex(
-        "(?i)^\\s*(requirements?|must[ -]haves?|what you.?ll need|required skills|essential skills|qualifications|minimum qualifications)\\s*:?\\s*$",
+        "(?i)^\\s*(requirements?|must[ -]haves?|what you.?ll need|what we.?re looking for|" +
+            "what we look for|who you are|skills and experience|required skills|essential skills|" +
+            "qualifications|minimum qualifications)\\s*:?\\s*$",
     )
 
     private val preferredHeading = Regex(
@@ -198,7 +200,7 @@ object RequirementExtractor {
         addAllText(title, RequirementStrength.UNKNOWN, ::add)
         var section = RequirementStrength.UNKNOWN
         for (line in description.split('\n')) {
-            val trimmed = line.trim()
+            val trimmed = cleanRequirementLine(line)
             if (trimmed.isEmpty()) continue
             section = when {
                 mandatoryHeading.matches(trimmed) -> RequirementStrength.MANDATORY
@@ -217,6 +219,12 @@ object RequirementExtractor {
         }
         return found.values.toList()
     }
+
+    private fun cleanRequirementLine(line: String): String =
+        line.trim()
+            .replace(Regex("""^(?:[•·\-–—]+\s*|\*{1,3}\s*|__\s*)+"""), "")
+            .replace(Regex("""(?:\s*\*{1,3}|\s*__)+$"""), "")
+            .trim()
 
     private fun addAllText(
         text: String,

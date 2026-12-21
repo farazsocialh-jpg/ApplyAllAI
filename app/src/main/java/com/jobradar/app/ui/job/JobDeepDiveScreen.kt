@@ -323,12 +323,14 @@ fun JobDeepDiveScreen(
                             Text("! $line", style = MaterialTheme.typography.bodySmall, color = extras.danger)
                         }
                     }
-                    Text(
-                        "Remote scope: ${listing.remoteScope.name.lowercase().replaceFirstChar { it.uppercase() }}" +
-                            if (listing.remoteCountries.isNotEmpty()) " · ${listing.remoteCountries.joinToString(", ")}" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (listing.remoteCountries.isNotEmpty()) {
+                        Text(
+                            "Remote scope: ${listing.remoteScope.name.lowercase().replaceFirstChar { it.uppercase() }} · " +
+                                listing.remoteCountries.joinToString(", "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
 
                 SectionCard {
@@ -466,7 +468,10 @@ fun JobDeepDiveScreen(
                     }
                     var orgExpanded by remember(listing.id) { mutableStateOf(false) }
                     val reported = remember(listing.id) { mutableStateMapOf<String, Boolean>() }
-                    Text("Inside Track · org chart", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (chart.people.isEmpty()) "Hiring contacts & outreach" else "Inside Track · org chart",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                     Text(
                         if (chart.named) "Hiring contacts named in this posting."
                         else "No named hiring contact in this posting.",
@@ -669,7 +674,8 @@ fun JobDeepDiveScreen(
 @Composable
 private fun TimelineStrip(listing: com.jobradar.app.data.Listing) {
     val extras = ApplyAllTheme.extras
-    val posted = dateLabel(listing.postedAt) ?: postedLabel(listing.postedHoursAgo)
+    val posted = (dateLabel(listing.postedAt) ?: postedLabel(listing.postedHoursAgo))
+        .replace(Regex("^posted\\s+", RegexOption.IGNORE_CASE), "")
     val closes = closingLabel(listing.closingAt)
     Row(
         Modifier.fillMaxWidth(),

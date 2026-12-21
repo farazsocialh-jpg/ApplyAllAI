@@ -73,8 +73,15 @@ object JobDescriptionFormatter {
         groups[current] = mutableListOf()
         for (block in blocks) {
             if (block is DescriptionBlock.Heading) {
-                current = block.text.trim()
-                groups.getOrPut(current) { mutableListOf() }
+                val cleanHeading = block.text
+                    .replace(Regex("""\*{2,3}"""), "")
+                    .trim()
+                    .trimEnd(':')
+                    .trim()
+                if (cleanHeading.isNotEmpty()) {
+                    current = cleanHeading
+                    groups.getOrPut(current) { mutableListOf() }
+                }
             } else {
                 groups.getOrPut(current) { mutableListOf() }.add(block)
             }
@@ -94,6 +101,7 @@ object JobDescriptionFormatter {
             val type = classify(key)
             val bullets = content.flatMap { blockToBullets(it) }
             val paragraphs = content.filterIsInstance<DescriptionBlock.Paragraph>().map { it.text }
+            if (paragraphs.isEmpty() && bullets.isEmpty()) continue
             when (type) {
                 SectionType.SUMMARY -> {
                     if (summary.isBlank()) summary = paragraphs.joinToString("\n\n").ifBlank { bullets.joinToString(" ") }
@@ -151,7 +159,7 @@ object JobDescriptionFormatter {
 
     private fun classify(key: String): SectionType = when {
         key.contains("responsib") || key.contains("what you") || key.contains("impact") ||
-            key.contains("the role") || key == "role" || key.contains("duties") -> SectionType.RESPONSIBILITIES
+            key.contains("duties") -> SectionType.RESPONSIBILITIES
         key.contains("requirement") || key.contains("qualification") || key.contains("what we") ||
             key.contains("skills") || key.contains("who you") || key.contains("experience") ||
             key.contains("must have") || key.contains("nice to have") -> SectionType.REQUIREMENTS
@@ -161,7 +169,8 @@ object JobDescriptionFormatter {
             key.contains("salary") || key.contains("pay") -> SectionType.COMPENSATION
         key.contains("legal") || key.contains("eeo") || key.contains("equal") ||
             key.contains("compliance") || key.contains("export") || key.contains("diversity") -> SectionType.LEGAL
-        key.contains("overview") || key.contains("summary") || key == "overview" -> SectionType.SUMMARY
+        key.contains("overview") || key.contains("summary") || key.contains("the role") ||
+            key == "role" || key == "overview" -> SectionType.SUMMARY
         else -> SectionType.OTHER
     }
 

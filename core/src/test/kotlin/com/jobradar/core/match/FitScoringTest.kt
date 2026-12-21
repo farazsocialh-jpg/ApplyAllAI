@@ -246,6 +246,18 @@ class FitScoringTest {
     }
 
     @Test
+    fun `mandatory headings are read past the old 800 char cap and through markdown`() {
+        val filler = "filler ".repeat(150)
+        val requirements = RequirementExtractor.fromText(
+            title = "Data Engineer",
+            description = filler + "\n**What We're Looking For**\n- 5+ years experience\n- Strong Python\n",
+        )
+        val strength = requirements.associate { it.skill to it.strength }
+        assertEquals(RequirementStrength.MANDATORY, strength["Python"])
+        assertEquals(5, RequirementExtractor.requiredYears(filler + "5+ years experience"))
+    }
+
+    @Test
     fun `experience and seniority are read from the posting`() {
         val text = "This senior role needs 5+ years of data experience."
         assertEquals(5, RequirementExtractor.requiredYears(text))

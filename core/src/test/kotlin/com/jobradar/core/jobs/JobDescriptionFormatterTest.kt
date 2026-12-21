@@ -54,6 +54,17 @@ class JobDescriptionFormatterTest {
         assertTrue(FitNarrative.recommendation(fit, hasProfile = false).contains("Upload your CV"))
     }
 
+    @Test
+    fun `the role is a summary and empty markdown headings are skipped`() {
+        val parsed = JobDescriptionFormatter.parse(
+            "**The Role:**\nWe build reliable systems.\n\n**Requirements**\n\n***Benefits***",
+        )
+        assertTrue(parsed.roleSummary.contains("We build reliable systems"))
+        assertTrue(parsed.responsibilities.none { it.contains("We build reliable systems") })
+        assertTrue(parsed.requirements.isEmpty())
+        assertTrue(parsed.additionalSections.none { it.name.contains("*") })
+    }
+
     private fun fitWith(skills: List<String>) = FitScorer.score(
         requirements = RequirementExtractor.fromText("Senior Data Engineer", greenhouse),
         candidate = CandidateFitProfile(skills = skills),
