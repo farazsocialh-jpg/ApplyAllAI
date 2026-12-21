@@ -1,0 +1,933 @@
+#!/usr/bin/env python3
+"""Three-engine job-description parser with majority-vote reconciliation.
+
+Engines:
+  * ``gliner``      - GLiNER v2.1 (optional; ONNX/transformers when installed)
+  * ``ojd_daps``    - ojd_daps_skills (optional; may run in a separate venv)
+  * ``esco_matcher``- deterministic ESCO/O*NET-style phrase matcher
+
+Only the ``requirements`` and ``preferred`` sections are parsed. Each engine
+returns skill spans. Reconciler votes across engines and emits the structured
+fields written to Parquet and consumed by Android.
+"""
+
+from __future__ import annotations
+
+import argparse
+import atexit
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+import jd_cleaner
+
+ROOT = Path(__file__).resolve().parents[1]
+ALIASES_PATH = ROOT / "data" / "skill_aliases.json"
+
+ENGINE_PHRASE = "esco_matcher"
+ENGINE_GLINER = "gliner"
+ENGINE_OJD = "ojd_daps"
+ALL_ENGINES = [ENGINE_GLINER, ENGINE_OJD, ENGINE_PHRASE]
+
+JD_INDEX_FIELDS = [
+    "parse_status",
+    "parse_confidence",
+    "min_years_exp",
+    "work_mode",
+    "visa_sponsorship",
+    "required_skills_json",
+    "preferred_skills_json",
+    "domain_tags_json",
+    "freshness_days",
+]
+
+JD_DESCRIPTION_FIELDS = [
+    "sections_json",
+    "requirements_detail_json",
+    "is_truncated",
+    "description_hash",
+]
+
+
+@dataclass
+class SkillSpan:
+    canonical: str
+    raw: str
+    engine: str
+    start: int = 0
+    end: int = 0
+    type: str = "skill"
+
+
+@dataclass
+class ExtractedSkill:
+    canonical: str
+    raw: str
+    confidence: float
+    votes: int
+    type: str = "skill"
+
+
+@dataclass
+class Engine:
+    name: str
+    available: bool = True
+
+    def extract(self, text: str) -> list[SkillSpan]:  # pragma: no cover - interface
+        return []
+
+
+def _norm_key(value: str) -> str:
+    return re.sub(r"\s+", " ", (value or "").strip().lower())
+
+
+class SkillAliases:
+    """Canonical skill map loaded from the shared alias JSON."""
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or ALIASES_PATH
+        self.alias_to_canonical: dict[str, str] = {}
+        self.types: dict[str, str] = {}
+        self.canonical_aliases: dict[str, list[str]] = {}
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {"skills": {}}
+        for canonical, meta in (data.get("skills") or {}).items():
+            cname = str(canonical).strip()
+            if not cname:
+                continue
+            kind = str((meta or {}).get("type") or "skill")
+            aliases = list((meta or {}).get("aliases") or [])
+            aliases = [a for a in aliases if str(a).strip()]
+            if not aliases:
+                aliases = [cname]
+            if cname not in aliases:
+                aliases.append(cname)
+            self.types[cname] = kind
+            self.canonical_aliases[cname] = aliases
+            for alias in aliases:
+                self.alias_to_canonical[_norm_key(str(alias))] = cname
+
+    def canonical(self, value: str) -> str:
+        raw = _norm_key(value)
+        if not raw:
+            return ""
+        if raw in self.alias_to_canonical:
+            return self.alias_to_canonical[raw]
+        # Try without punctuation (except +/# which are part of language names).
+        simplified = re.sub(r"[^a-z0-9+# ]+", " ", raw)
+        simplified = re.sub(r"\s+", " ", simplified).strip()
+        if simplified in self.alias_to_canonical:
+            return self.alias_to_canonical[simplified]
+        for alias, canonical in self.alias_to_canonical.items():
+            if len(alias) >= 3 and alias == simplified:
+                return canonical
+        return value.strip()
+
+    def skill_type(self, canonical: str) -> str:
+        return self.types.get(canonical, "skill")
+
+
+ALIASES = SkillAliases()
+
+
+def _compile_alias_pattern(aliases: Iterable[str]) -> re.Pattern[str]:
+    variants = sorted({a for a in aliases if a.strip()}, key=lambda s: (-len(s), s.lower()))
+    parts = []
+    for alias in variants:
+        escaped = re.escape(alias)
+        escaped = escaped.replace(r"\ ", r"[\s\-]+")
+        parts.append(escaped)
+    return re.compile(r"(?<![A-Za-z0-9+#])(" + "|".join(parts) + r")(?![A-Za-z0-9+#])", re.IGNORECASE)
+
+
+class PhraseMatcherEngine(Engine):
+    """Deterministic ESCO/O*NET-style phrase matcher over the alias lexicon."""
+
+    def __init__(self, aliases: SkillAliases | None = None):
+        super().__init__(name=ENGINE_PHRASE, available=True)
+        self.aliases = aliases or ALIASES
+        self.pattern = _compile_alias_pattern(self.aliases.alias_to_canonical.keys())
+
+    def extract(self, text: str) -> list[SkillSpan]:
+        if not text:
+            return []
+        spans: list[SkillSpan] = []
+        for match in self.pattern.finditer(text):
+            raw = match.group(1)
+            canonical = self.aliases.canonical(raw)
+            if not canonical:
+                continue
+            spans.append(
+                SkillSpan(
+                    canonical=canonical,
+                    raw=raw.strip(),
+                    engine=self.name,
+                    start=match.start(),
+                    end=match.end(),
+                    type=self.aliases.skill_type(canonical),
+                )
+            )
+        return spans
+
+
+class GlinerEngine(Engine):
+    """Optional GLiNER v2.1 adapter. Returns no spans when unavailable."""
+
+    LABELS = ["skill", "tool", "programming language", "framework", "platform", "domain"]
+
+    def __init__(self, aliases: SkillAliases | None = None):
+        super().__init__(name=ENGINE_GLINER, available=False)
+        self.aliases = aliases or ALIASES
+        self.model = None
+        try:  # pragma: no cover - optional heavy dependency
+            model_name = os.environ.get("JD_GLINER_MODEL", "urchade/gliner_multi-v2.1")
+            from gliner import GLiNER  # type: ignore
+
+            self.model = GLiNER.from_pretrained(model_name)
+            if os.environ.get("JD_GLINER_ONNX"):
+                self.model = self.model.to("cpu")
+                try:
+                    self.model = self.model.optimize_for_inference()
+                except Exception:
+                    pass
+            self.available = True
+        except Exception:
+            self.model = None
+            self.available = False
+
+    def extract(self, text: str) -> list[SkillSpan]:  # pragma: no cover - needs model
+        if not self.available or self.model is None or not text:
+            return []
+        spans: list[SkillSpan] = []
+        try:
+            entities = self.model.predict_entities(text, self.LABELS, threshold=0.5)
+        except Exception:
+            return []
+        for entity in entities or []:
+            raw = str(entity.get("text") or "").strip()
+            if not raw:
+                continue
+            canonical = self.aliases.canonical(raw)
+            if not canonical:
+                continue
+            label = str(entity.get("label") or "skill").lower()
+            kind = "domain" if "domain" in label else "skill"
+            spans.append(
+                SkillSpan(
+                    canonical=canonical,
+                    raw=raw,
+                    engine=self.name,
+                    start=int(entity.get("start") or 0),
+                    end=int(entity.get("end") or 0),
+                    type=kind,
+                )
+            )
+        return spans
+
+
+def _load_ojd_extractor():
+    """Load the ojd_daps_skills extractor when the optional package exists."""
+    try:  # pragma: no cover - optional dependency
+        from ojd_daps_skills.extract_skills.extract_skills import SkillsExtractor  # type: ignore
+
+        return SkillsExtractor(taxonomy_name=os.environ.get("JD_OJD_TAXONOMY", "esco"))
+    except Exception:
+        pass
+    try:  # pragma: no cover - older package layout
+        from ojd_daps_skills import extract_skills  # type: ignore
+
+        return extract_skills
+    except Exception:
+        return None
+
+
+def _ojd_extract_items(extractor, text: str) -> list[Any]:
+    """Run one of the ojd extractor APIs and return its raw item list."""
+    if extractor is None or not text:
+        return []
+    is_extractor = hasattr(extractor, "extract_skills")
+    if is_extractor:
+        try:
+            result = extractor.extract_skills([text])
+        except TypeError:
+            result = extractor.extract_skills(text)
+    else:
+        result = extractor(text)
+    if isinstance(result, dict):
+        result = result.get("skills") or result.get("matches") or result.get("results") or []
+    if isinstance(result, list) and len(result) == 1 and isinstance(result[0], (list, tuple)):
+        result = result[0]
+    if isinstance(result, list) and len(result) == 1 and isinstance(result[0], dict):
+        # A single-advert wrapper dict such as {"skills": [...]}.
+        only = result[0]
+        if any(k in only for k in ("skills", "matches", "results")):
+            result = only.get("skills") or only.get("matches") or only.get("results") or []
+    return list(result or [])
+
+
+def _ojd_raw_items(items: Iterable[Any]) -> list[str]:
+    raws: list[str] = []
+    for item in items or []:
+        raw = ""
+        if isinstance(item, str):
+            raw = item
+        elif isinstance(item, dict):
+            raw = str(
+                item.get("skill")
+                or item.get("matched_skill")
+                or item.get("raw")
+                or item.get("text")
+                or item.get("prediction")
+                or ""
+            )
+        elif isinstance(item, (list, tuple)):
+            raw = str(item[0]) if item else ""
+        raw = raw.strip()
+        if raw:
+            raws.append(raw)
+    return raws
+
+
+def _ojd_worker_main() -> int:  # pragma: no cover - runs in separate venv
+    """Persistent JSONL worker used when ojd lives in its own virtualenv."""
+    extractor = _load_ojd_extractor()
+    if extractor is None:
+        sys.stderr.write("ojd_daps_skills is not installed in this interpreter\n")
+        return 2
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            payload = json.loads(line)
+            text = str(payload.get("text") or "")
+            raws = _ojd_raw_items(_ojd_extract_items(extractor, text))
+            response = {"spans": [{"raw": raw, "type": "skill"} for raw in raws]}
+        except Exception as exc:
+            response = {"spans": [], "error": str(exc)}
+        sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+class OjdDapsEngine(Engine):
+    """Optional ojd_daps_skills adapter.
+
+    Uses the package in-process when installed. Otherwise, if
+    ``JD_OJD_PYTHON`` points at a separate venv interpreter, talks to a
+    persistent worker process so heavy ojd dependencies stay isolated.
+    """
+
+    def __init__(self, aliases: SkillAliases | None = None):
+        super().__init__(name=ENGINE_OJD, available=False)
+        self.aliases = aliases or ALIASES
+        self._extractor = None
+        self._proc = None
+        try:  # pragma: no cover - optional dependency
+            self._extractor = _load_ojd_extractor()
+            if self._extractor is not None:
+                self.available = True
+                return
+        except Exception:
+            self._extractor = None
+        ojd_python = os.environ.get("JD_OJD_PYTHON")
+        if ojd_python and Path(ojd_python).exists():
+            try:  # pragma: no cover - needs separate venv
+                self._proc = subprocess.Popen(
+                    [ojd_python, str(Path(__file__).resolve()), "--ojd-worker"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    bufsize=1,
+                    cwd=str(ROOT),
+                )
+                atexit.register(self.close)
+                self.available = True
+            except Exception:
+                self._proc = None
+                self.available = False
+
+    def close(self) -> None:  # pragma: no cover - cleanup
+        proc = getattr(self, "_proc", None)
+        if proc is None:
+            return
+        self._proc = None
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+            proc.terminate()
+        except Exception:
+            pass
+
+    def _extract_raw(self, text: str) -> list[str]:
+        if self._extractor is not None:
+            return _ojd_raw_items(_ojd_extract_items(self._extractor, text))
+        proc = self._proc
+        if proc is None or proc.stdin is None or proc.stdout is None:
+            return []
+        try:
+            proc.stdin.write(json.dumps({"text": text}, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            if not line:
+                return []
+            data = json.loads(line)
+            return [str(span.get("raw") or "") for span in data.get("spans") or [] if span.get("raw")]
+        except Exception:
+            self.close()
+            self.available = False
+            return []
+
+    def extract(self, text: str) -> list[SkillSpan]:  # pragma: no cover - needs dependency
+        if not self.available or not text:
+            return []
+        spans: list[SkillSpan] = []
+        for raw in self._extract_raw(text):
+            raw = raw.strip()
+            if not raw:
+                continue
+            canonical = self.aliases.canonical(raw)
+            if not canonical:
+                continue
+            pos = text.lower().find(raw.lower())
+            spans.append(
+                SkillSpan(
+                    canonical=canonical,
+                    raw=raw,
+                    engine=self.name,
+                    start=max(pos, 0),
+                    end=max(pos, 0) + len(raw),
+                    type=self.aliases.skill_type(canonical),
+                )
+            )
+        return spans
+
+
+def _external_spans(items: Iterable[Any], engine: str, text: str, aliases: SkillAliases = ALIASES) -> list[SkillSpan]:
+    """Normalize precomputed spans from a separate-venv engine JSON output."""
+    spans: list[SkillSpan] = []
+    lower_text = (text or "").lower()
+    for item in items or []:
+        if isinstance(item, str):
+            raw = item.strip()
+            kind = "skill"
+        elif isinstance(item, dict):
+            raw = str(item.get("raw") or item.get("text") or item.get("skill") or item.get("matched_skill") or "").strip()
+            kind = str(item.get("type") or item.get("label") or "skill").lower()
+        else:
+            continue
+        if not raw:
+            continue
+        canonical = aliases.canonical(str(item.get("canonical") if isinstance(item, dict) and item.get("canonical") else raw))
+        if not canonical:
+            continue
+        pos = lower_text.find(raw.lower())
+        spans.append(
+            SkillSpan(
+                canonical=canonical,
+                raw=raw,
+                engine=engine,
+                start=max(pos, 0),
+                end=max(pos, 0) + len(raw),
+                type="domain" if "domain" in kind else aliases.skill_type(canonical),
+            )
+        )
+    return spans
+
+
+def _vote(
+    section_text: str,
+    engine_spans: dict[str, list[SkillSpan]],
+    aliases: SkillAliases = ALIASES,
+) -> list[ExtractedSkill]:
+    """Apply the 2-of-3 / PhraseMatcher / verbatim rules to skill spans."""
+    grouped: dict[str, dict[str, Any]] = {}
+    lower_section = (section_text or "").lower()
+    for engine, spans in engine_spans.items():
+        for span in spans:
+            canonical = aliases.canonical(span.canonical or span.raw)
+            if not canonical:
+                continue
+            entry = grouped.setdefault(
+                canonical,
+                {"raw": span.raw, "engines": set(), "type": span.type or aliases.skill_type(canonical)},
+            )
+            if engine not in entry["engines"]:
+                entry["engines"].add(engine)
+                # Prefer the longest raw span as the display evidence.
+                if len(span.raw or "") > len(entry["raw"] or ""):
+                    entry["raw"] = span.raw
+
+    out: list[ExtractedSkill] = []
+    for canonical, entry in grouped.items():
+        engines: set[str] = entry["engines"]
+        votes = len(engines)
+        raw = str(entry["raw"] or canonical)
+        if votes >= 3:
+            confidence = 1.0
+        elif votes == 2:
+            confidence = 0.85
+        elif ENGINE_PHRASE in engines:
+            # Known hard tool/acronym from the phrase matcher.
+            confidence = 0.70
+        else:
+            # Single GLiNER or ojd_daps hit: keep only if the exact span is
+            # printed verbatim in this section.
+            if raw and raw.lower() in lower_section:
+                confidence = 0.55
+            else:
+                continue
+        out.append(
+            ExtractedSkill(
+                canonical=canonical,
+                raw=raw,
+                confidence=confidence,
+                votes=votes,
+                type=entry["type"] or aliases.skill_type(canonical),
+            )
+        )
+    out.sort(key=lambda item: (-item.votes, -item.confidence, item.canonical.lower()))
+    return out
+
+
+class ThreeEngineJDParser:
+    """Runs all available engines over requirement sections and reconciles."""
+
+    def __init__(
+        self,
+        aliases: SkillAliases | None = None,
+        engines: list[Engine] | None = None,
+        use_optional_engines: bool = True,
+    ):
+        self.aliases = aliases or ALIASES
+        if engines is not None:
+            self.engines = engines
+        else:
+            self.engines = [PhraseMatcherEngine(self.aliases)]
+            if use_optional_engines:
+                self.engines.extend([GlinerEngine(self.aliases), OjdDapsEngine(self.aliases)])
+        self.phrase_engine = next(
+            (engine for engine in self.engines if engine.name == ENGINE_PHRASE),
+            PhraseMatcherEngine(self.aliases),
+        )
+        if self.phrase_engine not in self.engines:
+            self.engines.append(self.phrase_engine)
+
+    @property
+    def engines_run(self) -> list[str]:
+        enabled = [engine.name for engine in self.engines if engine.available]
+        return [name for name in ALL_ENGINES if name in enabled]
+
+    def _extract_section(
+        self,
+        section_text: str,
+        external: dict[str, list[Any]] | None = None,
+    ) -> list[ExtractedSkill]:
+        if not section_text:
+            return []
+        engine_spans: dict[str, list[SkillSpan]] = {}
+        for engine in self.engines:
+            if not engine.available:
+                continue
+            try:
+                spans = engine.extract(section_text)
+            except Exception:
+                spans = []
+            if spans:
+                engine_spans[engine.name] = spans
+        for engine_name, items in (external or {}).items():
+            if items:
+                engine_spans[engine_name] = _external_spans(items, engine_name, section_text, self.aliases)
+        if not engine_spans:
+            # External JSON can supply GLiNER/ojd when local packages are absent.
+            engine_spans.setdefault(self.phrase_engine.name, self.phrase_engine.extract(section_text))
+        return _vote(section_text, engine_spans, self.aliases)
+
+    def parse(
+        self,
+        raw_description: str,
+        *,
+        title: str = "",
+        company: str = "",
+        apply_url: str = "",
+        source_name: str | None = None,
+        remote: bool | None = None,
+        existing_work_mode: str | None = None,
+        posted_at: str | None = None,
+        sections: dict[str, Any] | None = None,
+        clean_text: str | None = None,
+        description_hash: str | None = None,
+        is_truncated: bool | None = None,
+        external_engines: dict[str, dict[str, list[Any]]] | None = None,
+        now: date | datetime | None = None,
+    ) -> dict[str, Any]:
+        cleaned = jd_cleaner.clean_description(raw_description)
+        text = clean_text if clean_text is not None else cleaned["text"]
+        sec = sections if sections is not None else cleaned["sections"]
+        desc_hash = description_hash or cleaned["description_hash"] or hashlib.sha256(text.encode("utf-8")).hexdigest()
+        truncated = bool(is_truncated if is_truncated is not None else cleaned["is_truncated"])
+
+        required_lines = list(sec.get("requirements") or [])
+        preferred_lines = list(sec.get("preferred") or [])
+        # Unheaded postings have no explicit sections. Treat the overview as
+        # implicit requirements so the parser still produces usable data.
+        if not required_lines and not preferred_lines:
+            overview = str(sec.get("overview") or "")
+            required_lines = [line.strip() for line in overview.split("\n") if line.strip()]
+        required_text = "\n".join(required_lines)
+        preferred_text = "\n".join(preferred_lines)
+
+        ext_required = (external_engines or {}).get("required") or {}
+        ext_preferred = (external_engines or {}).get("preferred") or {}
+        required = self._extract_section(required_text, ext_required)
+        preferred = self._extract_section(preferred_text, ext_preferred)
+
+        # Preferred-only skills must not be promoted to required.
+        required_names = {item.canonical for item in required}
+        preferred = [item for item in preferred if item.canonical not in required_names]
+
+        # If requirements is missing but preferred is present, still try the
+        # overview as a fallback for required extraction.
+        if not required and not required_text and preferred:
+            overview = str(sec.get("overview") or "")
+            if overview:
+                required = self._extract_section(overview, ext_required)
+                required_names = {item.canonical for item in required}
+                preferred = [item for item in preferred if item.canonical not in required_names]
+
+        all_detail = required + preferred
+        if all_detail:
+            parse_confidence = round(sum(item.confidence for item in all_detail) / len(all_detail), 2)
+        else:
+            parse_confidence = 0.0
+
+        if len(text) > 200 and not required:
+            parse_status = "unparsed"
+        elif not required and not preferred:
+            parse_status = "partial" if text else "unparsed"
+        elif truncated or not (sec.get("requirements") or sec.get("responsibilities")):
+            parse_status = "partial"
+        elif parse_confidence < 0.65:
+            parse_status = "partial"
+        else:
+            parse_status = "parsed"
+
+        min_years = _extract_min_years(required_text, text)
+        education = _extract_education(required_text)
+        certifications = _extract_certifications(required_text + "\n" + preferred_text)
+        work_mode = _detect_work_mode(text, remote, existing_work_mode)
+        visa = _detect_visa_sponsorship(text)
+        domain_tags = sorted(
+            {
+                item.canonical
+                for item in all_detail
+                if item.type == "domain" or self.aliases.skill_type(item.canonical) == "domain"
+            },
+            key=str.lower,
+        )
+
+        freshness_days = _freshness_days(posted_at, now)
+        detail = [
+            {
+                "canonical": item.canonical,
+                "raw": item.raw,
+                "confidence": item.confidence,
+                "votes": item.votes,
+                "type": item.type,
+                "requirement": group,
+            }
+            for group, items in (("required", required), ("preferred", preferred))
+            for item in items
+        ]
+
+        result: dict[str, Any] = {
+            "description_hash": desc_hash,
+            "parse_status": parse_status,
+            "parse_confidence": parse_confidence,
+            "parser_engines_run": self.engines_run,
+            "requirements_required": [item.__dict__ for item in required],
+            "requirements_preferred": [item.__dict__ for item in preferred],
+            "min_years_exp": min_years,
+            "education_required": education,
+            "certifications": certifications,
+            "work_mode": work_mode,
+            "visa_sponsorship": visa,
+            "sections": sec,
+            "sections_json": json.dumps(sec, ensure_ascii=False, separators=(",", ":")),
+            "requirements_detail_json": json.dumps(detail, ensure_ascii=False, separators=(",", ":")),
+            "required_skills_json": json.dumps([item.canonical for item in required], ensure_ascii=False),
+            "preferred_skills_json": json.dumps([item.canonical for item in preferred], ensure_ascii=False),
+            "domain_tags_json": json.dumps(domain_tags, ensure_ascii=False),
+            "freshness_days": freshness_days,
+            "is_truncated": truncated,
+            "source_name": jd_cleaner.derive_source_name(apply_url, source_name),
+        }
+        return result
+
+
+def _extract_min_years(required_text: str, full_text: str) -> int | None:
+    text = "\n".join([required_text or "", full_text or ""])
+    values: list[int] = []
+    for match in re.finditer(r"(?i)(\d{1,2})\s*\+?\s*(?:to\s*\d{1,2}\s*)?years?", text):
+        value = int(match.group(1))
+        if 1 <= value <= 40:
+            values.append(value)
+    return min(values) if values else None
+
+
+def _extract_education(text: str) -> str | None:
+    lower = (text or "").lower()
+    if re.search(r"\bph\.?\s?d\b|\bdoctorate\b", lower):
+        return "PhD"
+    if re.search(r"\bmaster'?s?\b|\bmba\b|\bmsc\b|\bma\b", lower):
+        return "Master's"
+    if re.search(r"\bbachelor'?s?\b|\bdegree\b|\bbsc\b|\bba\b", lower):
+        return "Bachelor's"
+    return None
+
+
+def _extract_certifications(text: str) -> list[str]:
+    known = [
+        "AWS Certified", "Azure Certified", "Google Cloud Certified", "PMP", "PRINCE2",
+        "CFA", "CPA", "ACCA", "CIMA", "FRM", "CISSP", "CISA", "CISM", "ITIL",
+        "SAP Certified", "Snowflake Certified", "Databricks Certified", "Scrum Master",
+    ]
+    lower = (text or "").lower()
+    found = [cert for cert in known if cert.lower() in lower]
+    if re.search(r"\bcertif(?:ied|ication|ications)\b", lower) and not found:
+        found.append("Professional certification")
+    return found
+
+
+def _detect_work_mode(text: str, remote: bool | None, existing: str | None) -> str:
+    lower = (text or "").lower()
+    if re.search(r"\bhybrid\b", lower):
+        return "hybrid"
+    if re.search(
+        r"\b(fully remote|remote position|remote role|work from home|remote work|remote-first|telecommute)\b",
+        lower,
+    ):
+        return "remote"
+    if re.search(r"\b(on[- ]?site|onsite|in[- ]office|in person)\b", lower):
+        return "on_site"
+    if existing:
+        value = existing.strip().lower().replace("-", "_").replace(" ", "_")
+        if value in {"remote", "hybrid", "on_site", "onsite"}:
+            return "on_site" if value == "onsite" else value
+    if remote:
+        return "remote"
+    if re.search(r"\bremote\b", lower):
+        return "remote"
+    return "unknown"
+
+
+def _detect_visa_sponsorship(text: str) -> str:
+    lower = (text or "").lower()
+    no_patterns = [
+        r"no\s+(?:visa\s+)?sponsorship", r"not\s+provide\s+(?:visa\s+)?sponsorship",
+        r"unable\s+to\s+sponsor", r"cannot\s+sponsor", r"can\s+not\s+sponsor",
+        r"will\s+not\s+sponsor", r"does\s+not\s+offer\s+(?:visa\s+)?sponsorship",
+        r"without\s+(?:visa\s+)?sponsorship", r"sponsorship\s+(?:is\s+)?not\s+available",
+        r"sponsorship\s*[:=-]\s*no\b", r"must\s+have\s+(?:existing\s+)?work\s+authori[sz]ation",
+    ]
+    if any(re.search(pattern, lower) for pattern in no_patterns):
+        return "no"
+    yes_patterns = [
+        r"visa\s+sponsorship", r"sponsor(?:ship)?\s+(?:is\s+)?(?:available|provided|offered)",
+        r"will\s+sponsor", r"can\s+sponsor", r"sponsorship\s*[:=-]\s*yes\b",
+        r"provide\s+(?:visa\s+)?sponsorship", r"offer\s+(?:visa\s+)?sponsorship",
+    ]
+    if any(re.search(pattern, lower) for pattern in yes_patterns):
+        return "yes"
+    return "unknown"
+
+
+def _parse_date(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if not value:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    for parser in (
+        lambda s: datetime.fromisoformat(s.replace("Z", "+00:00")).date(),
+        lambda s: datetime.strptime(s[:10], "%Y-%m-%d").date(),
+    ):
+        try:
+            return parser(text)
+        except Exception:
+            continue
+    return None
+
+
+def _freshness_days(posted_at: Any, now: date | datetime | None = None) -> int:
+    posted = _parse_date(posted_at)
+    if posted is None:
+        return 0
+    today = now.date() if isinstance(now, datetime) else (now or datetime.now(timezone.utc).date())
+    return max((today - posted).days, 0)
+
+
+def cache_key(description_hash: str, parser: ThreeEngineJDParser) -> str:
+    """Scope a description hash to the parser engines that are available.
+
+    A phrase-only result must not be reused after GLiNER or ojd_daps is
+    installed, so the key includes the ordered list of available engines.
+    """
+    engines = "+".join(parser.engines_run) or ENGINE_PHRASE
+    return f"{description_hash}|{engines}"
+
+
+def parse_record(
+    record: dict[str, Any],
+    parser: ThreeEngineJDParser | None = None,
+    *,
+    cache: dict[str, dict[str, Any]] | None = None,
+    now: date | datetime | None = None,
+    external_engines: dict[str, dict[str, list[Any]]] | None = None,
+) -> dict[str, Any]:
+    """Return the JD fields for one record, reusing a description-hash cache."""
+    parser = parser or ThreeEngineJDParser(use_optional_engines=False)
+    raw = record.get("description_text") or record.get("description") or ""
+    cleaned = jd_cleaner.clean_description(raw)
+    desc_hash = cleaned["description_hash"]
+    source_name = jd_cleaner.derive_source_name(
+        record.get("apply_url") or record.get("job_url") or record.get("url") or record.get("source_url"),
+        record.get("source_name") or record.get("source"),
+    )
+    key = cache_key(desc_hash, parser)
+    cached = (cache or {}).get(key)
+    if cached:
+        out = dict(cached)
+        out["description_hash"] = desc_hash
+        out["source_name"] = source_name
+        # Freshness is relative to today, even for a cached parse.
+        if record.get("posted_at"):
+            out["freshness_days"] = _freshness_days(record.get("posted_at"), now)
+        return out
+
+    parsed = parser.parse(
+        raw,
+        title=str(record.get("title") or ""),
+        company=str(record.get("company") or ""),
+        apply_url=str(
+            record.get("apply_url") or record.get("job_url") or record.get("url") or record.get("source_url") or ""
+        ),
+        source_name=source_name,
+        remote=record.get("remote"),
+        existing_work_mode=record.get("work_mode"),
+        posted_at=record.get("posted_at"),
+        sections=cleaned["sections"],
+        clean_text=cleaned["text"],
+        description_hash=desc_hash,
+        is_truncated=cleaned["is_truncated"],
+        external_engines=external_engines,
+        now=now,
+    )
+    if cache is not None:
+        cache[key] = {k: v for k, v in parsed.items() if k not in {"source_name", "freshness_days"}}
+    return parsed
+
+
+def _json_payload(
+    record: dict[str, Any],
+    parser: ThreeEngineJDParser | None = None,
+    cache: dict[str, dict[str, Any]] | None = None,
+    now: date | datetime | None = None,
+) -> dict[str, Any]:
+    """Flatten parse_record output to the Parquet/edge-shard field names."""
+    parsed = parse_record(record, parser=parser, cache=cache, now=now)
+    out = dict(record)
+    out.update(
+        {
+            "description_hash": parsed["description_hash"],
+            "parse_status": parsed["parse_status"],
+            "parse_confidence": parsed["parse_confidence"],
+            "min_years_exp": parsed["min_years_exp"],
+            "education_required": parsed["education_required"],
+            "certifications": parsed["certifications"],
+            "work_mode": parsed["work_mode"],
+            "visa_sponsorship": parsed["visa_sponsorship"],
+            "sections_json": parsed["sections_json"],
+            "requirements_detail_json": parsed["requirements_detail_json"],
+            "required_skills_json": parsed["required_skills_json"],
+            "preferred_skills_json": parsed["preferred_skills_json"],
+            "domain_tags_json": parsed["domain_tags_json"],
+            "freshness_days": parsed["freshness_days"],
+            "is_truncated": parsed["is_truncated"],
+            "source_name": parsed["source_name"],
+            "parser_engines_run": parsed["parser_engines_run"],
+        }
+    )
+    return out
+
+
+def load_cache(path: str | Path | None) -> dict[str, dict[str, Any]]:
+    if not path:
+        return {}
+    p = Path(path)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_cache(path: str | Path | None, cache: dict[str, dict[str, Any]]) -> None:
+    if not path:
+        return
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
+    ap = argparse.ArgumentParser(description="Parse job descriptions with the 3-engine reconciler.")
+    ap.add_argument("--input", required=True, help="JSONL file of job records")
+    ap.add_argument("--output", required=True, help="JSONL file for parsed records")
+    ap.add_argument("--cache", default=None, help="Description-hash cache JSON")
+    ap.add_argument("--no-optional-engines", action="store_true")
+    args = ap.parse_args(argv)
+    parser = ThreeEngineJDParser(use_optional_engines=not args.no_optional_engines)
+    cache = load_cache(args.cache)
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    with Path(args.input).open(encoding="utf-8") as src, Path(args.output).open("w", encoding="utf-8") as dst:
+        for line in src:
+            line = line.strip()
+            if not line:
+                continue
+            record = json.loads(line)
+            dst.write(
+                json.dumps(
+                    _json_payload(record, parser=parser, cache=cache),
+                    default=str,
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+    save_cache(args.cache, cache)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    if "--ojd-worker" in sys.argv:
+        raise SystemExit(_ojd_worker_main())
+    raise SystemExit(main())

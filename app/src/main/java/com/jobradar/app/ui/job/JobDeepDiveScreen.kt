@@ -73,7 +73,6 @@ import com.jobradar.app.ui.components.EligibilityBadge
 import com.jobradar.app.ui.components.SponsorshipBadge
 import com.jobradar.app.ui.components.SponsorLicenceBadge
 import com.jobradar.app.ui.components.RemoteScopeBadge
-import com.jobradar.app.ui.feed.MatchDnaStrip
 import com.jobradar.app.ui.feed.postedLabel
 import com.jobradar.app.ui.theme.ApplyAllTheme
 import com.jobradar.core.contracts.EligibilityState
@@ -81,9 +80,9 @@ import com.jobradar.core.insidetrack.OrgChart
 import com.jobradar.core.jobs.DescriptionBlock
 import com.jobradar.core.jobs.JobDescription
 import com.jobradar.core.jobs.JobDescriptionFormatter
-import com.jobradar.core.match.FitNarrative
-import com.jobradar.core.match.MatchBreakdown
+import com.jobradar.core.match.MatchNarrative
 import com.jobradar.core.match.eligibilityReasonLabels
+import com.jobradar.core.match.label
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
@@ -167,7 +166,7 @@ fun JobDeepDiveScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(listing.title, style = MaterialTheme.typography.headlineLarge)
                     Text(
-                        "${postedLabel(listing.postedHoursAgo)} · ${listing.sourceLabel}",
+                        "${postedLabel(listing.postedHoursAgo)} · ${listing.sourceName.ifBlank { listing.sourceLabel }}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -199,80 +198,87 @@ fun JobDeepDiveScreen(
 
                 SectionCard {
                     Text("Match breakdown", style = MaterialTheme.typography.titleMedium)
+                    val match = ranked.matchResult
+                    val hasProfile = state.profile != null
                     Text(
-                        ranked.whyMatch,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (match.isUnparsed) "Score unavailable" else MatchNarrative.scoreText(match),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
-                    MatchDnaStrip(ranked.dna)
-                    if (ranked.fit.explanations.isNotEmpty()) {
-                        Text("Why this tier", style = MaterialTheme.typography.titleSmall)
-                        ranked.fit.explanations.forEach { line ->
+                    if (match.isUnparsed) {
+                        Text(
+                            MatchNarrative.recommendation(match, hasProfile),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            MatchNarrative.recommendation(match, hasProfile),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val matched = match.matchedSkills.take(12)
+                        Text("Matched", style = MaterialTheme.typography.labelSmall, color = extras.success)
+                        if (matched.isEmpty()) {
                             Text(
-                                "· $line",
+                                if (hasProfile) "No matched skills recorded." else "Upload your CV in Tailor CV to unlock personalized skill gaps.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                matched.forEach { skill ->
+                                    Box(
+                                        Modifier
+                                            .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) { Text(skill.canonical, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
+                                }
+                            }
+                        }
+                        val missingRequired = match.missingRequired.take(12)
+                        val missingPreferred = match.missingPreferred.take(12)
+                        if (missingRequired.isNotEmpty()) {
+                            Text("Missing required", style = MaterialTheme.typography.labelSmall, color = extras.warning)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                missingRequired.forEach { skill ->
+                                    Box(
+                                        Modifier
+                                            .background(extras.warningBg, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) { Text(skill.canonical, style = MaterialTheme.typography.labelSmall, color = extras.warning) }
+                                }
+                            }
+                        }
+                        if (missingPreferred.isNotEmpty()) {
+                            Text("Missing preferred", style = MaterialTheme.typography.labelSmall, color = extras.warning)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                missingPreferred.forEach { skill ->
+                                    Box(
+                                        Modifier
+                                            .background(extras.warningBg, RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    ) { Text(skill.canonical, style = MaterialTheme.typography.labelSmall, color = extras.warning) }
+                                }
+                            }
+                        }
+                        if (missingRequired.isEmpty() && missingPreferred.isEmpty()) {
+                            Text(
+                                "No missing required or preferred skills recorded.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("Score breakdown", style = MaterialTheme.typography.titleSmall)
+                        PlainBreakdownBar("Skills", (match.skillsScore ?: 0) / 100.0)
+                        PlainBreakdownBar("Experience", (match.experienceScore ?: 0) / 100.0)
+                        PlainBreakdownBar("Domain", (match.domainScore ?: 0) / 100.0)
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Text("Your fit breakdown", style = MaterialTheme.typography.titleSmall)
-                    // The same FitResult that sets the score, tier and feed order
-                    // also lists the matched and missing skills, so there is one
-                    // matcher in the app.
-                    val hasProfile = state.profile != null
-                    val fit = ranked.fit
-                    val matched = fit.matchedSkills.take(12)
-                    val gaps = (fit.partialSkills.map { "$it (partial)" } + fit.gapSkills).take(12)
-                    Text("Matched", style = MaterialTheme.typography.labelSmall, color = extras.success)
-                    if (matched.isEmpty()) {
-                        Text(
-                            if (hasProfile) "No skill overlap recorded yet."
-                            else "Upload your CV in Tailor CV to unlock personalized skill gaps",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            matched.forEach { skill ->
-                                Box(
-                                    Modifier
-                                        .background(ApplyAllTheme.palette.chipSelectedBg, RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
-                            }
-                        }
-                    }
-                    Text("Gap", style = MaterialTheme.typography.labelSmall, color = extras.warning)
-                    if (gaps.isEmpty()) {
-                        Text(
-                            if (hasProfile) "No gap skills detected."
-                            else "Upload your CV in Tailor CV to unlock personalized skill gaps",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            gaps.forEach { skill ->
-                                Box(
-                                    Modifier
-                                        .background(extras.warningBg, RoundedCornerShape(999.dp))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                                ) { Text(skill, style = MaterialTheme.typography.labelSmall, color = extras.warning) }
-                            }
-                        }
-                    }
-                    Text(FitNarrative.recommendation(fit, hasProfile), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         "Fit and eligibility are separate. A strong fit does not change whether you are eligible.",
                         style = MaterialTheme.typography.labelSmall,
                         color = extras.muted,
                     )
-                    FitNarrative.experienceNote(fit)?.let { note ->
-                        Text(note, style = MaterialTheme.typography.labelSmall, color = extras.muted)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    PlainBreakdownBar("Skills match", ranked.score.breakdown.skill)
-                    PlainBreakdownBar("Role & experience fit", ranked.score.breakdown.preference)
-                    PlainBreakdownBar("Listing freshness", ranked.score.breakdown.recency)
                 }
 
                 SectionCard {
@@ -368,6 +374,13 @@ fun JobDeepDiveScreen(
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) { Text(comp, style = MaterialTheme.typography.labelSmall, color = ApplyAllTheme.palette.chipSelectedText) }
                         }
+                    }
+                    if (listing.isTruncated) {
+                        Text(
+                            "This posting may be cut off at the source.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extras.warning,
+                        )
                     }
                     if (parsedDescription.roleSummary.isNotBlank()) {
                         Text("Overview", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -490,7 +503,7 @@ fun JobDeepDiveScreen(
                             contactName = chart.people.firstOrNull { it.name.isNotBlank() }?.name,
                             company = listing.employer,
                             jobTitle = listing.title,
-                            topSkills = ranked.fit.matchedSkills,
+                            topSkills = if (ranked.matchResult.isUnparsed) emptyList() else ranked.matchResult.matchedSkills.map { it.canonical },
                         )
                     }
                     Text("Outreach message", style = MaterialTheme.typography.titleSmall)
@@ -633,18 +646,19 @@ fun JobDeepDiveScreen(
                     enabled = !state.applyInFlight,
                     modifier = Modifier.weight(1f),
                 ) { Text(if (state.applyInFlight) "Checking…" else "Apply") }
+                val match = ranked.matchResult
                 Button(
                     onClick = {
                         val draft = state.drafts[listing.id]
                         if (draft != null) vm.reviewDraft(listing.id) else vm.openSniper()
                     },
-                    enabled = state.profile != null,
+                    enabled = state.profile != null && !match.isUnparsed,
                     modifier = Modifier.weight(2f),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                         containerColor = ApplyAllTheme.palette.accentPill,
                         contentColor = ApplyAllTheme.palette.onAccentPill,
                     ),
-                ) { Text("Tailor CV") }
+                ) { Text(if (match.isUnparsed) "Review posting first" else "Tailor CV") }
             }
         }
     }
@@ -662,7 +676,7 @@ private fun TimelineStrip(listing: com.jobradar.app.data.Listing) {
     ) {
         TimelineCell("POSTED", posted, Modifier.weight(1f))
         TimelineCell("CLOSES", closes, Modifier.weight(1f))
-        TimelineCell("SOURCE", listing.sourceLabel, Modifier.weight(1f))
+        TimelineCell("SOURCE", listing.sourceName.ifBlank { listing.sourceLabel }, Modifier.weight(1f))
     }
 }
 
@@ -922,10 +936,7 @@ private fun BentoSkillCard(
 private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit) {
     val listing = ranked.listing
     val extras = ApplyAllTheme.extras
-    val displayPercent = ranked.percent
-    // The card and the deep dive must show the same tier label.
-    val fitLabel = ranked.fit.label
-    var breakdownExpanded by remember(listing.id) { mutableStateOf(false) }
+    val match = ranked.matchResult
     val trustName = ranked.trust.status.name
     val verified = trustName.startsWith("VERIFIED") || trustName == "PLAUSIBLE"
 
@@ -958,7 +969,6 @@ private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit)
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Surface(
-                onClick = { breakdownExpanded = !breakdownExpanded },
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -966,13 +976,17 @@ private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit)
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "$displayPercent%",
+                        match.overallScore?.let { "$it%" } ?: "—",
                         style = MaterialTheme.typography.headlineMedium,
                         color = ApplyAllTheme.palette.accentPill,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(fitLabel, style = MaterialTheme.typography.labelLarge, color = ApplyAllTheme.palette.accentPill)
-                    Text("Tap for details", style = MaterialTheme.typography.labelSmall, color = extras.muted)
+                    Text(match.tier.label, style = MaterialTheme.typography.labelLarge, color = ApplyAllTheme.palette.accentPill)
+                    Text(
+                        if (match.isUnparsed) "Parsing pending" else "Single score",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = extras.muted,
+                    )
                 }
             }
             Surface(
@@ -997,26 +1011,19 @@ private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit)
             }
         }
 
-        if (breakdownExpanded) {
-            SectionCard {
-                PlainBreakdownBar("Skills match", ranked.score.breakdown.skill)
-                PlainBreakdownBar("Role & experience fit", ranked.score.breakdown.preference)
-                PlainBreakdownBar("Listing freshness", ranked.score.breakdown.recency)
-            }
-        }
-
+        val unparsedText = if (match.isUnparsed) "Score unavailable until this posting is parsed." else null
         BentoSkillCard(
             title = "Your edge",
             subtitle = "Skills that match this role",
-            skills = ranked.fit.matchedSkills.take(12),
-            emptyText = "Matches your core profile and experience",
+            skills = if (match.isUnparsed) emptyList() else match.matchedSkills.map { it.canonical }.take(12),
+            emptyText = unparsedText ?: "No matched skills recorded.",
             positive = true,
         )
         BentoSkillCard(
             title = "Gap to address",
             subtitle = "Highlight these in your CV",
-            skills = ranked.fit.gapSkills.take(12),
-            emptyText = "No major skill gaps found",
+            skills = if (match.isUnparsed) emptyList() else match.missingSkills.map { it.canonical }.take(12),
+            emptyText = unparsedText ?: "No missing skills recorded.",
             positive = false,
         )
 

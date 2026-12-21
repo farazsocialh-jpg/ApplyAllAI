@@ -1,0 +1,114 @@
+package com.jobradar.app.ui.feed
+
+import com.jobradar.app.data.Listing
+import com.jobradar.app.data.RankedListing
+import com.jobradar.core.contracts.EligibilityState
+import com.jobradar.core.match.MatchDna
+import com.jobradar.core.match.MatchResult
+import com.jobradar.core.match.MatchScore
+import com.jobradar.core.match.MatchStatus
+import com.jobradar.core.match.MatchTier
+import com.jobradar.core.match.MatchBreakdown
+import com.jobradar.core.trust.EmployerLegitimacy
+import com.jobradar.core.trust.FeedVisibility
+import com.jobradar.core.trust.ListingAuthenticity
+import com.jobradar.core.trust.RecruitmentActivity
+import com.jobradar.core.trust.TrustAssessment
+import com.jobradar.core.trust.TrustDraft
+import com.jobradar.core.trust.TrustStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MatchedTabMatchResultTest {
+
+    private fun ranked(id: String, result: MatchResult, freshnessDays: Int = 1): RankedListing {
+        val listing = Listing(
+            id = id,
+            title = "Data Analyst",
+            employer = "Acme",
+            location = "Doha",
+            remote = false,
+            employmentType = "Full-Time",
+            salaryMin = null,
+            salaryMax = null,
+            description = "",
+            skills = emptyList(),
+            postedHoursAgo = freshnessDays * 24.0,
+            sourceTier = 1,
+            sourceLabel = "Greenhouse",
+            sourceName = "Greenhouse",
+            applyUrl = "https://example.com/$id",
+            freshnessDays = freshnessDays,
+            trust = TrustDraft(
+                employer = EmployerLegitimacy.PROBABLE,
+                listing = ListingAuthenticity.PLAUSIBLE,
+                activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
+            ),
+        )
+        return RankedListing(
+            listing = listing,
+            score = MatchScore(0.5, true, emptyList(), MatchBreakdown(0.5, 0.5, 0.5, 0.5)),
+            trust = TrustAssessment(
+                status = TrustStatus.PLAUSIBLE,
+                visibility = FeedVisibility.OPT_IN_WITH_CAUTION,
+                requiresOptIn = true,
+                evidence = emptyList(),
+                blockers = emptyList(),
+            ),
+            dna = MatchDna(0.5, 0.5, 0.5),
+            whyMatch = "",
+            skillHits = emptyList(),
+            matchResult = result,
+        )
+    }
+
+    private fun scored(score: Int?, status: MatchStatus = MatchStatus.SCORED) = MatchResult(
+        status = status,
+        overallScore = score,
+        tier = if (score == null) MatchTier.SCORE_UNAVAILABLE else MatchTier.GOOD_FIT,
+        skillsScore = score,
+        experienceScore = score,
+        domainScore = score,
+        eligibility = EligibilityState.UNCLEAR,
+    )
+
+    @Test
+    fun `unparsed jobs stay at the bottom of matched`() {
+        val feed = listOf(
+            ranked("unparsed", scored(null, MatchStatus.UNPARSED), freshnessDays = 1),
+            ranked("low", scored(55), freshnessDays = 2),
+            ranked("high", scored(88), freshnessDays = 2),
+        )
+        val result = filterJobs(
+            feed = feed,
+            tab = JobsTab.MATCHED,
+            filter = JobFilterState(),
+            targetTitles = listOf("Data Analyst"),
+            reviewedIds = emptySet(),
+            strictEligibility = false,
+            sort = JobsSort.BEST_MATCH,
+        )
+        assertEquals(listOf("high", "low", "unparsed"), result.map { it.listing.id })
+    }
+
+    @Test
+    fun `minimum match filter reads MatchResult and excludes unparsed`() {
+        val feed = listOf(
+            ranked("unparsed", scored(null, MatchStatus.UNPARSED)),
+            ranked("fifty", scored(50)),
+            ranked("eighty", scored(80)),
+        )
+        val result = filterJobs(
+            feed = feed,
+            tab = JobsTab.MATCHED,
+            filter = JobFilterState(minMatch = 60),
+            targetTitles = listOf("Data Analyst"),
+            reviewedIds = emptySet(),
+            strictEligibility = false,
+            sort = JobsSort.BEST_MATCH,
+        )
+        assertEquals(listOf("eighty"), result.map { it.listing.id })
+        assertTrue(result.all { !it.matchResult.isUnparsed })
+    }
+}

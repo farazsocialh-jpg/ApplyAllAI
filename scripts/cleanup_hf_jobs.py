@@ -178,16 +178,59 @@ def main(argv=None) -> int:
     desc_paths = [p for _, p in desc_local]
     if desc_paths:
         con.execute(
-            "CREATE TABLE dsc AS SELECT job_id, description_text FROM read_parquet(?, union_by_name=true)",
+            "CREATE TABLE dsc_raw AS SELECT * FROM read_parquet(?, union_by_name=true)",
             [desc_paths],
         )
+        desc_names = [d[0] for d in con.execute("SELECT * FROM dsc_raw LIMIT 0").description]
+        dsc_parts = ["COALESCE(CAST(job_id AS VARCHAR), '') AS job_id"]
+        for col, default in (
+            ("description_text", "''"),
+            ("sections_json", "'{}'"),
+            ("requirements_detail_json", "'[]'"),
+            ("description_hash", "''"),
+        ):
+            if col in desc_names:
+                if default == "''":
+                    dsc_parts.append(f"COALESCE(CAST({col} AS VARCHAR), '') AS {col}")
+                else:
+                    dsc_parts.append(f"COALESCE(NULLIF(CAST({col} AS VARCHAR), ''), {default}) AS {col}")
+            else:
+                dsc_parts.append(f"{default} AS {col}")
+        if "is_truncated" in desc_names:
+            dsc_parts.append("COALESCE(TRY_CAST(is_truncated AS BOOLEAN), FALSE) AS is_truncated")
+        else:
+            dsc_parts.append("FALSE AS is_truncated")
+        con.execute(f"CREATE TABLE dsc AS SELECT {', '.join(dsc_parts)} FROM dsc_raw")
     else:
-        con.execute("CREATE TABLE dsc AS SELECT CAST(NULL AS VARCHAR) AS job_id, CAST(NULL AS VARCHAR) AS description_text WHERE 1=0")
+        con.execute(
+            "CREATE TABLE dsc AS SELECT CAST(NULL AS VARCHAR) AS job_id, "
+            "CAST(NULL AS VARCHAR) AS description_text, "
+            "CAST('{}' AS VARCHAR) AS sections_json, "
+            "CAST('[]' AS VARCHAR) AS requirements_detail_json, "
+            "CAST('' AS VARCHAR) AS description_hash, "
+            "CAST(FALSE AS BOOLEAN) AS is_truncated WHERE 1=0"
+        )
 
+    idx_names = [d[0] for d in con.execute("SELECT * FROM idx LIMIT 0").description]
+    joined_desc_cols = (
+        "description_text",
+        "sections_json",
+        "requirements_detail_json",
+        "description_hash",
+        "is_truncated",
+    )
+    overlap = [c for c in joined_desc_cols if c in idx_names]
+    idx_select_sql = "i.*" if not overlap else "i.* EXCLUDE (" + ", ".join(overlap) + ")"
+    prev_truncated = "i.is_truncated" if "is_truncated" in idx_names else "FALSE"
     con.execute(
-        """
+        f"""
         CREATE TABLE joined AS
-        SELECT i.*, COALESCE(d.description_text, '') AS description_text
+        SELECT {idx_select_sql},
+               COALESCE(d.description_text, '') AS description_text,
+               COALESCE(d.sections_json, '{{}}') AS sections_json,
+               COALESCE(d.requirements_detail_json, '[]') AS requirements_detail_json,
+               COALESCE(d.description_hash, '') AS description_hash,
+               COALESCE(d.is_truncated, {prev_truncated}) AS is_truncated
         FROM idx i LEFT JOIN dsc d ON i.job_id = d.job_id
         """
     )
@@ -342,8 +385,26 @@ def main(argv=None) -> int:
     unchanged_partitions = len(all_plans) - len(plans)
     skipped_level_cols = None
     deduped_cols = [d[0] for d in con.execute("SELECT * FROM deduped LIMIT 0").description]
-    index_cols = [c for c in deduped_cols if c != "description_text"]
+    description_only_cols = {
+        "description_text",
+        "sections_json",
+        "requirements_detail_json",
+        "description_hash",
+    }
+    index_cols = [c for c in deduped_cols if c not in description_only_cols]
     index_cols_sql = ", ".join('"' + c.replace('"', '""') + '"' for c in index_cols)
+    description_cols = ["job_id"] + [
+        c
+        for c in (
+            "description_text",
+            "sections_json",
+            "requirements_detail_json",
+            "is_truncated",
+            "description_hash",
+        )
+        if c in deduped_cols
+    ]
+    description_cols_sql = ", ".join('"' + c.replace('"', '""') + '"' for c in description_cols)
 
     # Never delete edge shards or non-partition files; only explicit partition files.
     removals = eligible_removals(files, written_files)
@@ -368,6 +429,7 @@ def main(argv=None) -> int:
                 "partitions_unchanged": unchanged_partitions,
                 "pruned_expired": pruned_expired,
                 "index_columns": index_cols,
+                "description_columns": description_cols,
                 "eligible_removals": len(removals),
                 "removed_paths": removals,
             },
@@ -447,9 +509,9 @@ def main(argv=None) -> int:
             [country, category, str(folder / "index.parquet")],
         )
         con.execute(
-            """
+            f"""
             COPY (
-                SELECT job_id, description_text FROM deduped
+                SELECT {description_cols_sql} FROM deduped
                 WHERE country = ? AND category = ?
             ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
             """,
@@ -479,6 +541,7 @@ def main(argv=None) -> int:
             ],
             "pruned_expired": pruned_expired,
             "index_columns": index_cols,
+            "description_columns": description_cols,
             "eligible_removals": len(removals),
             "removed_paths": removals,
             "backup_dir": str(backup_root),

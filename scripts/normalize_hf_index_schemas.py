@@ -38,6 +38,16 @@ EXPECTED_COLS = [
     ("career_family", "VARCHAR"),
     ("content_hash", "VARCHAR"),
     ("deduplication_key", "VARCHAR"),
+    ("parse_status", "VARCHAR"),
+    ("parse_confidence", "DOUBLE"),
+    ("min_years_exp", "INTEGER"),
+    ("work_mode", "VARCHAR"),
+    ("visa_sponsorship", "VARCHAR"),
+    ("required_skills_json", "VARCHAR"),
+    ("preferred_skills_json", "VARCHAR"),
+    ("domain_tags_json", "VARCHAR"),
+    ("freshness_days", "INTEGER"),
+    ("is_truncated", "BOOLEAN"),
 ]
 
 CANONICAL_CASTS = """
@@ -66,7 +76,17 @@ CANONICAL_CASTS = """
     TRY_CAST(country_code AS VARCHAR) AS country_code,
     TRY_CAST(career_family AS VARCHAR) AS career_family,
     TRY_CAST(content_hash AS VARCHAR) AS content_hash,
-    TRY_CAST(deduplication_key AS VARCHAR) AS deduplication_key
+    TRY_CAST(deduplication_key AS VARCHAR) AS deduplication_key,
+    TRY_CAST(parse_status AS VARCHAR) AS parse_status,
+    TRY_CAST(parse_confidence AS DOUBLE) AS parse_confidence,
+    TRY_CAST(min_years_exp AS INTEGER) AS min_years_exp,
+    TRY_CAST(work_mode AS VARCHAR) AS work_mode,
+    TRY_CAST(visa_sponsorship AS VARCHAR) AS visa_sponsorship,
+    TRY_CAST(required_skills_json AS VARCHAR) AS required_skills_json,
+    TRY_CAST(preferred_skills_json AS VARCHAR) AS preferred_skills_json,
+    TRY_CAST(domain_tags_json AS VARCHAR) AS domain_tags_json,
+    TRY_CAST(freshness_days AS INTEGER) AS freshness_days,
+    TRY_CAST(is_truncated AS BOOLEAN) AS is_truncated
 """
 
 api = HfApi(token=TOKEN)

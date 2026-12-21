@@ -237,6 +237,32 @@ jobs:
           cache: 'pip'
           cache-dependency-path: 'requirements-fetch.txt'
       - run: pip install -r requirements-fetch.txt
+      - name: Install 3-engine JD parser dependencies
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # GLiNER in the main interpreter. If it fails to install the parser
+          # still runs the deterministic phrase matcher.
+          python -m pip install --quiet gliner || echo "::warning::GLiNER install failed; parser will skip it"
+          # ojd_daps_skills in an isolated venv to avoid dependency conflicts.
+          python -m venv .venv-ojd
+          .venv-ojd/bin/python -m pip install --quiet ojd-daps-skills || echo "::warning::ojd_daps_skills install failed; parser will skip it"
+      - name: Restore JD parser model cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+          key: jd-models-${{ runner.os }}-v1
+          restore-keys: |
+            jd-models-${{ runner.os }}-
+      - name: Restore JD description-hash cache
+        uses: actions/cache@v4
+        with:
+          path: jd_cache.json
+          key: jd-hash-cache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            jd-hash-cache-${{ runner.os }}-
       - uses: actions/download-artifact@v4
         with:
           path: fetched_artifacts/
@@ -246,12 +272,14 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
           PYTHONUNBUFFERED: "1"
+          JD_OJD_PYTHON: ${{ github.workspace }}/.venv-ojd/bin/python
+          JD_GLINER_MODEL: urchade/gliner_multi-v2.1
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then
-            python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run
+            python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run --jd-cache jd_cache.json
           else
-            python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/
+            python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --jd-cache jd_cache.json
           fi
       - name: Update source health state
         if: always()

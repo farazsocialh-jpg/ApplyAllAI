@@ -7,7 +7,7 @@ import json
 import os
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -16,6 +16,9 @@ from huggingface_hub import HfApi
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+
+import jd_cleaner  # noqa: E402
+import jd_parser  # noqa: E402
 
 try:
     import html_text  # noqa: E402
@@ -34,6 +37,16 @@ PROVENANCE_COLS = [
     "source_id", "source_name", "source_url", "source_job_id",
     "first_seen_at", "last_seen_at", "ingested_at", "country_code",
     "career_family", "content_hash", "deduplication_key",
+]
+
+JD_INDEX_COLS = [
+    "parse_status", "parse_confidence", "min_years_exp", "work_mode",
+    "visa_sponsorship", "required_skills_json", "preferred_skills_json",
+    "domain_tags_json", "freshness_days",
+]
+
+JD_DESC_COLS = [
+    "sections_json", "requirements_detail_json", "is_truncated", "description_hash",
 ]
 
 
@@ -219,17 +232,43 @@ def _shard_filename(category: str, page: int) -> str:
     return f"{category}{suffix}.json.gz"
 
 
+def _json_list(value):
+    if isinstance(value, list):
+        return value
+    if value is None or value == "":
+        return []
+    text = str(value).strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            return [str(x) for x in parsed] if isinstance(parsed, list) else []
+        except Exception:
+            return []
+    return [s.strip() for s in text.split(",") if s.strip()]
+
+
 def _build_listings(rows) -> list:
     cols = [
         "id", "title", "company", "country", "category", "location_text",
         "remote", "salary_min", "salary_max", "posted_at", "closing_at",
         "job_url", "description", "region", "skills_tags", "remote_scope",
+        "source_name", "parse_status", "parse_confidence", "min_years_exp",
+        "work_mode", "visa_sponsorship", "required_skills_json",
+        "preferred_skills_json", "domain_tags_json", "freshness_days",
+        "is_truncated",
     ]
     listings = []
     for row in rows:
         item = dict(zip(cols, row))
         item["source"] = "huggingface"
-        item["work_mode"] = "remote" if item.pop("remote", False) else "unknown"
+        remote_flag = bool(item.pop("remote", False))
+        raw_mode = str(item.get("work_mode") or "").strip().lower().replace("_", "").replace("-", "")
+        item["work_mode"] = (
+            raw_mode if raw_mode in {"remote", "hybrid", "onsite"}
+            else ("remote" if remote_flag else "unknown")
+        )
         item.setdefault("employment_type", "full-time")
         skills = [s for s in str(item.pop("skills_tags", "") or "").split(",") if s]
         item["skills"] = skills
@@ -237,6 +276,28 @@ def _build_listings(rows) -> list:
         item.setdefault("remote_scope", "UNCLEAR")
         if not item.get("remote_scope"):
             item["remote_scope"] = "UNCLEAR"
+        source_name = str(item.get("source_name") or "").strip()
+        if not source_name or "huggingface" in source_name.lower() or source_name.lower() == "hf_catalog":
+            source_name = jd_cleaner.derive_source_name(item.get("job_url"))
+        item["source_name"] = source_name
+        item["parse_status"] = str(item.get("parse_status") or "unparsed")
+        try:
+            item["parse_confidence"] = float(item.get("parse_confidence") or 0.0)
+        except Exception:
+            item["parse_confidence"] = 0.0
+        try:
+            item["min_years_exp"] = int(item["min_years_exp"]) if item.get("min_years_exp") is not None else None
+        except Exception:
+            item["min_years_exp"] = None
+        item["visa_sponsorship"] = str(item.get("visa_sponsorship") or "unknown")
+        item["required_skills_json"] = _json_list(item.get("required_skills_json"))
+        item["preferred_skills_json"] = _json_list(item.get("preferred_skills_json"))
+        item["domain_tags_json"] = _json_list(item.get("domain_tags_json"))
+        try:
+            item["freshness_days"] = int(item.get("freshness_days") or 0)
+        except Exception:
+            item["freshness_days"] = 0
+        item["is_truncated"] = bool(item.get("is_truncated"))
         listings.append(item)
     return listings
 
@@ -270,6 +331,33 @@ def write_edge_shard(
     ).fetchone()[0]
     page_count = min(max_pages, (total + max_rows - 1) // max_rows) if total else 1
 
+    try:
+        shard_names = {d[0] for d in con.execute("SELECT * FROM active_with_desc LIMIT 0").description}
+    except Exception:
+        shard_names = set()
+
+    def field_expr(name, default_sql, cast="VARCHAR", coalesce_sql=None):
+        if name not in shard_names:
+            return f"{default_sql} AS {name}"
+        expr = f"CAST({name} AS {cast})"
+        if coalesce_sql is not None:
+            expr = f"COALESCE({expr}, {coalesce_sql})"
+        return f"{expr} AS {name}"
+
+    jd_shard_select = ", ".join([
+        field_expr("source_name", "'Direct employer'", coalesce_sql="'Direct employer'"),
+        field_expr("parse_status", "'unparsed'", coalesce_sql="'unparsed'"),
+        field_expr("parse_confidence", "0.0", cast="DOUBLE", coalesce_sql="0.0"),
+        field_expr("min_years_exp", "NULL", cast="INTEGER"),
+        field_expr("work_mode", "'unknown'", coalesce_sql="'unknown'"),
+        field_expr("visa_sponsorship", "'unknown'", coalesce_sql="'unknown'"),
+        field_expr("required_skills_json", "'[]'", coalesce_sql="'[]'"),
+        field_expr("preferred_skills_json", "'[]'", coalesce_sql="'[]'"),
+        field_expr("domain_tags_json", "'[]'", coalesce_sql="'[]'"),
+        field_expr("freshness_days", "0", cast="INTEGER", coalesce_sql="0"),
+        field_expr("is_truncated", "FALSE", cast="BOOLEAN", coalesce_sql="FALSE"),
+    ])
+
     primary = None
     for page in range(page_count):
         rows = con.execute(
@@ -280,7 +368,8 @@ def write_edge_shard(
                    LEFT(COALESCE(description_text, ''), 2500) AS description,
                    COALESCE(region, '') AS region,
                    COALESCE(skills_tags, '') AS skills_tags,
-                   COALESCE(remote_scope, 'UNCLEAR') AS remote_scope
+                   COALESCE(remote_scope, 'UNCLEAR') AS remote_scope,
+                   {jd_shard_select}
             FROM active_with_desc
             WHERE {where_sql}
             ORDER BY posted_at DESC NULLS LAST, job_id ASC
@@ -328,6 +417,9 @@ def main(argv=None):
     )
     parser.add_argument("--quarantine", default=None, help="Path to write quarantined (dropped) records JSONL")
     parser.add_argument("--health-json", default=None, help="Path to write ingestion health JSON summary")
+    parser.add_argument("--jd-cache", default=None, help="Description-hash cache JSON for the JD parser")
+    parser.add_argument("--skip-jd-parse", action="store_true", help="Skip the 3-engine JD parser (debug only)")
+    parser.add_argument("--no-optional-jd-engines", action="store_true", help="Disable optional GLiNER/ojd_daps engines")
     args = parser.parse_args(argv)
 
     source_manifests: list[dict] = []
@@ -396,9 +488,19 @@ def main(argv=None):
         if r.get("skills_tags") is None:
             r["skills_tags"] = ""
 
-    # strip html
+    # Pre-parse cleanup: clean HTML/Markdown, deduplicate blocks, split
+    # sections, flag truncation and derive the real source name.
     for r in records:
-        r["description_text"] = strip_html(r.get("description_text"))
+        raw_desc = r.get("description_text") or r.get("description") or ""
+        cleaned = jd_cleaner.clean_description(raw_desc)
+        r["description_text"] = cleaned["text"]
+        r["sections_json"] = json.dumps(cleaned["sections"], ensure_ascii=False, separators=(",", ":"))
+        r["description_hash"] = cleaned["description_hash"]
+        r["is_truncated"] = cleaned["is_truncated"]
+        r["source_name"] = jd_cleaner.derive_source_name(
+            r.get("apply_url") or r.get("job_url") or r.get("url") or r.get("source_url"),
+            r.get("source_name") or r.get("source"),
+        )
 
     # ensure job_id
     import hashlib
@@ -448,6 +550,33 @@ def main(argv=None):
                 else:
                     r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
 
+    # 3-engine JD parsing with a description-hash cache. Runs only on the
+    # requirements and preferred sections; writes clean structured fields.
+    jd_cache = jd_parser.load_cache(args.jd_cache)
+    if not args.skip_jd_parse:
+        jd_engine = jd_parser.ThreeEngineJDParser(
+            use_optional_engines=not args.no_optional_jd_engines,
+        )
+        today = date.today()
+        for r in records:
+            try:
+                parsed = jd_parser.parse_record(
+                    r, parser=jd_engine, cache=jd_cache, now=today,
+                )
+                r.update(parsed)
+            except Exception as exc:
+                print(f"Warning: JD parse failed for {r.get('job_id')}: {exc}", flush=True)
+                r.setdefault("parse_status", "unparsed")
+                r.setdefault("parse_confidence", 0.0)
+                r.setdefault("required_skills_json", "[]")
+                r.setdefault("preferred_skills_json", "[]")
+                r.setdefault("domain_tags_json", "[]")
+                r.setdefault("min_years_exp", None)
+                r.setdefault("work_mode", "unknown")
+                r.setdefault("visa_sponsorship", "unknown")
+                r.setdefault("freshness_days", 0)
+    jd_parser.save_cache(args.jd_cache, jd_cache)
+
     if args.output_dir:
         out_root = Path(args.output_dir)
     else:
@@ -489,6 +618,24 @@ def main(argv=None):
     for col in PROVENANCE_COLS:
         if col not in raw_names:
             con.execute(f"ALTER TABLE raw ADD COLUMN {col} VARCHAR DEFAULT ''")
+    raw_defaults = {
+        "parse_status": "VARCHAR DEFAULT 'unparsed'",
+        "parse_confidence": "DOUBLE DEFAULT 0.0",
+        "min_years_exp": "INTEGER DEFAULT NULL",
+        "work_mode": "VARCHAR DEFAULT 'unknown'",
+        "visa_sponsorship": "VARCHAR DEFAULT 'unknown'",
+        "required_skills_json": "VARCHAR DEFAULT '[]'",
+        "preferred_skills_json": "VARCHAR DEFAULT '[]'",
+        "domain_tags_json": "VARCHAR DEFAULT '[]'",
+        "freshness_days": "INTEGER DEFAULT 0",
+        "sections_json": "VARCHAR DEFAULT '{}'",
+        "requirements_detail_json": "VARCHAR DEFAULT '[]'",
+        "is_truncated": "BOOLEAN DEFAULT FALSE",
+        "description_hash": "VARCHAR DEFAULT ''",
+    }
+    for col, ddl in raw_defaults.items():
+        if col not in raw_names:
+            con.execute(f"ALTER TABLE raw ADD COLUMN {col} {ddl}")
     con.execute(
         """
         CREATE TABLE raw_typed AS
@@ -508,6 +655,19 @@ def main(argv=None):
             CAST(description_text AS VARCHAR) AS description_text,
             CAST(skills_tags AS VARCHAR) AS skills_tags,
             CAST(remote_scope AS VARCHAR) AS remote_scope,
+            COALESCE(NULLIF(CAST(parse_status AS VARCHAR), ''), 'unparsed') AS parse_status,
+            COALESCE(TRY_CAST(parse_confidence AS DOUBLE), 0.0) AS parse_confidence,
+            TRY_CAST(min_years_exp AS INTEGER) AS min_years_exp,
+            COALESCE(NULLIF(CAST(work_mode AS VARCHAR), ''), 'unknown') AS work_mode,
+            COALESCE(NULLIF(CAST(visa_sponsorship AS VARCHAR), ''), 'unknown') AS visa_sponsorship,
+            COALESCE(NULLIF(CAST(required_skills_json AS VARCHAR), ''), '[]') AS required_skills_json,
+            COALESCE(NULLIF(CAST(preferred_skills_json AS VARCHAR), ''), '[]') AS preferred_skills_json,
+            COALESCE(NULLIF(CAST(domain_tags_json AS VARCHAR), ''), '[]') AS domain_tags_json,
+            COALESCE(TRY_CAST(freshness_days AS INTEGER), 0) AS freshness_days,
+            COALESCE(NULLIF(CAST(sections_json AS VARCHAR), ''), '{}') AS sections_json,
+            COALESCE(NULLIF(CAST(requirements_detail_json AS VARCHAR), ''), '[]') AS requirements_detail_json,
+            COALESCE(TRY_CAST(is_truncated AS BOOLEAN), FALSE) AS is_truncated,
+            COALESCE(CAST(description_hash AS VARCHAR), '') AS description_hash,
             COALESCE(CAST(source_id AS VARCHAR), '') AS source_id,
             COALESCE(CAST(source_name AS VARCHAR), '') AS source_name,
             COALESCE(CAST(source_url AS VARCHAR), '') AS source_url,
@@ -584,6 +744,10 @@ def main(argv=None):
                d.description_text, d.skills_tags,
                COALESCE(m.region, 'global_remote') AS region,
                COALESCE(d.remote_scope, 'UNCLEAR') AS remote_scope,
+               d.parse_status, d.parse_confidence, d.min_years_exp, d.work_mode,
+               d.visa_sponsorship, d.required_skills_json, d.preferred_skills_json,
+               d.domain_tags_json, d.freshness_days,
+               d.sections_json, d.requirements_detail_json, d.is_truncated, d.description_hash,
                COALESCE(NULLIF(d.source_id, ''), 'unknown') AS source_id,
                d.source_name, d.source_url, d.source_job_id,
                d.first_seen_at, d.last_seen_at, d.ingested_at, d.country_code,
@@ -650,7 +814,9 @@ def main(argv=None):
         "salary_max, posted_at, closing_date, apply_url, skills_tags, region, "
         "remote_scope, source_id, source_name, source_url, source_job_id, "
         "first_seen_at, last_seen_at, ingested_at, country_code, career_family, "
-        "content_hash, deduplication_key"
+        "content_hash, deduplication_key, parse_status, parse_confidence, "
+        "min_years_exp, work_mode, visa_sponsorship, required_skills_json, "
+        "preferred_skills_json, domain_tags_json, freshness_days, is_truncated"
     )
 
     def index_select(path):
@@ -674,6 +840,60 @@ def main(argv=None):
                 parts.append(f"'unknown' AS {col}")
             else:
                 parts.append(f"'' AS {col}")
+        if "parse_status" in names:
+            parts.append("COALESCE(NULLIF(CAST(parse_status AS VARCHAR), ''), 'unparsed') AS parse_status")
+        else:
+            parts.append("'unparsed' AS parse_status")
+        if "parse_confidence" in names:
+            parts.append("COALESCE(TRY_CAST(parse_confidence AS DOUBLE), 0.0) AS parse_confidence")
+        else:
+            parts.append("CAST(0.0 AS DOUBLE) AS parse_confidence")
+        if "min_years_exp" in names:
+            parts.append("TRY_CAST(min_years_exp AS INTEGER) AS min_years_exp")
+        else:
+            parts.append("CAST(NULL AS INTEGER) AS min_years_exp")
+        for col, default in (
+            ("work_mode", "'unknown'"),
+            ("visa_sponsorship", "'unknown'"),
+            ("required_skills_json", "'[]'"),
+            ("preferred_skills_json", "'[]'"),
+            ("domain_tags_json", "'[]'"),
+        ):
+            if col in names:
+                parts.append(f"COALESCE(NULLIF(CAST({col} AS VARCHAR), ''), {default}) AS {col}")
+            else:
+                parts.append(f"{default} AS {col}")
+        if "freshness_days" in names:
+            parts.append("COALESCE(TRY_CAST(freshness_days AS INTEGER), 0) AS freshness_days")
+        else:
+            parts.append("CAST(0 AS INTEGER) AS freshness_days")
+        if "is_truncated" in names:
+            parts.append("COALESCE(TRY_CAST(is_truncated AS BOOLEAN), FALSE) AS is_truncated")
+        else:
+            parts.append("FALSE AS is_truncated")
+        return ", ".join(parts)
+
+    def desc_select(path):
+        """Select description columns from an older file that may lack extras."""
+        names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [path]).description]
+        parts = ["COALESCE(CAST(job_id AS VARCHAR), '') AS job_id"]
+        parts.append(
+            "COALESCE(CAST(description_text AS VARCHAR), '') AS description_text"
+            if "description_text" in names else "'' AS description_text"
+        )
+        for col, default in (("sections_json", "'{}'"), ("requirements_detail_json", "'[]'")):
+            if col in names:
+                parts.append(f"COALESCE(NULLIF(CAST({col} AS VARCHAR), ''), {default}) AS {col}")
+            else:
+                parts.append(f"{default} AS {col}")
+        if "is_truncated" in names:
+            parts.append("COALESCE(TRY_CAST(is_truncated AS BOOLEAN), FALSE) AS is_truncated")
+        else:
+            parts.append("FALSE AS is_truncated")
+        if "description_hash" in names:
+            parts.append("COALESCE(CAST(description_hash AS VARCHAR), '') AS description_hash")
+        else:
+            parts.append("'' AS description_hash")
         return ", ".join(parts)
 
     token = os.environ.get("HF_TOKEN") if not args.dry_run else None
@@ -805,7 +1025,17 @@ def main(argv=None):
                         TRY_CAST(country_code AS VARCHAR) AS country_code,
                         TRY_CAST(career_family AS VARCHAR) AS career_family,
                         TRY_CAST(content_hash AS VARCHAR) AS content_hash,
-                        TRY_CAST(deduplication_key AS VARCHAR) AS deduplication_key
+                        TRY_CAST(deduplication_key AS VARCHAR) AS deduplication_key,
+                        TRY_CAST(parse_status AS VARCHAR) AS parse_status,
+                        TRY_CAST(parse_confidence AS DOUBLE) AS parse_confidence,
+                        TRY_CAST(min_years_exp AS INTEGER) AS min_years_exp,
+                        TRY_CAST(work_mode AS VARCHAR) AS work_mode,
+                        TRY_CAST(visa_sponsorship AS VARCHAR) AS visa_sponsorship,
+                        TRY_CAST(required_skills_json AS VARCHAR) AS required_skills_json,
+                        TRY_CAST(preferred_skills_json AS VARCHAR) AS preferred_skills_json,
+                        TRY_CAST(domain_tags_json AS VARCHAR) AS domain_tags_json,
+                        TRY_CAST(freshness_days AS INTEGER) AS freshness_days,
+                        TRY_CAST(is_truncated AS BOOLEAN) AS is_truncated
                     FROM merged_index_dedup
                     ORDER BY country, category, posted_at DESC NULLS LAST
                 ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 10000)
@@ -813,22 +1043,28 @@ def main(argv=None):
                 [str(index_path)],
             )
 
-            # descriptions merge (prefer new)
-            con.execute("CREATE OR REPLACE TABLE merged_desc AS SELECT job_id, description_text, 0 AS _prio FROM active WHERE 1=0")
+            # descriptions merge (prefer new); keep new JD columns intact.
+            desc_cols = "job_id, description_text, sections_json, requirements_detail_json, is_truncated, description_hash"
+            con.execute(
+                f"CREATE OR REPLACE TABLE merged_desc AS SELECT {desc_cols}, 0 AS _prio FROM active WHERE 1=0"
+            )
             if existing_desc:
                 try:
-                    con.execute("INSERT INTO merged_desc (job_id, description_text, _prio) SELECT job_id, description_text, 0 FROM read_parquet(?)", [existing_desc])
+                    con.execute(
+                        f"INSERT INTO merged_desc ({desc_cols}, _prio) SELECT {desc_select(existing_desc)}, 0 FROM read_parquet(?)",
+                        [existing_desc],
+                    )
                 except Exception:
                     pass
             con.execute(
-                "INSERT INTO merged_desc (job_id, description_text, _prio) SELECT job_id, description_text, 1 FROM active WHERE country = ? AND category = ?",
+                f"INSERT INTO merged_desc ({desc_cols}, _prio) SELECT {desc_cols}, 1 FROM active WHERE country = ? AND category = ?",
                 [country, category],
             )
             con.execute(
-                """
+                f"""
                 CREATE OR REPLACE TABLE merged_desc_dedup AS
-                SELECT job_id, description_text FROM (
-                    SELECT job_id, description_text,
+                SELECT {desc_cols} FROM (
+                    SELECT {desc_cols},
                            ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY _prio DESC, (description_text IS NULL) ASC) AS _rn
                     FROM merged_desc
                 ) WHERE _rn = 1
@@ -843,13 +1079,13 @@ def main(argv=None):
             )
             con.execute(
                 "CREATE OR REPLACE TABLE shard_desc AS "
-                "SELECT job_id, description_text FROM merged_desc_dedup"
+                f"SELECT {desc_cols} FROM merged_desc_dedup"
             )
 
             con.execute(
-                """
+                f"""
                 COPY (
-                    SELECT job_id, description_text
+                    SELECT {desc_cols}
                     FROM merged_desc_dedup
                 ) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)
                 """,
@@ -859,15 +1095,19 @@ def main(argv=None):
             # Unchanged partition: reuse the already-published description file.
             if existing_desc:
                 con.execute(
-                    "CREATE OR REPLACE TABLE shard_desc AS "
-                    "SELECT job_id, description_text FROM read_parquet(?)",
+                    f"CREATE OR REPLACE TABLE shard_desc AS "
+                    f"SELECT {desc_select(existing_desc)} FROM read_parquet(?)",
                     [existing_desc],
                 )
             else:
                 con.execute(
                     "CREATE OR REPLACE TABLE shard_desc AS "
                     "SELECT CAST(NULL AS VARCHAR) AS job_id, "
-                    "CAST(NULL AS VARCHAR) AS description_text WHERE 1=0"
+                    "CAST(NULL AS VARCHAR) AS description_text, "
+                    "CAST('{}' AS VARCHAR) AS sections_json, "
+                    "CAST('[]' AS VARCHAR) AS requirements_detail_json, "
+                    "CAST(FALSE AS BOOLEAN) AS is_truncated, "
+                    "CAST('' AS VARCHAR) AS description_hash WHERE 1=0"
                 )
 
         # Edge shards are cheap (max 10 x 400 rows) and must exist in both the

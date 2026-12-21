@@ -14,6 +14,24 @@ enum class MatchTier {
     SCORE_UNAVAILABLE,
 }
 
+/** Short user-facing tier label. */
+val MatchTier.label: String
+    get() = when (this) {
+        MatchTier.STRONG_FIT -> "Strong fit"
+        MatchTier.GOOD_FIT -> "Good fit"
+        MatchTier.POSSIBLE_FIT -> "Possible fit"
+        MatchTier.LOW_FIT -> "Low fit"
+        MatchTier.SCORE_UNAVAILABLE -> "Score unavailable"
+    }
+
+/** Short user-facing status label. */
+val MatchStatus.label: String
+    get() = when (this) {
+        MatchStatus.SCORED -> "Scored"
+        MatchStatus.PARTIAL -> "Partial"
+        MatchStatus.UNPARSED -> "Parsing pending"
+    }
+
 /** One skill that the CV covers on a job. */
 data class MatchedSkill(
     val canonical: String,
@@ -50,6 +68,28 @@ data class MatchResult(
     val eligibility: EligibilityState = EligibilityState.UNCLEAR,
 ) {
     val isUnparsed: Boolean get() = status == MatchStatus.UNPARSED
+
+    /** Missing skills with required gaps before preferred gaps. */
+    val missingSkills: List<SkillRef> get() = missingRequired + missingPreferred
+}
+
+/** One narrative for [MatchResult] so cards and deep dive never contradict. */
+object MatchNarrative {
+    fun scoreText(result: MatchResult): String =
+        result.overallScore?.let { "$it% · ${result.tier.label}" } ?: result.tier.label
+
+    fun recommendation(result: MatchResult, hasProfile: Boolean): String {
+        if (result.isUnparsed) return "Review the posting first. The score is unavailable until it is parsed."
+        if (!hasProfile) return "Upload your CV in Tailor CV to unlock personalized skill gaps."
+        if (result.missingRequired.isNotEmpty()) {
+            return "Close the mandatory gaps: ${result.missingRequired.take(3).joinToString(", ") { it.canonical }}."
+        }
+        if (result.missingPreferred.isNotEmpty()) {
+            return "Add preferred skills when you can: ${result.missingPreferred.take(3).joinToString(", ") { it.canonical }}."
+        }
+        if (result.matchedSkills.isNotEmpty()) return "Every stated skill requirement is covered."
+        return "No skill requirements are stated for this role."
+    }
 }
 
 /** Computes a [MatchResult] from a CV profile and a parsed job. */
@@ -65,6 +105,12 @@ object MatchEngine {
         cvDomains: List<String> = emptyList(),
         eligibility: EligibilityState = EligibilityState.UNCLEAR,
     ): MatchResult {
+        fun skillKey(value: String): String {
+            val cleaned = value.trim().replace('_', ' ').replace(Regex("""\s+"""), " ")
+            if (cleaned.isEmpty()) return ""
+            return SkillTaxonomy.canonical(cleaned).lowercase()
+        }
+
         val statusText = (parseStatus ?: "").trim().lowercase()
         val hardGate = statusText == "unparsed" || requiredSkills.isEmpty()
         if (hardGate) {
@@ -84,13 +130,13 @@ object MatchEngine {
 
         val required = requiredSkills.map { it.trim() }.filter { it.isNotBlank() }
         val preferred = preferredSkills.map { it.trim() }.filter { it.isNotBlank() }
-        val cvSet = cvSkills.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
-        val domainSet = cvDomains.map { it.trim().lowercase() }.filter { it.isNotBlank() }.toSet()
+        val cvSet = cvSkills.map(::skillKey).filter { it.isNotBlank() }.toSet()
+        val domainSet = cvDomains.map(::skillKey).filter { it.isNotBlank() }.toSet()
 
-        val matchedRequired = required.filter { it.lowercase() in cvSet }
-        val missingReq = required.filter { it.lowercase() !in cvSet }
-        val matchedPreferred = preferred.filter { it.lowercase() in cvSet }
-        val missingPref = preferred.filter { it.lowercase() !in cvSet }
+        val matchedRequired = required.filter { skillKey(it) in cvSet }
+        val missingReq = required.filter { skillKey(it) !in cvSet }
+        val matchedPreferred = preferred.filter { skillKey(it) in cvSet }
+        val missingPref = preferred.filter { skillKey(it) !in cvSet }
 
         // Skills score (50%): required=1.0, preferred=0.35.
         val totalWeight = required.size * 1.0 + preferred.size * 0.35
@@ -110,7 +156,7 @@ object MatchEngine {
 
         // Domain score (20%).
         val domainScore = if (domainTags.isEmpty()) 50 else {
-            val overlap = domainTags.count { it.trim().lowercase() in domainSet }
+            val overlap = domainTags.count { skillKey(it) in domainSet }
             ((overlap.toDouble() / domainTags.size) * 100).toInt().coerceIn(0, 100)
         }
 

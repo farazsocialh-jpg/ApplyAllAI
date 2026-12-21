@@ -7,7 +7,10 @@ import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.FitResult
 import com.jobradar.core.match.FitTier
 import com.jobradar.core.match.MatchDna
+import com.jobradar.core.match.MatchResult
 import com.jobradar.core.match.MatchScore
+import com.jobradar.core.match.MatchStatus
+import com.jobradar.core.match.MatchTier
 import com.jobradar.core.trust.TrustAssessment
 import com.jobradar.core.trust.TrustDraft
 
@@ -319,8 +322,17 @@ data class RankedListing(
      * This value is both what the user sees and the feed order key.
      */
     val fit: FitResult = FitResult(score = 0.0, tier = FitTier.POSSIBLE_FIT, scored = false),
+    /** Single source of truth for the score, tier, matched and missing skills. */
+    val matchResult: MatchResult = MatchResult(
+        status = MatchStatus.UNPARSED,
+        overallScore = null,
+        tier = MatchTier.SCORE_UNAVAILABLE,
+        skillsScore = null,
+        experienceScore = null,
+        domainScore = null,
+    ),
 ) {
-    /** The fit percent only. An unscored fit shows 0%, never a blend of other signals. */
+    /** Legacy ordering percent for the legacy feed; matched tabs use matchResult. */
     val percent: Int get() = fit.percent
 }
 

@@ -674,6 +674,10 @@ object DiscoveryClient {
         val workMode = normalizeWorkMode(obj.str("work_mode"), location)
         val direct = source.startsWith("ats_") || source == "schema_jsonld"
         val description = obj.str("description") ?: "$title at $company"
+        val rawSourceName = obj.str("source_name") ?: source
+        val sourceName = rawSourceName.takeUnless {
+            it.contains("huggingface", ignoreCase = true) || it.equals("hf_catalog", ignoreCase = true)
+        } ?: "Direct employer"
         val reasons = (obj["match_reasons"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             .orEmpty()
@@ -726,9 +730,14 @@ object DiscoveryClient {
             lastVerifiedAt = obj.str("last_verified_at"),
             sourceTier = if (direct) 1 else 2,
             sourceLabel = source,
-            sourceName = obj.str("source_name") ?: source,
-            parseStatus = obj.str("parse_status") ?: "parsed",
+            sourceName = sourceName,
+            parseStatus = obj.str("parse_status") ?: "unparsed",
             parseConfidence = obj.num("parse_confidence") ?: 0.0,
+            parserEnginesRun = when (val engines = obj["parser_engines_run"]) {
+                is JsonArray -> engines.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+                is JsonPrimitive -> engines.content.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                else -> emptyList()
+            },
             minYearsExp = obj.num("min_years_exp")?.toInt(),
             visaSponsorship = obj.str("visa_sponsorship") ?: "unknown",
             requiredSkills = (obj["required_skills_json"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: (obj["required_skills"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
@@ -751,7 +760,7 @@ object DiscoveryClient {
     private fun normalizeWorkMode(value: String?, location: String?): String = when (value?.trim()?.lowercase()) {
         "remote" -> "remote"
         "hybrid" -> "hybrid"
-        "onsite", "on-site", "office" -> "onsite"
+        "onsite", "on-site", "on_site", "office" -> "onsite"
         else -> when {
             location.orEmpty().contains("remote", ignoreCase = true) -> "remote"
             else -> "unknown"

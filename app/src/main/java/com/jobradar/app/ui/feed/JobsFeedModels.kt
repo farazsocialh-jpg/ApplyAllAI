@@ -151,7 +151,8 @@ fun filterJobs(
             }.lowercase()
             if (!haystack.contains(query)) return@filter false
         }
-        if (ranked.percent < filter.minMatch) return@filter false
+        val matchScore = if (tab == JobsTab.MATCHED) ranked.matchResult.overallScore else ranked.percent
+        if ((matchScore ?: 0) < filter.minMatch) return@filter false
         if (filter.unreviewedOnly && listing.id in reviewedIds) return@filter false
         if (filter.remoteOnly && !(listing.remote || workMode == "remote")) return@filter false
         if (days > 0 && listing.ageHours() > days * 24.0) return@filter false
@@ -194,13 +195,25 @@ fun filterJobs(
         if (tab == JobsTab.MATCHED && strictEligibility && listing.eligibility.name == "NOT_ELIGIBLE") return@filter false
         true
     }
-    return when (sort) {
-        JobsSort.BEST_MATCH -> filtered.sortedByDescending { it.percent }
+    val sorted = when (sort) {
+        JobsSort.BEST_MATCH -> if (tab == JobsTab.MATCHED) {
+            filtered.sortedWith(
+                compareByDescending<RankedListing> { it.matchResult.overallScore ?: -1 }
+                    .thenBy { it.listing.freshnessDays.takeIf { days -> days > 0 } ?: Int.MAX_VALUE }
+                    .thenByDescending { it.percent },
+            )
+        } else {
+            filtered.sortedByDescending { it.percent }
+        }
         JobsSort.NEWEST -> filtered.sortedBy { it.listing.ageHours() }
         JobsSort.SALARY -> filtered.sortedByDescending {
             it.listing.salaryMax ?: it.listing.salaryMin ?: 0
         }
     }
+    if (tab != JobsTab.MATCHED) return sorted
+    // Unparsed jobs never crowd the top of Matched; they stay at the bottom.
+    val (scored, unparsed) = sorted.partition { !it.matchResult.isUnparsed }
+    return scored + unparsed
 }
 
 fun formatSalary(value: Int): String = when {

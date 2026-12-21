@@ -12,6 +12,7 @@ import com.jobradar.core.match.FitScorer
 import com.jobradar.core.match.FitTier
 import com.jobradar.core.match.HardGates
 import com.jobradar.core.match.MatchDna
+import com.jobradar.core.match.MatchEngine
 import com.jobradar.core.match.MatchScorer
 import com.jobradar.core.match.MatchSignals
 import com.jobradar.core.match.RequirementExtractor
@@ -230,6 +231,18 @@ object RadarRanker {
                 score.blockedBadge?.let { append(" · ").append(it) }
             }
 
+            val matchResult = MatchEngine.match(
+                parseStatus = listing.parseStatus,
+                requiredSkills = listing.requiredSkills,
+                preferredSkills = listing.preferredSkills,
+                domainTags = listing.domainTags,
+                minYearsExp = listing.minYearsExp,
+                cvSkills = confirmedSkills,
+                cvYearsExp = profileYears,
+                cvDomains = listOfNotNull(profile.careerDomain.takeIf { it.isNotBlank() }),
+                eligibility = listing.eligibility,
+            )
+
             val ranked = RankedListing(
                 listing = listing,
                 score = score,
@@ -239,6 +252,7 @@ object RadarRanker {
                 skillHits = hits,
                 nearDuplicates = duplicateCounts[listing.id] ?: 0,
                 fit = fit,
+                matchResult = matchResult,
             )
 
             val matchesFilter = when (filter) {

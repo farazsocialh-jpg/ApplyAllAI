@@ -58,6 +58,7 @@ import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
+import com.jobradar.core.match.label
 import kotlin.math.roundToInt
 
 /** Compact tune/sliders icon for the search-bar filter button. */
@@ -255,6 +256,7 @@ fun JobsHubCard(
 ) {
     val listing = ranked.listing
     val p = ApplyAllTheme.palette
+    val match = ranked.matchResult
     val monogram = listing.employer.trim().firstOrNull()?.uppercase() ?: "?"
     Surface(
         color = p.surfaceCard,
@@ -291,7 +293,7 @@ fun JobsHubCard(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        ranked.fit.label,
+                        if (match.isUnparsed) "Parsing pending" else "${match.overallScore}% · ${match.tier.label}",
                         style = MaterialTheme.typography.labelSmall,
                         color = p.matchBadgeText,
                         fontWeight = FontWeight.SemiBold,
@@ -306,6 +308,13 @@ fun JobsHubCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!match.isUnparsed) {
+                Text(
+                    "${match.matchedSkills.size} matched · ${match.missingSkills.size} missing",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.secondaryText,
+                )
+            }
             blockedBadgeText(ranked)?.let { reason ->
                 BlockedPill(badge = reason, modifier = Modifier.fillMaxWidth())
             }
