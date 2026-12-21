@@ -257,24 +257,40 @@ class GlinerEngine(Engine):
         seen: set[tuple[str, int, int]] = set()
         # GLiNER truncates input at ~384 tokens, so chunk long sections with
         # overlap and merge the resulting spans (offsets remapped to the full text).
+        # Keep each chunk under ~1100 chars / ~180 words so technical terms,
+        # slashes and bullets cannot push it past the 384-token window.
         word_matches = list(re.finditer(r"\S+", text))
         if not word_matches:
             chunks = [(0, text)]
         else:
             chunks = []
-            chunk_size = 250
-            overlap = 30
-            stride = chunk_size - overlap
+            max_words = 180
+            overlap = 25
+            char_cap = 1100
             i = 0
             n = len(word_matches)
             while i < n:
-                j = min(i + chunk_size, n)
+                j = i
+                chars = 0
+                while (
+                    j < n
+                    and (j - i) < max_words
+                    and chars + (word_matches[j].end() - word_matches[j].start()) + 1 <= char_cap
+                ):
+                    chars += (word_matches[j].end() - word_matches[j].start()) + 1
+                    j += 1
+                if j == i:  # single oversized token: take it alone
+                    j = i + 1
                 start_char = word_matches[i].start()
                 end_char = word_matches[j - 1].end()
                 chunks.append((start_char, text[start_char:end_char]))
                 if j >= n:
                     break
-                i += stride
+                # overlap keeps boundary skills from being split across chunks
+                nxt = j - overlap
+                if nxt <= i:
+                    nxt = i + 1
+                i = nxt
         for offset, chunk_text in chunks:
             if not chunk_text:
                 continue
