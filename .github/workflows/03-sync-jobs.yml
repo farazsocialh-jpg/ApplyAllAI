@@ -259,6 +259,14 @@ jobs:
           .venv-ojd/bin/python -m pip install --no-cache-dir --upgrade pip
           .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.0.0"
           .venv-ojd/bin/python -m pip install --no-cache-dir ojd-daps-skills==3.0.0 || echo "::warning::ojd_daps_skills install failed; parser will skip it"
+          # en_skillner spaCy NER model: ojd tries to install it at runtime via an
+          # invalid wheel filename and the system pip, which silently fails and
+          # leaves ojd producing zero spans. Install it explicitly into the venv.
+          curl -sL -o /tmp/en_skillner.whl https://huggingface.co/nestauk/en_skillner/resolve/main/en_skillner-any-py3-none-any.whl || echo "::warning::en_skillner download failed"
+          if [ -s /tmp/en_skillner.whl ]; then
+            cp /tmp/en_skillner.whl /tmp/en_skillner-3.7.1-py3-none-any.whl
+            .venv-ojd/bin/python -m pip install --no-cache-dir /tmp/en_skillner-3.7.1-py3-none-any.whl || echo "::warning::en_skillner install failed; ojd will be unavailable"
+          fi
       - name: Restore JD parser model cache
         uses: actions/cache@v4
         with:

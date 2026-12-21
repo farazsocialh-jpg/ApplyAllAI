@@ -327,17 +327,16 @@ class GlinerEngine(Engine):
 
 
 def _load_ojd_extractor():
-    """Load the ojd_daps_skills extractor when the optional package exists."""
+    """Load the ojd_daps_skills extractor when the optional package exists.
+
+    Returns ``None`` (rather than a non-callable module) when the package or
+    its spaCy NER model is unavailable, so callers can tell that ojd did not
+    actually load instead of silently producing zero spans.
+    """
     try:  # pragma: no cover - optional dependency
         from ojd_daps_skills.extract_skills.extract_skills import SkillsExtractor  # type: ignore
 
         return SkillsExtractor(taxonomy_name=os.environ.get("JD_OJD_TAXONOMY", "esco"))
-    except Exception:
-        pass
-    try:  # pragma: no cover - older package layout
-        from ojd_daps_skills import extract_skills  # type: ignore
-
-        return extract_skills
     except Exception:
         return None
 
