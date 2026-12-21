@@ -381,30 +381,52 @@ class OjdDapsEngine(Engine):
                     [ojd_python, str(Path(__file__).resolve()), "--ojd-worker"],
                     stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
                     text=True,
                     bufsize=1,
                     cwd=str(ROOT),
                 )
                 # Handshake so a broken worker does not look available.
                 ready = False
+                raw_line = ""
+                data: Any = {}
                 if self._proc.stdin and self._proc.stdout:
                     self._proc.stdin.write(json.dumps({"text": ""}) + "\n")
                     self._proc.stdin.flush()
-                    if select.select([self._proc.stdout], [], [], 120)[0]:
-                        line = self._proc.stdout.readline()
-                        data = json.loads(line) if line else {}
-                        ready = isinstance(data, dict) and "spans" in data and not data.get("error")
+                    if select.select([self._proc.stdout], [], [], 300)[0]:
+                        raw_line = self._proc.stdout.readline().strip()
+                        if raw_line:
+                            try:
+                                data = json.loads(raw_line)
+                            except Exception:
+                                data = {}
+                        ready = (
+                            isinstance(data, dict)
+                            and "spans" in data
+                            and not data.get("error")
+                        )
                 if ready:
                     atexit.register(self.close)
                     self.available = True
                 else:
+                    proc = self._proc
                     self.close()
-                    print(
-                        "JD parser: ojd_daps worker failed handshake",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    err_tail = ""
+                    try:
+                        if proc is not None and proc.stderr is not None:
+                            if select.select([proc.stderr], [], [], 2)[0]:
+                                err_tail = proc.stderr.read()[-2000:].strip()
+                            proc.stderr.close()
+                    except Exception:
+                        pass
+                    details = ["JD parser: ojd_daps worker failed handshake"]
+                    if raw_line:
+                        details.append(f"worker response: {raw_line[:500]}")
+                    if isinstance(data, dict) and data.get("error"):
+                        details.append(f"worker error: {data.get('error')}")
+                    if err_tail:
+                        details.append("worker stderr:\n" + err_tail)
+                    print("\n".join(details), file=sys.stderr, flush=True)
             except Exception as exc:
                 self.close()
                 self.available = False
