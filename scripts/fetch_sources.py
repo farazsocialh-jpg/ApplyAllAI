@@ -1616,7 +1616,7 @@ async def fetch_weworkremotely_rss(search_terms=None):
 
 async def fetch_reliefweb(search_terms=None):
     out = []
-    appname = os.environ.get("RELIEFWEB_APPNAME", "applyallai")
+    appname = os.environ.get("RELIEFWEB_APPNAME") or "applyallai"
     r = None
     try:
         async with httpx.AsyncClient(follow_redirects=True, headers={"User-Agent": "ApplyAllAI"}) as client:

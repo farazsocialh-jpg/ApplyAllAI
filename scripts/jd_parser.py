@@ -45,6 +45,17 @@ DEFAULT_GLINER_MODEL = "urchade/gliner_medium-v2.1"
 _V2_GLINER_MODEL_RE = re.compile(r"(?:^|[-_/])v2(?:\.[0-9]+)?(?:$|[-_/])", re.IGNORECASE)
 
 
+def _configured_max_neural_jobs() -> int:
+    """Per-run cap on jobs that run neural engines (0 = unlimited)."""
+    raw = (os.environ.get("JD_MAX_NEURAL_JOBS") or "").strip()
+    if not raw:
+        return 0
+    try:
+        return max(int(raw), 0)
+    except ValueError:
+        return 0
+
+
 def _configured_gliner_model() -> tuple[str, str | None]:
     """Return the licensed GLiNER model name and any rejected override."""
     requested = (os.environ.get("JD_GLINER_MODEL") or "").strip() or DEFAULT_GLINER_MODEL
@@ -612,22 +623,48 @@ class ThreeEngineJDParser:
             self.engines.append(self.phrase_engine)
         self.engine_span_counts: dict[str, int] = {name: 0 for name in ALL_ENGINES}
         self.engine_accepted_counts: dict[str, int] = {name: 0 for name in ALL_ENGINES}
+        self.max_neural_jobs = _configured_max_neural_jobs()
+        self.neural_jobs_run = 0
 
     @property
     def engines_run(self) -> list[str]:
         enabled = [engine.name for engine in self.engines if engine.available]
         return [name for name in ALL_ENGINES if name in enabled]
 
+    @property
+    def neural_available(self) -> bool:
+        return any(
+            engine.available and engine.name in (ENGINE_GLINER, ENGINE_OJD)
+            for engine in self.engines
+        )
+
+    def neural_budget_remaining(self) -> bool:
+        if not self.neural_available:
+            return False
+        return self.max_neural_jobs <= 0 or self.neural_jobs_run < self.max_neural_jobs
+
+    def _begin_parse_engines(self) -> list[str]:
+        """Pick the engines for one job and consume neural budget when used."""
+        if self.neural_budget_remaining():
+            self.neural_jobs_run += 1
+            enabled = [engine.name for engine in self.engines if engine.available]
+            return [name for name in ALL_ENGINES if name in enabled]
+        return [ENGINE_PHRASE] if self.phrase_engine.available else []
+
     def _extract_section(
         self,
         section_text: str,
         external: dict[str, list[Any]] | None = None,
+        active_engines: list[str] | None = None,
     ) -> list[ExtractedSkill]:
         if not section_text:
             return []
+        allowed = set(active_engines) if active_engines is not None else None
         engine_spans: dict[str, list[SkillSpan]] = {}
         for engine in self.engines:
             if not engine.available:
+                continue
+            if allowed is not None and engine.name not in allowed:
                 continue
             try:
                 spans = engine.extract(section_text)
@@ -637,6 +674,8 @@ class ThreeEngineJDParser:
                 engine_spans[engine.name] = spans
                 self.engine_span_counts[engine.name] = self.engine_span_counts.get(engine.name, 0) + len(spans)
         for engine_name, items in (external or {}).items():
+            if allowed is not None and engine_name not in allowed:
+                continue
             if items:
                 ext_spans = _external_spans(items, engine_name, section_text, self.aliases)
                 engine_spans[engine_name] = ext_spans
@@ -690,8 +729,9 @@ class ThreeEngineJDParser:
 
         ext_required = (external_engines or {}).get("required") or {}
         ext_preferred = (external_engines or {}).get("preferred") or {}
-        required = self._extract_section(required_text, ext_required)
-        preferred = self._extract_section(preferred_text, ext_preferred)
+        active_engines = self._begin_parse_engines()
+        required = self._extract_section(required_text, ext_required, active_engines)
+        preferred = self._extract_section(preferred_text, ext_preferred, active_engines)
 
         # Preferred-only skills must not be promoted to required.
         required_names = {item.canonical for item in required}
@@ -702,7 +742,7 @@ class ThreeEngineJDParser:
         if not required and not required_text and preferred:
             overview = str(sec.get("overview") or "")
             if overview:
-                required = self._extract_section(overview, ext_required)
+                required = self._extract_section(overview, ext_required, active_engines)
                 required_names = {item.canonical for item in required}
                 preferred = [item for item in preferred if item.canonical not in required_names]
 
@@ -756,7 +796,7 @@ class ThreeEngineJDParser:
             "description_hash": desc_hash,
             "parse_status": parse_status,
             "parse_confidence": parse_confidence,
-            "parser_engines_run": self.engines_run,
+            "parser_engines_run": active_engines,
             "requirements_required": [item.__dict__ for item in required],
             "requirements_preferred": [item.__dict__ for item in preferred],
             "min_years_exp": min_years,
@@ -883,13 +923,17 @@ def _freshness_days(posted_at: Any, now: date | datetime | None = None) -> int:
     return max((today - posted).days, 0)
 
 
-def cache_key(description_hash: str, parser: ThreeEngineJDParser) -> str:
+def cache_key(
+    description_hash: str,
+    parser: ThreeEngineJDParser,
+    engines_run: list[str] | None = None,
+) -> str:
     """Scope a description hash to parser version, lexicon, model and engines.
 
     Old phrase-only entries must not be reused after engines, models or the
     skill alias file change.
     """
-    engines = "+".join(parser.engines_run) or ENGINE_PHRASE
+    engines = "+".join(engines_run if engines_run is not None else parser.engines_run) or ENGINE_PHRASE
     aliases_hash = getattr(parser.aliases, "content_hash", "missing")
     gliner_model, _ = _configured_gliner_model()
     ojd_taxonomy = (os.environ.get("JD_OJD_TAXONOMY") or "esco").strip() or "esco"
@@ -916,16 +960,28 @@ def parse_record(
         record.get("apply_url") or record.get("job_url") or record.get("url") or record.get("source_url"),
         record.get("source_name") or record.get("source"),
     )
-    key = cache_key(desc_hash, parser)
-    cached = (cache or {}).get(key)
-    if cached:
-        out = dict(cached)
+    def _reuse(cached_entry: dict[str, Any]) -> dict[str, Any]:
+        out = dict(cached_entry)
         out["description_hash"] = desc_hash
         out["source_name"] = source_name
         # Freshness is relative to today, even for a cached parse.
         if record.get("posted_at"):
             out["freshness_days"] = _freshness_days(record.get("posted_at"), now)
         return out
+
+    # First try a cache entry from the full available engine set.
+    full_key = cache_key(desc_hash, parser)
+    cached = (cache or {}).get(full_key)
+    if cached:
+        return _reuse(cached)
+
+    # If the neural budget is spent (or neural engines are unavailable), a
+    # phrase-only cache entry is good enough for this run. Otherwise re-parse
+    # so phrase-only entries get upgraded to the full engine set.
+    if not parser.neural_budget_remaining():
+        phrase_cached = (cache or {}).get(cache_key(desc_hash, parser, [ENGINE_PHRASE]))
+        if phrase_cached:
+            return _reuse(phrase_cached)
 
     parsed = parser.parse(
         raw,
@@ -946,7 +1002,8 @@ def parse_record(
         now=now,
     )
     if cache is not None:
-        cache[key] = {k: v for k, v in parsed.items() if k not in {"source_name", "freshness_days"}}
+        actual_key = cache_key(desc_hash, parser, parsed.get("parser_engines_run") or [])
+        cache[actual_key] = {k: v for k, v in parsed.items() if k not in {"source_name", "freshness_days"}}
     return parsed
 
 

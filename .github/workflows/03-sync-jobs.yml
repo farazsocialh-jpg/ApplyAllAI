@@ -281,6 +281,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           JD_OJD_PYTHON: ${{ github.workspace }}/.venv-ojd/bin/python
           JD_GLINER_MODEL: urchade/gliner_medium-v2.1
+          JD_MAX_NEURAL_JOBS: "2000"
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then
