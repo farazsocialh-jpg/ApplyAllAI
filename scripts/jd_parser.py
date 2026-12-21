@@ -367,11 +367,66 @@ def _ojd_extract_items(extractor, text: str) -> list[Any]:
 
 
 def _ojd_raw_items(items: Iterable[Any]) -> list[str]:
-    raws: list[str] = []
+    """Flatten ojd extractor output into raw skill strings.
+
+    ojd_daps_skills returns spaCy ``Doc`` objects whose extracted skills live
+    in the ``_.skill_spans`` extension, not plain strings/dicts. Handle those
+    (and any span-like object exposing ``.text``) so the adapter no longer
+    drops every span.
+    """
+    expanded: list[Any] = []
     for item in items or []:
+        spans = None
+        try:
+            if hasattr(item, "_") and hasattr(item._, "skill_spans"):
+                spans = item._.skill_spans
+        except Exception:
+            spans = None
+        if spans is None and hasattr(item, "skill_spans"):
+            try:
+                spans = getattr(item, "skill_spans")
+            except Exception:
+                spans = None
+        if spans is not None:
+            try:
+                expanded.extend(list(spans or []))
+            except Exception:
+                expanded.append(item)
+            # Also surface mapped skill names when the extractor was run with
+            # mapping enabled.
+            try:
+                if hasattr(item, "_") and hasattr(item._, "mapped_skills"):
+                    for mapped in (item._.mapped_skills or []):
+                        if isinstance(mapped, dict):
+                            name = mapped.get("ojo_skill") or mapped.get("skill")
+                            if name:
+                                expanded.append(str(name))
+            except Exception:
+                pass
+            continue
+        # Mapped-skill dicts returned directly.
+        try:
+            if hasattr(item, "_") and hasattr(item._, "mapped_skills"):
+                for mapped in (item._.mapped_skills or []):
+                    if isinstance(mapped, dict):
+                        name = mapped.get("ojo_skill") or mapped.get("skill")
+                        if name:
+                            expanded.append(str(name))
+                continue
+        except Exception:
+            pass
+        expanded.append(item)
+
+    raws: list[str] = []
+    for item in expanded:
         raw = ""
         if isinstance(item, str):
             raw = item
+        elif hasattr(item, "text"):
+            try:
+                raw = str(getattr(item, "text"))
+            except Exception:
+                raw = ""
         elif isinstance(item, dict):
             raw = str(
                 item.get("skill")
@@ -379,6 +434,7 @@ def _ojd_raw_items(items: Iterable[Any]) -> list[str]:
                 or item.get("raw")
                 or item.get("text")
                 or item.get("prediction")
+                or item.get("ojo_skill")
                 or ""
             )
         elif isinstance(item, (list, tuple)):
@@ -386,7 +442,15 @@ def _ojd_raw_items(items: Iterable[Any]) -> list[str]:
         raw = raw.strip()
         if raw:
             raws.append(raw)
-    return raws
+    # De-duplicate while preserving order.
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for raw in raws:
+        if raw.lower() in seen:
+            continue
+        seen.add(raw.lower())
+        deduped.append(raw)
+    return deduped
 
 
 def _ojd_worker_main() -> int:  # pragma: no cover - runs in separate venv
