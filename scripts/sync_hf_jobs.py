@@ -4,6 +4,7 @@
 import argparse
 import gzip
 import json
+import math
 import os
 import sys
 import tempfile
@@ -264,6 +265,13 @@ def _build_listings(rows) -> list:
     for row in rows:
         item = dict(zip(cols, row))
         item["source"] = "huggingface"
+        for salary_field in ("salary_min", "salary_max"):
+            value = item.get(salary_field)
+            try:
+                number = float(value) if value is not None and value != "" else None
+            except Exception:
+                number = None
+            item[salary_field] = number if number is not None and math.isfinite(number) else None
         remote_flag = bool(item.pop("remote", False))
         raw_mode = str(item.get("work_mode") or "").strip().lower().replace("_", "").replace("-", "")
         item["work_mode"] = (
@@ -654,8 +662,10 @@ def main(argv=None):
             CAST(category AS VARCHAR) AS category,
             CAST(location AS VARCHAR) AS location,
             CAST(remote AS BOOLEAN) AS remote,
-            CAST(salary_min AS DOUBLE) AS salary_min,
-            CAST(salary_max AS DOUBLE) AS salary_max,
+            CASE WHEN isfinite(TRY_CAST(salary_min AS DOUBLE))
+                 THEN TRY_CAST(salary_min AS DOUBLE) ELSE NULL END AS salary_min,
+            CASE WHEN isfinite(TRY_CAST(salary_max AS DOUBLE))
+                 THEN TRY_CAST(salary_max AS DOUBLE) ELSE NULL END AS salary_max,
             CAST(posted_at AS DATE) AS posted_at,
             CAST(closing_date AS DATE) AS closing_date,
             CAST(apply_url AS VARCHAR) AS apply_url,
@@ -1014,8 +1024,10 @@ def main(argv=None):
                         TRY_CAST(category AS VARCHAR) AS category,
                         TRY_CAST(location AS VARCHAR) AS location,
                         TRY_CAST(remote AS BOOLEAN) AS remote,
-                        TRY_CAST(salary_min AS BIGINT) AS salary_min,
-                        TRY_CAST(salary_max AS BIGINT) AS salary_max,
+                        CASE WHEN isfinite(TRY_CAST(salary_min AS DOUBLE))
+                             THEN TRY_CAST(salary_min AS BIGINT) ELSE NULL END AS salary_min,
+                        CASE WHEN isfinite(TRY_CAST(salary_max AS DOUBLE))
+                             THEN TRY_CAST(salary_max AS BIGINT) ELSE NULL END AS salary_max,
                         TRY_CAST(posted_at AS VARCHAR) AS posted_at,
                         TRY_CAST(closing_date AS VARCHAR) AS closing_date,
                         TRY_CAST(apply_url AS VARCHAR) AS apply_url,

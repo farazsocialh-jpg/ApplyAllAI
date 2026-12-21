@@ -58,8 +58,10 @@ CANONICAL_CASTS = """
     TRY_CAST(category AS VARCHAR) AS category,
     TRY_CAST(location AS VARCHAR) AS location,
     TRY_CAST(remote AS BOOLEAN) AS remote,
-    TRY_CAST(salary_min AS BIGINT) AS salary_min,
-    TRY_CAST(salary_max AS BIGINT) AS salary_max,
+    CASE WHEN isfinite(TRY_CAST(salary_min AS DOUBLE))
+         THEN TRY_CAST(salary_min AS BIGINT) ELSE NULL END AS salary_min,
+    CASE WHEN isfinite(TRY_CAST(salary_max AS DOUBLE))
+         THEN TRY_CAST(salary_max AS BIGINT) ELSE NULL END AS salary_max,
     TRY_CAST(posted_at AS VARCHAR) AS posted_at,
     TRY_CAST(closing_date AS VARCHAR) AS closing_date,
     TRY_CAST(apply_url AS VARCHAR) AS apply_url,
