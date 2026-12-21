@@ -431,6 +431,7 @@ object DiscoveryClient {
         } else {
             RemoteScope.UNCLEAR to emptyList()
         }
+        val sourceName = deriveSourceName(applyUrl, obj.str("source_name"))
         return Listing(
             id = obj.str("job_id") ?: obj.str("id") ?: applyUrl,
             title = title,
@@ -445,7 +446,8 @@ object DiscoveryClient {
             skills = skills,
             postedHoursAgo = hoursSince(postedAt) ?: 24.0,
             sourceTier = 2,
-            sourceLabel = obj.str("source_name") ?: "hf_catalog",
+            sourceLabel = sourceName,
+            sourceName = sourceName,
             applyUrl = applyUrl,
             trust = TrustDraft(
                 employer = EmployerLegitimacy.PROBABLE,
@@ -674,10 +676,7 @@ object DiscoveryClient {
         val workMode = normalizeWorkMode(obj.str("work_mode"), location)
         val direct = source.startsWith("ats_") || source == "schema_jsonld"
         val description = obj.str("description") ?: "$title at $company"
-        val rawSourceName = obj.str("source_name") ?: source
-        val sourceName = rawSourceName.takeUnless {
-            it.contains("huggingface", ignoreCase = true) || it.equals("hf_catalog", ignoreCase = true)
-        } ?: "Direct employer"
+        val sourceName = deriveSourceName(url, obj.str("source_name") ?: source)
         val reasons = (obj["match_reasons"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             .orEmpty()
@@ -755,6 +754,57 @@ object DiscoveryClient {
                 },
             ),
         )
+    }
+
+    /** User-facing source name derived from the apply URL. Never expose huggingface. */
+    internal fun deriveSourceName(url: String?, fallback: String? = null): String {
+        val host = runCatching { java.net.URI(url?.trim().orEmpty()).host }.getOrNull()
+            ?.lowercase()
+            .orEmpty()
+        val hostLabels = listOf(
+            "greenhouse.io" to "Greenhouse",
+            "greenhouse.com" to "Greenhouse",
+            "lever.co" to "Lever",
+            "myworkdayjobs.com" to "Workday",
+            "workday.com" to "Workday",
+            "ashbyhq.com" to "Ashby",
+            "smartrecruiters.com" to "SmartRecruiters",
+            "icims.com" to "iCIMS",
+            "taleo.net" to "Taleo",
+            "bamboohr.com" to "BambooHR",
+            "linkedin.com" to "LinkedIn",
+            "indeed.com" to "Indeed",
+            "jobvite.com" to "Jobvite",
+            "teamtailor.com" to "Teamtailor",
+            "recruitee.com" to "Recruitee",
+            "personio.de" to "Personio",
+            "personio.com" to "Personio",
+            "workable.com" to "Workable",
+            "breezy.hr" to "Breezy HR",
+        )
+        hostLabels.firstOrNull { (domain, _) ->
+            host == domain || host.endsWith(".$domain")
+        }?.let { return it.second }
+        val existing = fallback?.trim().orEmpty()
+        val existingLower = existing.lowercase()
+        if (existing.isNotEmpty() &&
+            "huggingface" !in existingLower &&
+            existingLower != "hf_catalog" &&
+            existingLower !in setOf("source", "catalog", "unknown", "schema_jsonld")
+        ) {
+            return existing
+        }
+        if (host.isNotEmpty()) {
+            val parts = host.split('.').filter {
+                it.isNotEmpty() && it !in setOf("www", "jobs", "job", "careers", "apply")
+            }
+            if (parts.isNotEmpty()) {
+                val name = if (parts.size >= 2) parts[parts.size - 2] else parts[0]
+                return name.replace('-', ' ').split(' ')
+                    .joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+            }
+        }
+        return "Direct employer"
     }
 
     private fun normalizeWorkMode(value: String?, location: String?): String = when (value?.trim()?.lowercase()) {

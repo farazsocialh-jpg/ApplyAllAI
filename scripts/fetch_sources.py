@@ -709,7 +709,7 @@ STAPPLY_COLUMNS = [
     "salary_min", "salary_max", "description", "posted_at",
     "application_deadline", "apply_url", "url",
 ]
-STAPPLY_DESCRIPTION_MAX_CHARS = 2500
+STAPPLY_DESCRIPTION_MAX_CHARS = 50_000
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 

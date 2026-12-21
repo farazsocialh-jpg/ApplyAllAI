@@ -86,6 +86,7 @@ import com.jobradar.core.match.label
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
+import com.jobradar.core.trust.TrustStatus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -937,8 +938,8 @@ private fun DeepDiveBentoHeader(ranked: RankedListing, onTrustClick: () -> Unit)
     val listing = ranked.listing
     val extras = ApplyAllTheme.extras
     val match = ranked.matchResult
-    val trustName = ranked.trust.status.name
-    val verified = trustName.startsWith("VERIFIED") || trustName == "PLAUSIBLE"
+    val verified = ranked.trust.status == TrustStatus.VERIFIED_DIRECT ||
+        ranked.trust.status == TrustStatus.VERIFIED_BOARD_AGENCY
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(

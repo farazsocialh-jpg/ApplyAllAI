@@ -225,6 +225,7 @@ def generate_stub_records():
 
 SHARD_PAGE_SIZE = 400
 SHARD_MAX_PAGES = 10
+SHARD_DESCRIPTION_MAX_CHARS = 50_000
 
 
 def _shard_filename(category: str, page: int) -> str:
@@ -365,7 +366,7 @@ def write_edge_shard(
             SELECT job_id, title, company, country, category, location, remote,
                    salary_min, salary_max, CAST(posted_at AS VARCHAR) AS posted_at,
                    CAST(closing_date AS VARCHAR) AS closing_date, apply_url,
-                   LEFT(COALESCE(description_text, ''), 2500) AS description,
+                   LEFT(COALESCE(description_text, ''), {SHARD_DESCRIPTION_MAX_CHARS}) AS description,
                    COALESCE(region, '') AS region,
                    COALESCE(skills_tags, '') AS skills_tags,
                    COALESCE(remote_scope, 'UNCLEAR') AS remote_scope,
@@ -575,6 +576,12 @@ def main(argv=None):
                 r.setdefault("work_mode", "unknown")
                 r.setdefault("visa_sponsorship", "unknown")
                 r.setdefault("freshness_days", 0)
+        print(
+            f"JD parser: engines_run={jd_engine.engines_run} "
+            f"spans={jd_engine.engine_span_counts} "
+            f"accepted={jd_engine.engine_accepted_counts}",
+            flush=True,
+        )
     jd_parser.save_cache(args.jd_cache, jd_cache)
 
     if args.output_dir:

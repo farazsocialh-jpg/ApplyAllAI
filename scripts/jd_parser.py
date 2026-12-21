@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -35,6 +36,21 @@ ENGINE_PHRASE = "esco_matcher"
 ENGINE_GLINER = "gliner"
 ENGINE_OJD = "ojd_daps"
 ALL_ENGINES = [ENGINE_GLINER, ENGINE_OJD, ENGINE_PHRASE]
+
+# Bump when parser logic or vote thresholds change so cached parses are rebuilt.
+PARSER_VERSION = "3eng-2026-12-21"
+# GLiNER v2/v2.1 checkpoints are Apache-2.0. Older v0/v1 checkpoints are
+# CC BY-NC 4.0, so refuse them and fall back to the licensed default.
+DEFAULT_GLINER_MODEL = "urchade/gliner_medium-v2.1"
+_V2_GLINER_MODEL_RE = re.compile(r"(?:^|[-_/])v2(?:\.[0-9]+)?(?:$|[-_/])", re.IGNORECASE)
+
+
+def _configured_gliner_model() -> tuple[str, str | None]:
+    """Return the licensed GLiNER model name and any rejected override."""
+    requested = (os.environ.get("JD_GLINER_MODEL") or "").strip() or DEFAULT_GLINER_MODEL
+    if not _V2_GLINER_MODEL_RE.search(requested):
+        return DEFAULT_GLINER_MODEL, requested
+    return requested, None
 
 JD_INDEX_FIELDS = [
     "parse_status",
@@ -73,6 +89,7 @@ class ExtractedSkill:
     confidence: float
     votes: int
     type: str = "skill"
+    engines: tuple[str, ...] = ()
 
 
 @dataclass
@@ -96,11 +113,14 @@ class SkillAliases:
         self.alias_to_canonical: dict[str, str] = {}
         self.types: dict[str, str] = {}
         self.canonical_aliases: dict[str, list[str]] = {}
+        self.content_hash = "missing"
         self._load()
 
     def _load(self) -> None:
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            raw_bytes = self.path.read_bytes()
+            self.content_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
+            data = json.loads(raw_bytes.decode("utf-8"))
         except Exception:
             data = {"skills": {}}
         for canonical, meta in (data.get("skills") or {}).items():
@@ -191,8 +211,15 @@ class GlinerEngine(Engine):
         super().__init__(name=ENGINE_GLINER, available=False)
         self.aliases = aliases or ALIASES
         self.model = None
+        model_name, rejected = _configured_gliner_model()
+        self.model_name = model_name
+        if rejected:
+            print(
+                f"JD parser: rejected GLiNER model {rejected!r} (not v2/v2.1); using {model_name}",
+                file=sys.stderr,
+                flush=True,
+            )
         try:  # pragma: no cover - optional heavy dependency
-            model_name = os.environ.get("JD_GLINER_MODEL", "urchade/gliner_multi-v2.1")
             from gliner import GLiNER  # type: ignore
 
             self.model = GLiNER.from_pretrained(model_name)
@@ -203,9 +230,14 @@ class GlinerEngine(Engine):
                 except Exception:
                     pass
             self.available = True
-        except Exception:
+        except Exception as exc:
             self.model = None
             self.available = False
+            print(
+                f"JD parser: GLiNER unavailable ({model_name}): {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     def extract(self, text: str) -> list[SkillSpan]:  # pragma: no cover - needs model
         if not self.available or self.model is None or not text:
@@ -354,11 +386,39 @@ class OjdDapsEngine(Engine):
                     bufsize=1,
                     cwd=str(ROOT),
                 )
-                atexit.register(self.close)
-                self.available = True
-            except Exception:
-                self._proc = None
+                # Handshake so a broken worker does not look available.
+                ready = False
+                if self._proc.stdin and self._proc.stdout:
+                    self._proc.stdin.write(json.dumps({"text": ""}) + "\n")
+                    self._proc.stdin.flush()
+                    if select.select([self._proc.stdout], [], [], 120)[0]:
+                        line = self._proc.stdout.readline()
+                        data = json.loads(line) if line else {}
+                        ready = isinstance(data, dict) and "spans" in data and not data.get("error")
+                if ready:
+                    atexit.register(self.close)
+                    self.available = True
+                else:
+                    self.close()
+                    print(
+                        "JD parser: ojd_daps worker failed handshake",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            except Exception as exc:
+                self.close()
                 self.available = False
+                print(
+                    f"JD parser: ojd_daps unavailable: {exc}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        else:
+            print(
+                "JD parser: ojd_daps unavailable (package not installed and JD_OJD_PYTHON not set)",
+                file=sys.stderr,
+                flush=True,
+            )
 
     def close(self) -> None:  # pragma: no cover - cleanup
         proc = getattr(self, "_proc", None)
@@ -383,6 +443,8 @@ class OjdDapsEngine(Engine):
             proc.stdin.flush()
             line = proc.stdout.readline()
             if not line:
+                self.close()
+                self.available = False
                 return []
             data = json.loads(line)
             return [str(span.get("raw") or "") for span in data.get("spans") or [] if span.get("raw")]
@@ -497,6 +559,7 @@ def _vote(
                 confidence=confidence,
                 votes=votes,
                 type=entry["type"] or aliases.skill_type(canonical),
+                engines=tuple(sorted(engines)),
             )
         )
     out.sort(key=lambda item: (-item.votes, -item.confidence, item.canonical.lower()))
@@ -525,6 +588,8 @@ class ThreeEngineJDParser:
         )
         if self.phrase_engine not in self.engines:
             self.engines.append(self.phrase_engine)
+        self.engine_span_counts: dict[str, int] = {name: 0 for name in ALL_ENGINES}
+        self.engine_accepted_counts: dict[str, int] = {name: 0 for name in ALL_ENGINES}
 
     @property
     def engines_run(self) -> list[str]:
@@ -548,13 +613,24 @@ class ThreeEngineJDParser:
                 spans = []
             if spans:
                 engine_spans[engine.name] = spans
+                self.engine_span_counts[engine.name] = self.engine_span_counts.get(engine.name, 0) + len(spans)
         for engine_name, items in (external or {}).items():
             if items:
-                engine_spans[engine_name] = _external_spans(items, engine_name, section_text, self.aliases)
+                ext_spans = _external_spans(items, engine_name, section_text, self.aliases)
+                engine_spans[engine_name] = ext_spans
+                self.engine_span_counts[engine_name] = self.engine_span_counts.get(engine_name, 0) + len(ext_spans)
         if not engine_spans:
             # External JSON can supply GLiNER/ojd when local packages are absent.
-            engine_spans.setdefault(self.phrase_engine.name, self.phrase_engine.extract(section_text))
-        return _vote(section_text, engine_spans, self.aliases)
+            phrase_spans = self.phrase_engine.extract(section_text)
+            engine_spans.setdefault(self.phrase_engine.name, phrase_spans)
+            self.engine_span_counts[self.phrase_engine.name] = (
+                self.engine_span_counts.get(self.phrase_engine.name, 0) + len(phrase_spans)
+            )
+        voted = _vote(section_text, engine_spans, self.aliases)
+        for item in voted:
+            for engine_name in item.engines:
+                self.engine_accepted_counts[engine_name] = self.engine_accepted_counts.get(engine_name, 0) + 1
+        return voted
 
     def parse(
         self,
@@ -647,6 +723,7 @@ class ThreeEngineJDParser:
                 "confidence": item.confidence,
                 "votes": item.votes,
                 "type": item.type,
+                "engines": list(item.engines),
                 "requirement": group,
             }
             for group, items in (("required", required), ("preferred", preferred))
@@ -785,13 +862,19 @@ def _freshness_days(posted_at: Any, now: date | datetime | None = None) -> int:
 
 
 def cache_key(description_hash: str, parser: ThreeEngineJDParser) -> str:
-    """Scope a description hash to the parser engines that are available.
+    """Scope a description hash to parser version, lexicon, model and engines.
 
-    A phrase-only result must not be reused after GLiNER or ojd_daps is
-    installed, so the key includes the ordered list of available engines.
+    Old phrase-only entries must not be reused after engines, models or the
+    skill alias file change.
     """
     engines = "+".join(parser.engines_run) or ENGINE_PHRASE
-    return f"{description_hash}|{engines}"
+    aliases_hash = getattr(parser.aliases, "content_hash", "missing")
+    gliner_model, _ = _configured_gliner_model()
+    ojd_taxonomy = (os.environ.get("JD_OJD_TAXONOMY") or "esco").strip() or "esco"
+    return (
+        f"{description_hash}|v{PARSER_VERSION}|a{aliases_hash}|"
+        f"e{engines}|g{gliner_model}|t{ojd_taxonomy}"
+    )
 
 
 def parse_record(
@@ -923,6 +1006,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
                 )
                 + "\n"
             )
+    print(
+        f"JD parser: engines_run={parser.engines_run} spans={parser.engine_span_counts} "
+        f"accepted={parser.engine_accepted_counts}",
+        file=sys.stderr,
+        flush=True,
+    )
     save_cache(args.cache, cache)
     return 0
 

@@ -38,6 +38,7 @@ object JobDescription {
     private val markdownHeading = Regex("^#{1,6}\\s+(.+)$")
     private val bulletPrefix = Regex("^[•·\\-*–—]\\s+(.+)$")
     private val numberedBullet = Regex("^\\d{1,2}[.)]\\s+(.+)$")
+    private val inlineMarkdown = Regex("(\\*\\*\\*|\\*\\*|__|~~|`)")
 
     private val knownHeading = Regex(
         "^(about( us| the (role|team|company|position|job))?|the role|role overview|" +
@@ -89,6 +90,7 @@ object JobDescription {
             var line = rawLine.replace(Regex("[\\t\\u00a0\\u200b]+"), " ")
                 .replace(Regex(" {2,}"), " ")
                 .trim()
+            line = inlineMarkdown.replace(line, "").replace(Regex(" {2,}"), " ").trim()
             if (line.isEmpty()) {
                 flush()
                 continue
