@@ -259,14 +259,10 @@ jobs:
           .venv-ojd/bin/python -m pip install --no-cache-dir --upgrade pip
           .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.0.0"
           .venv-ojd/bin/python -m pip install --no-cache-dir click "ojd-daps-skills==3.0.0" || echo "::warning::ojd_daps_skills install failed; parser will skip it"
-          # Smoke-test the isolated worker so a broken install is visible in CI.
+          # Pre-warm the multiskill classifier so the worker can respond within
+          # the handshake timeout instead of downloading 2k files mid-parse.
           if [ -x .venv-ojd/bin/python ]; then
-            OJD_OUT="$(.venv-ojd/bin/python scripts/jd_parser.py --ojd-smoke-test 2>/tmp/ojd_smoke.err || true)"
-            echo "ojd smoke: ${OJD_OUT}"
-            if [ -s /tmp/ojd_smoke.err ]; then cat /tmp/ojd_smoke.err; fi
-            if ! printf '%s' "${OJD_OUT}" | grep -q '"spans": \['; then
-              echo "::warning::ojd_daps smoke test produced no spans; parser will skip it"
-            fi
+            .venv-ojd/bin/python -c "from ojd_daps_skills.extract_skills.extract_skills_utils import ExtractConfig; ExtractConfig.create()" || echo "::warning::ojd multiskill classifier warm-up failed"
           fi
           # en_skillner spaCy NER model: ojd tries to install it at runtime via an
           # invalid wheel filename and the system pip, which silently fails and
@@ -275,6 +271,15 @@ jobs:
           if [ -s /tmp/en_skillner.whl ]; then
             cp /tmp/en_skillner.whl /tmp/en_skillner-3.7.1-py3-none-any.whl
             .venv-ojd/bin/python -m pip install --no-cache-dir /tmp/en_skillner-3.7.1-py3-none-any.whl || echo "::warning::en_skillner install failed; ojd will be unavailable"
+          fi
+          # Smoke-test the isolated worker so a broken install is visible in CI.
+          if [ -x .venv-ojd/bin/python ]; then
+            OJD_OUT="$(.venv-ojd/bin/python scripts/jd_parser.py --ojd-smoke-test 2>/tmp/ojd_smoke.err || true)"
+            echo "ojd smoke: ${OJD_OUT}"
+            if [ -s /tmp/ojd_smoke.err ]; then cat /tmp/ojd_smoke.err; fi
+            if ! printf '%s' "${OJD_OUT}" | grep -q '"spans": \['; then
+              echo "::warning::ojd_daps smoke test produced no spans; parser will skip it"
+            fi
           fi
       - name: Restore JD parser model cache
         uses: actions/cache@v4
