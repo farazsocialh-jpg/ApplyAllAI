@@ -433,6 +433,38 @@ def write_edge_shard(
     return primary
 
 
+def _published_completeness(con, token):
+    """Return {job_id: (has_apply_url, has_description)} from the published dataset."""
+    from huggingface_hub import snapshot_download
+    local = snapshot_download(
+        repo_id=REPO_ID, repo_type="dataset", token=token,
+        allow_patterns=["*/index.parquet", "*/descriptions.parquet"],
+    )
+    root = Path(local)
+    idx_glob = str(root / "*" / "*" / "index.parquet")
+    desc_glob = str(root / "*" / "*" / "descriptions.parquet")
+    rows = con.execute(
+        """
+        WITH idx AS (
+            SELECT CAST(job_id AS VARCHAR) AS job_id,
+                   MAX(CASE WHEN COALESCE(TRIM(CAST(apply_url AS VARCHAR)), '') <> ''
+                            THEN 1 ELSE 0 END) AS has_url
+            FROM read_parquet(?, union_by_name=true) GROUP BY 1
+        ),
+        descs AS (
+            SELECT CAST(job_id AS VARCHAR) AS job_id,
+                   MAX(CASE WHEN COALESCE(TRIM(CAST(description_text AS VARCHAR)), '') <> ''
+                            THEN 1 ELSE 0 END) AS has_desc
+            FROM read_parquet(?, union_by_name=true) GROUP BY 1
+        )
+        SELECT i.job_id, i.has_url, COALESCE(d.has_desc, 0)
+        FROM idx i LEFT JOIN descs d USING (job_id)
+        """,
+        [idx_glob, desc_glob],
+    ).fetchall()
+    return {str(jid): (bool(url), bool(desc)) for jid, url, desc in rows}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default=None)
@@ -496,15 +528,57 @@ def main(argv=None):
                 repo_id=REPO_ID, filename="_manifest.parquet",
                 repo_type="dataset", token=os.environ.get("HF_TOKEN"),
             )
-            seen = {
-                str(row[0])
-                for row in duckdb.connect()
-                .execute("SELECT job_id FROM read_parquet(?)", [manifest_path])
-                .fetchall()
-            }
+            con_delta = duckdb.connect()
+            mcols = [d[0] for d in con_delta.execute(
+                "SELECT * FROM read_parquet(?) LIMIT 0", [manifest_path]
+            ).description]
+            # Published completeness state: {job_id: (has_apply_url, has_description)}.
+            if "has_apply_url" in mcols and "has_description" in mcols:
+                state_rows = con_delta.execute(
+                    "SELECT job_id, has_apply_url, has_description FROM read_parquet(?)",
+                    [manifest_path],
+                ).fetchall()
+                published_state = {
+                    str(jid): (bool(url), bool(desc))
+                    for jid, url, desc in state_rows
+                }
+            else:
+                # Legacy manifest: read the published dataset to learn which
+                # rows are missing apply_url / description and backfill them.
+                print(
+                    "Manifest has no completeness flags; reading published dataset state",
+                    flush=True,
+                )
+                published_state = _published_completeness(
+                    con_delta, os.environ.get("HF_TOKEN")
+                )
+
             before = len(records)
-            records = [r for r in records if str(r.get("job_id")) not in seen]
-            print(f"Manifest: skipped {before - len(records)} jobs already published", flush=True)
+            kept = []
+            for r in records:
+                jid = str(r.get("job_id"))
+                if jid not in published_state:
+                    kept.append(r)
+                    continue
+                has_url, has_desc = published_state[jid]
+                # Already complete: skip.
+                if has_url and has_desc:
+                    continue
+                url = str(
+                    r.get("apply_url") or r.get("job_url") or r.get("url")
+                    or r.get("source_url") or ""
+                ).strip()
+                desc = str(
+                    r.get("description_text") or r.get("description") or ""
+                ).strip()
+                # Re-process only when the fetched record can fill a gap.
+                if (not has_url and url) or (not has_desc and desc):
+                    kept.append(r)
+            records = kept
+            print(
+                f"Manifest: skipped {before - len(records)} jobs already published with URL and description",
+                flush=True,
+            )
             if not records:
                 print("No new jobs to sync.", flush=True)
                 return
@@ -543,7 +617,8 @@ def main(argv=None):
         if not r.get("job_id"):
             base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
             r["job_id"] = hashlib.md5(base.encode()).hexdigest()
-        if not r.get("country"):
+        original_country = r.get("country")
+        if not original_country:
             try:
                 import fetch_sources
                 inferred = fetch_sources.infer_country_from_location(r.get("location"))
@@ -551,39 +626,41 @@ def main(argv=None):
                 inferred = None
             if inferred:
                 r["country"] = inferred
-            else:
-                # Worldwide eligibility is NOT the same as "remote".  Only jobs
-                # whose documented geographic eligibility is genuinely worldwide
-                # are published under the GLOBAL_REMOTE namespace; other remote
-                # jobs keep an explicit (or unknown) country.
-                worldwide = False
-                remote_scope = "UNCLEAR"
-                try:
-                    from remote_eligibility import classify_remote
-                    elig = classify_remote(
-                        r.get("description_text") or r.get("description"),
-                        r.get("work_mode") or ("remote" if r.get("remote") else None),
-                    )
-                    worldwide = bool(getattr(elig, "worldwide", False))
-                    if elig.arrangement.value in ("fully_remote", "flexible") and worldwide:
-                        remote_scope = "WORLDWIDE"
-                    elif elig.arrangement.value in ("fully_remote", "flexible"):
-                        if getattr(elig, "allowed_countries", None):
-                            remote_scope = "COUNTRY"
-                        else:
-                            remote_scope = "UNCLEAR"
-                    else:
-                        remote_scope = "ONSITE"
-                except Exception:
-                    import re as _re
-                    _txt = (r.get("description_text") or r.get("description") or "").lower()
-                    worldwide = bool(_re.search(r"worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere|location independent", _txt))
-                    remote_scope = "WORLDWIDE" if worldwide else "UNCLEAR"
-                r["remote_scope"] = remote_scope
-                if r.get("remote") and worldwide:
-                    r["country"] = "GLOBAL_REMOTE"
+
+        # Classify remote_scope for EVERY record, not only rows without a
+        # country, so jobs with a location/country no longer stay UNCLEAR.
+        worldwide = False
+        remote_scope = "UNCLEAR"
+        try:
+            from remote_eligibility import classify_remote
+            elig = classify_remote(
+                r.get("description_text") or r.get("description"),
+                r.get("work_mode") or ("remote" if r.get("remote") else None),
+            )
+            worldwide = bool(getattr(elig, "worldwide", False))
+            if elig.arrangement.value in ("fully_remote", "flexible") and worldwide:
+                remote_scope = "WORLDWIDE"
+            elif elig.arrangement.value in ("fully_remote", "flexible"):
+                if getattr(elig, "allowed_countries", None):
+                    remote_scope = "COUNTRY"
                 else:
-                    r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
+                    remote_scope = "UNCLEAR"
+            else:
+                remote_scope = "ONSITE"
+        except Exception:
+            import re as _re
+            _txt = (r.get("description_text") or r.get("description") or "").lower()
+            worldwide = bool(_re.search(r"worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere|location independent", _txt))
+            remote_scope = "WORLDWIDE" if worldwide else "UNCLEAR"
+        r["remote_scope"] = remote_scope
+
+        # Keep the GLOBAL_REMOTE country assignment scoped to rows that still
+        # have no inferred country and are remote + worldwide.
+        if not original_country and not r.get("country"):
+            if r.get("remote") and worldwide:
+                r["country"] = "GLOBAL_REMOTE"
+            else:
+                r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
 
     # 3-engine JD parsing with a description-hash cache. Runs only on the
     # requirements and preferred sections; writes clean structured fields.
@@ -1058,15 +1135,6 @@ def main(argv=None):
             """
         )
 
-        manifest_rows.extend(
-            con.execute(
-                "SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
-                "COALESCE(NULLIF(source_id, ''), 'unknown'), "
-                "COALESCE(NULLIF(career_family, ''), 'unknown') "
-                "FROM merged_index_dedup"
-            ).fetchall()
-        )
-
         # new signature
         new_rows = con.execute("SELECT job_id, posted_at FROM merged_index_dedup").fetchall()
         new_sig = set((str(r[0]), str(r[1])) for r in new_rows)
@@ -1190,6 +1258,18 @@ def main(argv=None):
                     "CAST(FALSE AS BOOLEAN) AS is_truncated, "
                     "CAST('' AS VARCHAR) AS description_hash WHERE 1=0"
                 )
+
+        manifest_rows.extend(
+            con.execute(
+                "SELECT m.job_id, m.country, m.category, CAST(m.posted_at AS VARCHAR), "
+                "COALESCE(NULLIF(m.source_id, ''), 'unknown'), "
+                "COALESCE(NULLIF(m.career_family, ''), 'unknown'), "
+                "COALESCE(TRIM(CAST(m.apply_url AS VARCHAR)), '') <> '', "
+                "COALESCE(TRIM(CAST(d.description_text AS VARCHAR)), '') <> '' "
+                "FROM merged_index_dedup m "
+                "LEFT JOIN shard_desc d ON m.job_id = d.job_id"
+            ).fetchall()
+        )
 
         # Edge shards are cheap (max 10 x 400 rows) and must exist in both the
         # legacy and the new directory layout, even when Parquet is unchanged.
@@ -1432,11 +1512,28 @@ def main(argv=None):
             ).description]
             src_expr = "COALESCE(source_id, 'unknown')" if "source_id" in names else "'unknown'"
             fam_expr = "COALESCE(career_family, 'unknown')" if "career_family" in names else "'unknown'"
-            rows = con.execute(
-                f"SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
-                f"{src_expr}, {fam_expr} FROM read_parquet(?)",
-                [index_path],
-            ).fetchall()
+            url_expr = "COALESCE(apply_url, '')" if "apply_url" in names else "''"
+            desc_path = try_download(f"{cc}/{category}/descriptions.parquet")
+            if desc_path:
+                rows = con.execute(
+                    f"SELECT i.job_id, i.country, i.category, CAST(i.posted_at AS VARCHAR), "
+                    f"{src_expr.replace('source_id','i.source_id') if False else src_expr}, "
+                    f"{fam_expr.replace('career_family','i.career_family') if False else fam_expr}, "
+                    f"COALESCE(TRIM(CAST({url_expr.replace('apply_url','i.apply_url') if False else url_expr} AS VARCHAR)), '') <> '', "
+                    f"COALESCE(d.has_desc, FALSE) "
+                    f"FROM read_parquet(?) i "
+                    f"LEFT JOIN (SELECT job_id, MAX(CASE WHEN COALESCE(TRIM(CAST(description_text AS VARCHAR)), '') <> '' THEN 1 ELSE 0 END) AS has_desc FROM read_parquet(?) GROUP BY 1) d "
+                    f"ON CAST(i.job_id AS VARCHAR) = CAST(d.job_id AS VARCHAR)",
+                    [index_path, desc_path],
+                ).fetchall()
+            else:
+                rows = con.execute(
+                    f"SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
+                    f"{src_expr}, {fam_expr}, "
+                    f"COALESCE(TRIM(CAST({url_expr} AS VARCHAR)), '') <> '', FALSE "
+                    f"FROM read_parquet(?)",
+                    [index_path],
+                ).fetchall()
             manifest_rows.extend(rows)
         except Exception:
             pass
@@ -1453,10 +1550,11 @@ def main(argv=None):
     try:
         con.execute(
             "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, "
-            "posted_at VARCHAR, source_id VARCHAR, career_family VARCHAR)"
+            "posted_at VARCHAR, source_id VARCHAR, career_family VARCHAR, "
+            "has_apply_url BOOLEAN, has_description BOOLEAN)"
         )
         if manifest_rows:
-            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?)", manifest_rows)
+            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?, ?, ?)", manifest_rows)
         con.execute(
             "COPY (SELECT * FROM manifest) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
             [str(out_root / "_manifest.parquet")],

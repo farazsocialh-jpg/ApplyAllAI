@@ -76,7 +76,7 @@ object RadarRanker {
                             title = listing.title,
                             employer = listing.employer,
                             location = listing.location,
-                            description = listing.description.take(800),
+                            description = listing.description,
                         )
                     },
                 )
@@ -189,7 +189,7 @@ object RadarRanker {
                 jobSeniorityRank = RequirementExtractor.seniorityRank(listing.title),
             )
 
-            val jobTokens = MinHash.tokens("${listing.title} ${listing.description.take(800)}").toSet()
+            val jobTokens = MinHash.tokens("${listing.title} ${listing.description}").toSet()
             val rerank = MatchScorer.localRerankProxy(
                 targetTitles = persona.targetTitles,
                 jobTitle = listing.title,

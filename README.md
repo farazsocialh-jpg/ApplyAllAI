@@ -84,6 +84,25 @@ You can compile all ingestion scripts without any server dependencies:
 python3 -m py_compile scripts/*.py
 ```
 
+### 3-engine JD parser
+
+`scripts/jd_parser.py` runs three engines on each job description:
+
+- GLiNER v2.1 (`urchade/gliner_medium-v2.1`) in the main Python 3.12
+  interpreter.
+- `ojd_daps_skills` in an isolated Python 3.11 virtualenv (`.venv-ojd`),
+  because it needs `torch<2.0.0`.
+- An ESCO/O*NET phrase matcher (`esco_matcher`).
+
+Votes from two or more engines produce `parse_confidence` 0.85; all three
+produce 1.0. `JD_MAX_NEURAL_JOBS` caps how many jobs run the neural engines
+(default `250` per run). A description-hash cache (`jd_cache.json`) skips
+re-parsing unchanged descriptions.
+
+Partition `index.parquet` files carry these columns: `remote_scope`,
+`required_skills_json`, `preferred_skills_json`, `domain_tags_json`,
+`parse_confidence`, `is_truncated`, and `description_hash`.
+
 ## Module layout
 
 - `core/` — pure Kotlin, no Android dependencies:

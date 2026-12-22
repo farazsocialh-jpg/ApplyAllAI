@@ -483,10 +483,25 @@ def _ojd_raw_items(items: Iterable[Any]) -> list[str]:
                 or item.get("text")
                 or item.get("prediction")
                 or item.get("ojo_skill")
+                or item.get("esco_skill")
+                or item.get("preferred_label")
+                or item.get("ojd_skill")
                 or ""
             )
         elif isinstance(item, (list, tuple)):
-            raw = str(item[0]) if item else ""
+            candidate = ""
+            for part in item:
+                if isinstance(part, str) and part.strip():
+                    candidate = part.strip()
+                    break
+                if isinstance(part, (list, tuple)):
+                    for sub in part:
+                        if isinstance(sub, str) and sub.strip():
+                            candidate = sub.strip()
+                            break
+                    if candidate:
+                        break
+            raw = candidate or (str(item[0]) if item else "")
         raw = raw.strip()
         if raw:
             raws.append(raw)
@@ -713,6 +728,16 @@ class OjdDapsEngine(Engine):
                 self.available = False
                 return []
             data = json.loads(line)
+            if isinstance(data, dict):
+                err = data.get("error")
+                if err:
+                    global _ojd_error_reported
+                    if not _ojd_error_reported:
+                        _ojd_error_reported = True
+                        print(
+                            f"JD parser: ojd_daps worker error: {err}",
+                            file=sys.stderr, flush=True,
+                        )
             return [str(span.get("raw") or "") for span in data.get("spans") or [] if span.get("raw")]
         except Exception:
             self.close()

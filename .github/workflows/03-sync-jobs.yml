@@ -258,7 +258,16 @@ jobs:
           python3.11 -m venv .venv-ojd
           .venv-ojd/bin/python -m pip install --no-cache-dir --upgrade pip
           .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.0.0"
-          .venv-ojd/bin/python -m pip install --no-cache-dir ojd-daps-skills==3.0.0 || echo "::warning::ojd_daps_skills install failed; parser will skip it"
+          .venv-ojd/bin/python -m pip install --no-cache-dir click "ojd-daps-skills==3.0.0" || echo "::warning::ojd_daps_skills install failed; parser will skip it"
+          # Smoke-test the isolated worker so a broken install is visible in CI.
+          if [ -x .venv-ojd/bin/python ]; then
+            OJD_OUT="$(.venv-ojd/bin/python scripts/jd_parser.py --ojd-smoke-test 2>/tmp/ojd_smoke.err || true)"
+            echo "ojd smoke: ${OJD_OUT}"
+            if [ -s /tmp/ojd_smoke.err ]; then cat /tmp/ojd_smoke.err; fi
+            if ! printf '%s' "${OJD_OUT}" | grep -q '"spans": \['; then
+              echo "::warning::ojd_daps smoke test produced no spans; parser will skip it"
+            fi
+          fi
           # en_skillner spaCy NER model: ojd tries to install it at runtime via an
           # invalid wheel filename and the system pip, which silently fails and
           # leaves ojd producing zero spans. Install it explicitly into the venv.
