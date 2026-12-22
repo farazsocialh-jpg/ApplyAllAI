@@ -1102,31 +1102,115 @@ async def fetch_workable(entries):
     return out
 
 
+SMARTRECRUITERS_DETAIL_CONCURRENCY = 8
+SMARTRECRUITERS_DETAIL_TIMEOUT = 15
+
+
+def _smartrecruiters_posting_url(
+    company: str,
+    job_id: Any,
+    apply_url: Any = None,
+    posting_url: Any = None,
+) -> str:
+    """Public posting URL: applyUrl/postingUrl from the detail payload, else the board URL."""
+    for candidate in (apply_url, posting_url):
+        cleaned = clean_apply_url(str(candidate or "").strip())
+        if cleaned:
+            return cleaned
+    if company and job_id:
+        return clean_apply_url(f"https://jobs.smartrecruiters.com/{company}/{job_id}")
+    return ""
+
+
+def _smartrecruiters_detail_url(slug: str, job: Dict[str, Any]) -> str:
+    job_id = job.get("id")
+    if not job_id:
+        return ""
+    return f"https://api.smartrecruiters.com/v1/companies/{slug}/postings/{job_id}"
+
+
+def _smartrecruiters_description(detail: Dict[str, Any]) -> str:
+    """Join the jobAd sections into Markdown so jd_cleaner can split requirements."""
+    sections = (detail.get("jobAd") or {}).get("sections") or {}
+    ordered = ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
+    keys = [key for key in ordered if key in sections]
+    keys.extend(key for key in sections if key not in ordered)
+    parts: List[str] = []
+    for key in keys:
+        section = sections.get(key)
+        if isinstance(section, dict):
+            title = str(section.get("title") or "").strip()
+            text = str(section.get("text") or "").strip()
+        else:
+            title, text = "", str(section or "").strip()
+        if not text:
+            continue
+        parts.append(f"## {title}\n{text}" if title else text)
+    return "\n\n".join(parts)
+
+
+async def _smartrecruiters_detail(
+    client,
+    url: str,
+    sem: asyncio.Semaphore,
+) -> Dict[str, Any] | None:
+    """Fetch one posting detail with retry/timeout; a failure stays local to that job."""
+    if not url:
+        return None
+    async with sem:
+        try:
+            r = await request_with_retry(
+                client, "GET", url, timeout=SMARTRECRUITERS_DETAIL_TIMEOUT, max_attempts=2,
+            )
+            r.raise_for_status()
+            data = r.json()
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+
 async def fetch_smartrecruiters(entries):
     out = []
+    sem = asyncio.Semaphore(SMARTRECRUITERS_DETAIL_CONCURRENCY)
     async with httpx.AsyncClient() as client:
         for slug, hint in entries:
             data = await _get(client, f"https://api.smartrecruiters.com/v1/companies/{slug}/postings")
             if not data:
                 continue
-            for j in data.get("content", []) or []:
-                loc = j.get("location") or {}
-                sections = (j.get("jobAd") or {}).get("sections", {})
-                desc = (sections.get("jobDescription") or {}).get("text")
+            postings = data.get("content", []) or []
+            details = await asyncio.gather(
+                *(
+                    _smartrecruiters_detail(client, _smartrecruiters_detail_url(slug, j), sem)
+                    for j in postings
+                ),
+                return_exceptions=True,
+            )
+            for j, detail in zip(postings, details):
+                d = detail if isinstance(detail, dict) else {}
+                loc = d.get("location") or j.get("location") or {}
+                company = (d.get("company") or {}).get("identifier") or (j.get("company") or {}).get("identifier") or slug
+                job_id = d.get("id") or j.get("id")
+                apply_url = _smartrecruiters_posting_url(
+                    company,
+                    job_id,
+                    d.get("applyUrl"),
+                    d.get("postingUrl"),
+                )
+                description = _smartrecruiters_description(d) or _smartrecruiters_description(j)
                 rec = {
-                    "job_id": j.get("id"),
-                    "title": j.get("name"),
+                    "job_id": job_id,
+                    "title": d.get("name") or j.get("name"),
                     "company": slug,
                     "country": loc.get("country"),
                     "country_hint": hint,
                     "location": loc.get("city"),
-                    "remote": to_bool(j.get("remote")),
-                    "description_text": desc,
+                    "remote": to_bool(d.get("remote") if d.get("remote") is not None else j.get("remote")),
+                    "description_text": description,
                     "salary_min": None,
                     "salary_max": None,
-                    "posted_at": j.get("releasedDate"),
+                    "posted_at": d.get("releasedDate") or j.get("releasedDate"),
                     "closing_date": None,
-                    "apply_url": j.get("applyUrl"),
+                    "apply_url": apply_url,
                 }
                 out.append(normalize_record(rec, "smartrecruiters"))
     return out

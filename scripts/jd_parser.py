@@ -41,8 +41,49 @@ ALL_ENGINES = [ENGINE_GLINER, ENGINE_OJD, ENGINE_PHRASE]
 OJD_SMOKE_TEXT = "5+ years of Python, SQL, Power BI, and stakeholder management in asset management"
 _ojd_error_reported = False
 
+# High-signal industry/domain terms written to domain_tags_json. Matched with
+# case-insensitive word boundaries against title + overview + requirements.
+DOMAIN_TAG_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("Asset Management", re.compile(r"\basset\s+management\b", re.IGNORECASE)),
+    ("Investment Management", re.compile(r"\binvestment\s+management\b", re.IGNORECASE)),
+    ("Banking", re.compile(r"\bbanking\b", re.IGNORECASE)),
+    ("FinTech", re.compile(r"\bfin\s?tech\b|\bfinancial\s+technology\b", re.IGNORECASE)),
+    ("Capital Markets", re.compile(r"\bcapital\s+markets\b", re.IGNORECASE)),
+    ("Insurance", re.compile(r"\binsurance\b", re.IGNORECASE)),
+    ("Healthcare", re.compile(r"\bhealth\s?care\b", re.IGNORECASE)),
+    ("Pharma", re.compile(r"\bpharma(?:ceuticals?)?\b", re.IGNORECASE)),
+    ("Aviation", re.compile(r"\baviation\b|\bairlines?\b|\baerospace\b", re.IGNORECASE)),
+    ("Energy", re.compile(r"\benergy\b", re.IGNORECASE)),
+    ("Oil & Gas", re.compile(r"\boil\s*(?:&|and)\s*gas\b", re.IGNORECASE)),
+    ("Renewables", re.compile(r"\brenewables?\b", re.IGNORECASE)),
+    ("Media", re.compile(r"\bmedia\b", re.IGNORECASE)),
+    ("Advertising", re.compile(r"\badvertis(?:ing|er)\b|\badtech\b", re.IGNORECASE)),
+    ("E-commerce", re.compile(r"\be-?commerce\b", re.IGNORECASE)),
+    ("Retail", re.compile(r"\bretail\b", re.IGNORECASE)),
+    ("SaaS", re.compile(r"\bsaas\b", re.IGNORECASE)),
+    ("Cloud", re.compile(r"\bcloud\b", re.IGNORECASE)),
+    ("Cybersecurity", re.compile(r"\bcyber\s?security\b|\binformation\s+security\b", re.IGNORECASE)),
+    ("Telecom", re.compile(r"\btelecom(?:munications?)?\b", re.IGNORECASE)),
+    ("Logistics", re.compile(r"\blogistics\b", re.IGNORECASE)),
+    ("Supply Chain", re.compile(r"\bsupply\s+chain\b", re.IGNORECASE)),
+    ("Real Estate", re.compile(r"\breal\s+estate\b", re.IGNORECASE)),
+    ("Construction", re.compile(r"\bconstruction\b", re.IGNORECASE)),
+    ("Consulting", re.compile(r"\bconsulting\b", re.IGNORECASE)),
+    ("Government", re.compile(r"\bgovernment\b", re.IGNORECASE)),
+    ("Education", re.compile(r"\beducation\b", re.IGNORECASE)),
+    ("AI / ML", re.compile(r"\bai\s*(?:/|&|and)\s*ml\b|\b(?:artificial\s+intelligence|machine\s+learning)\b|\bai\b", re.IGNORECASE)),
+]
+
+
+def extract_domain_tags(title: str = "", overview: str = "", requirements: str = "") -> set[str]:
+    """Return industry/domain tags found in the title, overview and requirements."""
+    haystack = "\n".join([title or "", overview or "", requirements or ""])
+    if not haystack.strip():
+        return set()
+    return {tag for tag, pattern in DOMAIN_TAG_PATTERNS if pattern.search(haystack)}
+
 # Bump when parser logic or vote thresholds change so cached parses are rebuilt.
-PARSER_VERSION = "3eng-2026-12-21"
+PARSER_VERSION = "3eng-2026-12-22"
 # GLiNER v2/v2.1 checkpoints are Apache-2.0. Older v0/v1 checkpoints are
 # CC BY-NC 4.0, so refuse them and fall back to the licensed default.
 DEFAULT_GLINER_MODEL = "urchade/gliner_medium-v2.1"
@@ -503,8 +544,29 @@ class OjdDapsEngine(Engine):
         try:  # pragma: no cover - optional dependency
             self._extractor = _load_ojd_extractor()
             if self._extractor is not None:
-                self.available = True
-                return
+                # Smoke test in-process too: a missing NER model loads fine but
+                # returns 0 spans for every job, so mark it unavailable instead
+                # of looping silently.
+                smoke_ready = False
+                try:
+                    smoke_ready = bool(
+                        _ojd_raw_items(_ojd_extract_items(self._extractor, OJD_SMOKE_TEXT))
+                    )
+                except Exception as exc:
+                    print(
+                        f"JD parser: ojd_daps smoke test failed: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                if smoke_ready:
+                    self.available = True
+                    return
+                self._extractor = None
+                print(
+                    "JD parser: ojd_daps smoke test returned 0 spans; marking unavailable",
+                    file=sys.stderr,
+                    flush=True,
+                )
         except Exception:
             self._extractor = None
         ojd_python = os.environ.get("JD_OJD_PYTHON")
@@ -918,10 +980,9 @@ class ThreeEngineJDParser:
                 preferred = [item for item in preferred if item.canonical not in required_names]
 
         all_detail = required + preferred
-        if all_detail:
-            parse_confidence = round(sum(item.confidence for item in all_detail) / len(all_detail), 2)
-        else:
-            parse_confidence = 0.0
+        # Pass through the strongest reconciled vote score (0.55 / 0.70 /
+        # 0.85 / 1.0). Averaging mixed votes capped rows below the real score.
+        parse_confidence = max((item.confidence for item in all_detail), default=0.0)
 
         if len(text) > 200 and not required:
             parse_status = "unparsed"
@@ -944,7 +1005,8 @@ class ThreeEngineJDParser:
                 item.canonical
                 for item in all_detail
                 if item.type == "domain" or self.aliases.skill_type(item.canonical) == "domain"
-            },
+            }
+            | extract_domain_tags(title, str(sec.get("overview") or ""), required_text),
             key=str.lower,
         )
 

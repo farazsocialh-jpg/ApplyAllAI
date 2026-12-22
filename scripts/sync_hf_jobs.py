@@ -228,6 +228,29 @@ SHARD_PAGE_SIZE = 400
 SHARD_MAX_PAGES = 10
 SHARD_DESCRIPTION_MAX_CHARS = 50_000
 
+# Anything above 1M (IDR/VND/COP/KRW/JPY/PKR/INR totals, bad scrapes or
+# quarterly multiples) is dropped: the published index has no currency
+# column, so unconverted values cannot be ranked against USD salaries.
+SALARY_MAX_REASONABLE = 1_000_000.0
+
+
+def sanitize_salary_bounds(salary_min, salary_max, currency=None):
+    """Null out impossible or unconverted salary values and order the pair."""
+    def _valid(value):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(number) or number <= 0 or number > SALARY_MAX_REASONABLE:
+            return None
+        return number
+
+    low = _valid(salary_min)
+    high = _valid(salary_max)
+    if low is not None and high is not None and low > high:
+        low, high = high, low
+    return low, high
+
 
 def _shard_filename(category: str, page: int) -> str:
     suffix = "" if page == 0 else f"_p{page}"
@@ -265,13 +288,9 @@ def _build_listings(rows) -> list:
     for row in rows:
         item = dict(zip(cols, row))
         item["source"] = "huggingface"
-        for salary_field in ("salary_min", "salary_max"):
-            value = item.get(salary_field)
-            try:
-                number = float(value) if value is not None and value != "" else None
-            except Exception:
-                number = None
-            item[salary_field] = number if number is not None and math.isfinite(number) else None
+        salary_min, salary_max = sanitize_salary_bounds(item.get("salary_min"), item.get("salary_max"))
+        item["salary_min"] = salary_min
+        item["salary_max"] = salary_max
         remote_flag = bool(item.pop("remote", False))
         raw_mode = str(item.get("work_mode") or "").strip().lower().replace("_", "").replace("-", "")
         item["work_mode"] = (
@@ -286,7 +305,11 @@ def _build_listings(rows) -> list:
         if not item.get("remote_scope"):
             item["remote_scope"] = "UNCLEAR"
         source_name = str(item.get("source_name") or "").strip()
-        if not source_name or "huggingface" in source_name.lower() or source_name.lower() == "hf_catalog":
+        if (
+            not source_name
+            or "huggingface" in source_name.lower()
+            or source_name.lower() in {"hf_catalog", "stapply"}
+        ):
             source_name = jd_cleaner.derive_source_name(item.get("job_url"))
         item["source_name"] = source_name
         item["parse_status"] = str(item.get("parse_status") or "unparsed")
@@ -496,6 +519,9 @@ def main(argv=None):
     for r in records:
         if r.get("skills_tags") is None:
             r["skills_tags"] = ""
+        r["salary_min"], r["salary_max"] = sanitize_salary_bounds(
+            r.get("salary_min"), r.get("salary_max"), r.get("salary_currency"),
+        )
 
     # Pre-parse cleanup: clean HTML/Markdown, deduplicate blocks, split
     # sections, flag truncation and derive the real source name.
@@ -664,8 +690,12 @@ def main(argv=None):
             CAST(location AS VARCHAR) AS location,
             CAST(remote AS BOOLEAN) AS remote,
             CASE WHEN isfinite(TRY_CAST(salary_min AS DOUBLE))
+                 AND TRY_CAST(salary_min AS DOUBLE) > 0
+                 AND TRY_CAST(salary_min AS DOUBLE) <= 1000000
                  THEN TRY_CAST(salary_min AS DOUBLE) ELSE NULL END AS salary_min,
             CASE WHEN isfinite(TRY_CAST(salary_max AS DOUBLE))
+                 AND TRY_CAST(salary_max AS DOUBLE) > 0
+                 AND TRY_CAST(salary_max AS DOUBLE) <= 1000000
                  THEN TRY_CAST(salary_max AS DOUBLE) ELSE NULL END AS salary_max,
             CAST(posted_at AS DATE) AS posted_at,
             CAST(closing_date AS DATE) AS closing_date,
@@ -702,6 +732,17 @@ def main(argv=None):
     )
     con.execute("DROP TABLE raw")
     con.execute("ALTER TABLE raw_typed RENAME TO raw")
+    con.execute(
+        """
+        UPDATE raw SET
+            salary_min = CASE
+                WHEN salary_min IS NOT NULL AND salary_max IS NOT NULL AND salary_min > salary_max
+                THEN salary_max ELSE salary_min END,
+            salary_max = CASE
+                WHEN salary_min IS NOT NULL AND salary_max IS NOT NULL AND salary_min > salary_max
+                THEN salary_min ELSE salary_max END
+        """
+    )
 
     con.execute(
         """
@@ -846,6 +887,13 @@ def main(argv=None):
                 parts.append("TRY_CAST(posted_at AS DATE) AS posted_at")
             elif col == "closing_date":
                 parts.append("TRY_CAST(closing_date AS DATE) AS closing_date")
+            elif col in ("salary_min", "salary_max"):
+                parts.append(
+                    f"CASE WHEN isfinite(TRY_CAST({col} AS DOUBLE)) "
+                    f"AND TRY_CAST({col} AS DOUBLE) > 0 "
+                    f"AND TRY_CAST({col} AS DOUBLE) <= 1000000 "
+                    f"THEN TRY_CAST({col} AS DOUBLE) ELSE NULL END AS {col}"
+                )
             else:
                 parts.append(col)
         parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
@@ -959,6 +1007,19 @@ def main(argv=None):
         con.execute(
             f"INSERT INTO merged_index ({INDEX_COLS}, _prio) SELECT {INDEX_COLS}, 1 FROM active WHERE country = ? AND category = ?",
             [country, category],
+        )
+        # Existing partitions may still hold legacy outliers; drop them and
+        # keep the salary pair ordered before dedup and publish.
+        con.execute(
+            """
+            UPDATE merged_index SET
+                salary_min = CASE
+                    WHEN salary_min IS NOT NULL AND salary_max IS NOT NULL AND salary_min > salary_max
+                    THEN salary_max ELSE salary_min END,
+                salary_max = CASE
+                    WHEN salary_min IS NOT NULL AND salary_max IS NOT NULL AND salary_min > salary_max
+                    THEN salary_min ELSE salary_max END
+            """
         )
         # canonical dedup
         con.execute(

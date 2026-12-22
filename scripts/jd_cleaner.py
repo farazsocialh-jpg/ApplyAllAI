@@ -86,6 +86,7 @@ SOURCE_HOSTS: list[tuple[str, str]] = [
     ("workday.com", "Workday"),
     ("ashbyhq.com", "Ashby"),
     ("smartrecruiters.com", "SmartRecruiters"),
+    ("apple.com", "Apple Careers"),
     ("icims.com", "iCIMS"),
     ("taleo.net", "Taleo"),
     ("bamboohr.com", "BambooHR"),
@@ -372,14 +373,28 @@ def derive_source_name(url: str | None, fallback: str | None = None) -> str:
             return label
     existing = (fallback or "").strip()
     existing_lower = existing.lower()
-    if existing and "huggingface" not in existing_lower and "hf_catalog" not in existing_lower:
+    if (
+        existing
+        and "huggingface" not in existing_lower
+        and "hf_catalog" not in existing_lower
+        and "stapply" not in existing_lower
+    ):
         if existing_lower not in {"source", "catalog", "unknown", "schema_jsonld"}:
             return existing
     if host:
         parts = [part for part in host.split(".") if part and part not in {"www", "jobs", "job", "careers", "apply"}]
         if parts:
-            name = parts[-2] if len(parts) >= 2 else parts[0]
-            return name.replace("-", " ").title()
+            # Skip second-level suffixes such as "co" in jobs.example.co.uk.
+            if (
+                len(parts) >= 3
+                and parts[-2] in {"co", "com", "org", "net", "gov", "ac", "edu"}
+            ):
+                name = parts[-3]
+            else:
+                name = parts[-2] if len(parts) >= 2 else parts[0]
+            label = name.replace("-", " ").replace("_", " ").title()
+            if label and label.lower() != "stapply":
+                return label
     return "Direct employer"
 
 
