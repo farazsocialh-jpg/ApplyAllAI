@@ -6,8 +6,10 @@ import gzip
 import json
 import math
 import os
+import signal
 import sys
 import tempfile
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -27,6 +29,30 @@ except Exception:  # pragma: no cover
     html_text = None
 
 REPO_ID = "Ferax12/applyallai-jobs"
+
+_STOP_REQUESTED = False
+PROGRESS_EVERY = 5000
+CACHE_SAVE_EVERY = 10000
+
+
+def _utc_stamp():
+    return datetime.now(timezone.utc).strftime("%H:%M:%S")
+
+
+def _log(message):
+    print(f"[{_utc_stamp()}] {message}", flush=True)
+
+
+def _check_stop(stage):
+    if _STOP_REQUESTED:
+        _log(f"SIGTERM: stopped during {stage}; exiting cleanly")
+        raise SystemExit(0)
+
+
+def _handle_sigterm(signum, frame):
+    global _STOP_REQUESTED
+    _STOP_REQUESTED = True
+    _log(f"SIGTERM received (signal {signum}); finishing current record and saving cache")
 
 BASE_INDEX_COLS = [
     "job_id", "title", "company", "country", "category", "location",
@@ -485,6 +511,10 @@ def main(argv=None):
     parser.add_argument("--skip-jd-parse", action="store_true", help="Skip the 3-engine JD parser (debug only)")
     parser.add_argument("--no-optional-jd-engines", action="store_true", help="Disable optional GLiNER/ojd_daps engines")
     args = parser.parse_args(argv)
+    try:
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+    except Exception:
+        pass
 
     source_manifests: list[dict] = []
     if args.input or args.input_dir:
@@ -585,21 +615,38 @@ def main(argv=None):
         except Exception:
             pass
 
+    _log(f"Post-manifest processing: start rows={len(records)}")
+    stage_t0 = time.monotonic()
+    _log(f"Stage dedup/classify: start rows={len(records)}")
     import classify_jobs
     records = classify_jobs.classify_records(records)
+    _log(f"Stage dedup/classify: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
+    _check_stop("classify")
+
+    stage_t0 = time.monotonic()
+    _log(f"Stage career_taxonomy: start rows={len(records)}")
     import career_taxonomy
     records = career_taxonomy.classify_records(records)
+    _log(f"Stage career_taxonomy: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
+    _check_stop("career_taxonomy")
 
-    for r in records:
+    stage_t0 = time.monotonic()
+    _log(f"Stage salary sanitize: start rows={len(records)}")
+    for i, r in enumerate(records, 1):
+        _check_stop("salary sanitize")
         if r.get("skills_tags") is None:
             r["skills_tags"] = ""
         r["salary_min"], r["salary_max"] = sanitize_salary_bounds(
             r.get("salary_min"), r.get("salary_max"), r.get("salary_currency"),
         )
+    _log(f"Stage salary sanitize: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
 
     # Pre-parse cleanup: clean HTML/Markdown, deduplicate blocks, split
     # sections, flag truncation and derive the real source name.
-    for r in records:
+    stage_t0 = time.monotonic()
+    _log(f"Stage jd_cleaner: start rows={len(records)}")
+    for i, r in enumerate(records, 1):
+        _check_stop("jd_cleaner")
         raw_desc = r.get("description_text") or r.get("description") or ""
         cleaned = jd_cleaner.clean_description(raw_desc)
         r["description_text"] = cleaned["text"]
@@ -610,10 +657,19 @@ def main(argv=None):
             r.get("apply_url") or r.get("job_url") or r.get("url") or r.get("source_url"),
             r.get("source_name") or r.get("source"),
         )
+        if i % PROGRESS_EVERY == 0:
+            _log(
+                f"jd_cleaner progress: {i}/{len(records)} "
+                f"elapsed={time.monotonic() - stage_t0:.1f}s"
+            )
+    _log(f"Stage jd_cleaner: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
 
     # ensure job_id
     import hashlib
-    for r in records:
+    stage_t0 = time.monotonic()
+    _log(f"Stage country/remote_scope: start rows={len(records)}")
+    for i, r in enumerate(records, 1):
+        _check_stop("country/remote_scope")
         if not r.get("job_id"):
             base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
             r["job_id"] = hashlib.md5(base.encode()).hexdigest()
@@ -661,40 +717,75 @@ def main(argv=None):
                 r["country"] = "GLOBAL_REMOTE"
             else:
                 r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
+        if i % PROGRESS_EVERY == 0:
+            _log(
+                f"country/remote_scope progress: {i}/{len(records)} "
+                f"elapsed={time.monotonic() - stage_t0:.1f}s"
+            )
+    _log(f"Stage country/remote_scope: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
 
     # 3-engine JD parsing with a description-hash cache. Runs only on the
     # requirements and preferred sections; writes clean structured fields.
     jd_cache = jd_parser.load_cache(args.jd_cache)
-    if not args.skip_jd_parse:
-        jd_engine = jd_parser.ThreeEngineJDParser(
-            use_optional_engines=not args.no_optional_jd_engines,
-        )
-        today = date.today()
-        for r in records:
-            try:
-                parsed = jd_parser.parse_record(
-                    r, parser=jd_engine, cache=jd_cache, now=today,
-                )
-                r.update(parsed)
-            except Exception as exc:
-                print(f"Warning: JD parse failed for {r.get('job_id')}: {exc}", flush=True)
-                r.setdefault("parse_status", "unparsed")
-                r.setdefault("parse_confidence", 0.0)
-                r.setdefault("required_skills_json", "[]")
-                r.setdefault("preferred_skills_json", "[]")
-                r.setdefault("domain_tags_json", "[]")
-                r.setdefault("min_years_exp", None)
-                r.setdefault("work_mode", "unknown")
-                r.setdefault("visa_sponsorship", "unknown")
-                r.setdefault("freshness_days", 0)
-        print(
-            f"JD parser: engines_run={jd_engine.engines_run} "
-            f"neural_jobs_run={jd_engine.neural_jobs_run}/{jd_engine.max_neural_jobs} "
-            f"spans={jd_engine.engine_span_counts} "
-            f"accepted={jd_engine.engine_accepted_counts}",
-            flush=True,
-        )
-    jd_parser.save_cache(args.jd_cache, jd_cache)
+    parsed_count = 0
+    parse_t0 = time.monotonic()
+    try:
+        if not args.skip_jd_parse:
+            _log("ThreeEngineJDParser init: start")
+            init_t0 = time.monotonic()
+            jd_engine = jd_parser.ThreeEngineJDParser(
+                use_optional_engines=not args.no_optional_jd_engines,
+            )
+            _log(
+                f"ThreeEngineJDParser init: done elapsed={time.monotonic() - init_t0:.1f}s "
+                f"engines_run={jd_engine.engines_run}"
+            )
+            today = date.today()
+            total = len(records)
+            _log(f"JD parse: start rows={total}")
+            for i, r in enumerate(records, 1):
+                if _STOP_REQUESTED:
+                    _log(f"JD parse: SIGTERM stop at {i - 1}/{total}; saving cache")
+                    break
+                try:
+                    parsed = jd_parser.parse_record(
+                        r, parser=jd_engine, cache=jd_cache, now=today,
+                    )
+                    r.update(parsed)
+                    parsed_count += 1
+                except Exception as exc:
+                    print(f"Warning: JD parse failed for {r.get('job_id')}: {exc}", flush=True)
+                    r.setdefault("parse_status", "unparsed")
+                    r.setdefault("parse_confidence", 0.0)
+                    r.setdefault("required_skills_json", "[]")
+                    r.setdefault("preferred_skills_json", "[]")
+                    r.setdefault("domain_tags_json", "[]")
+                    r.setdefault("min_years_exp", None)
+                    r.setdefault("work_mode", "unknown")
+                    r.setdefault("visa_sponsorship", "unknown")
+                    r.setdefault("freshness_days", 0)
+                if i % CACHE_SAVE_EVERY == 0:
+                    jd_parser.save_cache(args.jd_cache, jd_cache)
+                    _log(f"JD cache saved: rows={parsed_count}")
+                if i % PROGRESS_EVERY == 0:
+                    _log(
+                        f"JD parse progress: {i}/{total} parsed={parsed_count} "
+                        f"elapsed={time.monotonic() - parse_t0:.1f}s "
+                        f"neural_jobs_run={jd_engine.neural_jobs_run}/{jd_engine.max_neural_jobs}"
+                    )
+            print(
+                f"JD parser: engines_run={jd_engine.engines_run} "
+                f"neural_jobs_run={jd_engine.neural_jobs_run}/{jd_engine.max_neural_jobs} "
+                f"spans={jd_engine.engine_span_counts} "
+                f"accepted={jd_engine.engine_accepted_counts}",
+                flush=True,
+            )
+    finally:
+        jd_parser.save_cache(args.jd_cache, jd_cache)
+        _log(f"JD cache saved: rows={parsed_count} elapsed={time.monotonic() - parse_t0:.1f}s")
+    if _STOP_REQUESTED:
+        _log("SIGTERM: stopped; saved JD cache and exiting without publishing")
+        sys.exit(0)
 
     if args.output_dir:
         out_root = Path(args.output_dir)
