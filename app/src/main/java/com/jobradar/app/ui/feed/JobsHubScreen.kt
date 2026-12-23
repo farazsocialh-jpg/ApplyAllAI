@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.EXPLORE_PAGE_SIZE
 import com.jobradar.app.RadarUiState
+import com.jobradar.app.data.DefaultLocationResolver
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.ui.theme.ApplyAllTheme
@@ -62,12 +63,90 @@ fun JobsHubScreen(
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = if (state.allJobsMode) 1 else 0) { 2 }
 
-    var matchedFilter by remember { mutableStateOf(JobFilterState()) }
-    var exploreFilter by remember { mutableStateOf(JobFilterState()) }
+    // Shared location state used by both tabs so they can never drift.
+    val initialLocationToken = remember(state.profile, state.activePersona, state.onboarding) {
+        DefaultLocationResolver.resolve(
+            saved = vm.preferences.getString("saved_location", null),
+            resume = state.profile?.location ?: state.activePersona.location,
+            onboarding = state.onboarding.location,
+            fallback = "All",
+        )
+    }
+    val (initialCountries, initialGlobalRemote) = remember(initialLocationToken) {
+        when (initialLocationToken) {
+            "All" -> emptyList<String>() to false
+            "Remote" -> emptyList<String>() to true
+            else -> listOf(initialLocationToken) to false
+        }
+    }
+    var sharedLocationCountries by remember { mutableStateOf(initialCountries) }
+    var sharedLocationCities by remember { mutableStateOf(emptyList<String>()) }
+    var sharedLocationGlobalRemote by remember { mutableStateOf(initialGlobalRemote) }
+
+    var matchedFilter by remember {
+        mutableStateOf(
+            JobFilterState(
+                selectedCountries = sharedLocationCountries,
+                selectedCities = sharedLocationCities,
+                includeGlobalRemote = sharedLocationGlobalRemote,
+            ),
+        )
+    }
+    var exploreFilter by remember {
+        mutableStateOf(
+            JobFilterState(
+                selectedCountries = sharedLocationCountries,
+                selectedCities = sharedLocationCities,
+                includeGlobalRemote = sharedLocationGlobalRemote,
+            ),
+        )
+    }
     var matchedSort by remember { mutableStateOf(JobsSort.BEST_MATCH) }
     var exploreSort by remember { mutableStateOf(JobsSort.BEST_MATCH) }
     var filtersTab by remember { mutableStateOf<JobsTab?>(null) }
     var filterDraft by remember { mutableStateOf(JobFilterState()) }
+    var showLocationSheet by remember { mutableStateOf(false) }
+
+    fun applySharedLocation(countries: List<String>, cities: List<String>, globalRemote: Boolean) {
+        sharedLocationCountries = countries
+        sharedLocationCities = cities
+        sharedLocationGlobalRemote = globalRemote
+        val locationText = (cities + countries).joinToString(", ")
+        matchedFilter = matchedFilter.copy(
+            selectedCountries = countries,
+            selectedCities = cities,
+            includeGlobalRemote = globalRemote,
+            location = locationText,
+        )
+        exploreFilter = exploreFilter.copy(
+            selectedCountries = countries,
+            selectedCities = cities,
+            includeGlobalRemote = globalRemote,
+            location = locationText,
+        )
+        vm.preferences.edit().putString(
+            "saved_location",
+            when {
+                countries.isNotEmpty() -> countries.first()
+                globalRemote -> "Remote"
+                else -> "All"
+            },
+        ).apply()
+        if (countries.size == 1) {
+            vm.setLocationFilter(countries.first(), cities.firstOrNull().orEmpty())
+        } else if (globalRemote) {
+            vm.setRemoteOnly(true)
+        } else {
+            vm.clearLocationFilter()
+        }
+    }
+
+    // Compute the default location once on load if nothing is selected yet.
+    LaunchedEffect(Unit) {
+        if (vm.state.selectedCountry.isBlank() && vm.state.selectedCountries.isEmpty()) {
+            applySharedLocation(sharedLocationCountries, sharedLocationCities, sharedLocationGlobalRemote)
+        }
+    }
 
     val reviewedIds = remember(state.saved, state.dismissed, state.applied) {
         state.saved + state.dismissed.keys + state.applied
@@ -226,6 +305,10 @@ fun JobsHubScreen(
                     QuickChipSpec("With Salary", filter.withSalaryOnly) {
                         setFilter(filter.copy(withSalaryOnly = !filter.withSalaryOnly))
                     },
+                    QuickChipSpec("Filters +", filter.activeFilterCount > 0) {
+                        filterDraft = filter
+                        filtersTab = tab
+                    },
                 )
             } else {
                 listOf(
@@ -249,6 +332,12 @@ fun JobsHubScreen(
             }
 
             Column(Modifier.fillMaxSize()) {
+                val locationLabel = when {
+                    sharedLocationCities.isNotEmpty() -> sharedLocationCities.first()
+                    sharedLocationCountries.size == 1 -> sharedLocationCountries.first()
+                    sharedLocationGlobalRemote -> "Remote"
+                    else -> "All"
+                }
                 SearchAndFilterBar(
                     query = filter.query,
                     placeholder = if (tab == JobsTab.MATCHED) {
@@ -258,10 +347,8 @@ fun JobsHubScreen(
                     },
                     activeFilters = filter.activeFilterCount,
                     onQueryChange = { setFilter(filter.copy(query = it)) },
-                    onFilterClick = {
-                        filterDraft = filter
-                        filtersTab = tab
-                    },
+                    locationLabel = locationLabel,
+                    onLocationClick = { showLocationSheet = true },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 Column(
@@ -347,6 +434,21 @@ fun JobsHubScreen(
         }
     }
 
+    if (showLocationSheet) {
+        LocationPickerBottomSheet(
+            selectedCode = sharedLocationCountries.firstOrNull().orEmpty(),
+            includeGlobalRemote = sharedLocationGlobalRemote,
+            onDismiss = { showLocationSheet = false },
+            onLocationSelected = { code, city, globalRemote ->
+                applySharedLocation(
+                    if (code.isBlank()) emptyList() else listOf(code),
+                    if (city.isBlank()) emptyList() else listOf(city),
+                    globalRemote,
+                )
+            },
+        )
+    }
+
     val openTab = filtersTab
     if (openTab != null) {
         val previewCount = if (openTab == JobsTab.MATCHED) {
@@ -379,10 +481,16 @@ fun JobsHubScreen(
             onReset = {
                 val cleared = filterDraft.reset()
                 if (openTab == JobsTab.MATCHED) matchedFilter = cleared else exploreFilter = cleared
+                applySharedLocation(emptyList(), emptyList(), false)
                 filtersTab = null
             },
             onApply = {
                 if (openTab == JobsTab.MATCHED) matchedFilter = filterDraft else exploreFilter = filterDraft
+                applySharedLocation(
+                    filterDraft.selectedCountries,
+                    filterDraft.selectedCities,
+                    filterDraft.includeGlobalRemote,
+                )
                 filtersTab = null
             },
         )

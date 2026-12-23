@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,8 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,29 +61,6 @@ import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
 import com.jobradar.core.match.label
 import kotlin.math.roundToInt
-
-/** Compact tune/sliders icon for the search-bar filter button. */
-private val FilterTuneIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "FilterTune",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(fill = SolidColor(Color.Black)) {
-            moveTo(3f, 17f); verticalLineTo(19f); horizontalLineTo(9f); verticalLineTo(17f); close()
-            moveTo(3f, 5f); verticalLineTo(7f); horizontalLineTo(13f); verticalLineTo(5f); close()
-            moveTo(13f, 21f); verticalLineTo(19f); horizontalLineTo(21f); verticalLineTo(17f); horizontalLineTo(13f)
-            verticalLineTo(15f); horizontalLineTo(11f); verticalLineTo(21f); close()
-            moveTo(11f, 9f); verticalLineTo(11f); horizontalLineTo(3f); verticalLineTo(13f); horizontalLineTo(11f)
-            verticalLineTo(15f); horizontalLineTo(13f); verticalLineTo(9f); close()
-            moveTo(21f, 13f); verticalLineTo(11f); horizontalLineTo(15f); verticalLineTo(13f); close()
-            moveTo(17f, 9f); horizontalLineTo(19f); verticalLineTo(7f); horizontalLineTo(21f); verticalLineTo(5f)
-            horizontalLineTo(19f); verticalLineTo(3f); horizontalLineTo(17f); close()
-        }
-    }.build()
-}
 
 @Composable
 fun SegmentedPillTabBar(
@@ -125,12 +103,14 @@ fun SegmentedPillTabBar(
 fun SearchAndFilterBar(
     query: String,
     placeholder: String,
-    activeFilters: Int,
+    activeFilters: Int = 0,
     onQueryChange: (String) -> Unit,
-    onFilterClick: () -> Unit,
+    locationLabel: String = "All",
+    onLocationClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val p = ApplyAllTheme.palette
+    val dividerColor = if (p.isDark) Color(0xFF3B434E) else Color(0xFFD0D7DE)
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -139,27 +119,45 @@ fun SearchAndFilterBar(
         singleLine = true,
         shape = RoundedCornerShape(999.dp),
         trailingIcon = {
-            Box {
-                IconButton(onClick = onFilterClick) {
-                    Icon(FilterTuneIcon, contentDescription = "Filters", tint = p.secondaryText)
-                }
-                if (activeFilters > 0) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 4.dp, end = 2.dp)
-                            .size(18.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(p.accentPill),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            activeFilters.toString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = p.onAccentPill,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(end = 4.dp),
+            ) {
+                Box(
+                    Modifier
+                        .padding(vertical = 6.dp)
+                        .size(width = 1.dp, height = 20.dp)
+                        .background(dividerColor),
+                )
+                Spacer(Modifier.size(4.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onLocationClick() }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.LocationOn,
+                        contentDescription = "Location",
+                        tint = p.secondaryText,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        locationLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = p.primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 56.dp),
+                    )
+                    Icon(
+                        Icons.Filled.ArrowDropDown,
+                        contentDescription = null,
+                        tint = p.secondaryText,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
             }
         },
