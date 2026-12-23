@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import json
 import math
+import multiprocessing
 import os
 import resource
 import signal
@@ -383,6 +384,9 @@ def _enrich_record(record, taxonomy, fetch_sources, classify_remote, fallback_re
     r["sections_json"] = json.dumps(cleaned["sections"], ensure_ascii=False, separators=(",", ":"))
     r["description_hash"] = cleaned["description_hash"]
     r["is_truncated"] = cleaned["is_truncated"]
+    # description_text is the canonical field now. Drop the raw duplicate.
+    r.pop("description", None)
+    del raw_desc
     r["source_name"] = jd_cleaner.derive_source_name(
         r.get("apply_url") or r.get("job_url") or r.get("url") or r.get("source_url"),
         r.get("source_name") or r.get("source"),
@@ -790,6 +794,32 @@ def main(argv=None):
     records = deduplicate_records(records)
     _log(f"Dedup: dropped={before_dedup - len(records)} remaining={len(records)}")
 
+    # Cap the backlog so each run stays within runner memory. Older rows wait
+    # for the next scheduled run. 0 means no cap.
+    try:
+        max_new_jobs = int(os.environ.get("SYNC_MAX_NEW_JOBS", "120000"))
+    except ValueError:
+        max_new_jobs = 120000
+    if max_new_jobs > 0 and len(records) > max_new_jobs:
+        _CURRENT_STAGE = "backlog cap"
+
+        def _recency_key(r):
+            posted = str(r.get("posted_at") or "")
+            fresh = r.get("freshness_days")
+            try:
+                fresh_val = int(fresh) if fresh is not None else 10**9
+            except (TypeError, ValueError):
+                fresh_val = 10**9
+            return (posted, -fresh_val)
+
+        records.sort(key=_recency_key, reverse=True)
+        deferred = len(records) - max_new_jobs
+        del records[max_new_jobs:]
+        _log(
+            f"Backlog cap: SYNC_MAX_NEW_JOBS={max_new_jobs} "
+            f"deferred={deferred} processing={len(records)} newest first"
+        )
+
     _log(f"Post-manifest processing: start rows={len(records)}")
     stage_t0 = time.monotonic()
     _CURRENT_STAGE = "classify"
@@ -838,54 +868,69 @@ def main(argv=None):
             r"worldwide|work from anywhere|anywhere in the world|global remote|"
             r"remote anywhere|location independent"
         )
-        enriched = []
-        for i, r in enumerate(records, 1):
+        for i in range(total_rows):
             _check_stop("pre-parse enrichment")
-            enriched.append(
-                _enrich_record(r, taxonomy, fetch_sources, classify_remote, fallback_re)
+            records[i] = _enrich_record(
+                records[i], taxonomy, fetch_sources, classify_remote, fallback_re
             )
-            if i % PROGRESS_EVERY == 0:
+            if (i + 1) % PROGRESS_EVERY == 0:
                 _log(
-                    f"pre-parse progress: {i}/{total_rows} "
+                    f"pre-parse progress: {i + 1}/{total_rows} "
                     f"elapsed={time.monotonic() - stage_t0:.1f}s"
                 )
-        records = enriched
     else:
-        chunks = [
-            records[i:i + PARALLEL_CHUNK_SIZE]
+        # spawn workers do not inherit the parent's record memory via fork().
+        chunk_ranges = [
+            (i, min(i + PARALLEL_CHUNK_SIZE, total_rows))
             for i in range(0, total_rows, PARALLEL_CHUNK_SIZE)
         ]
-        records = None
-        results = [None] * len(chunks)
         next_idx = 0
         processed = 0
-        executor = ProcessPoolExecutor(max_workers=workers)
+        done = set()
+        future = None
+        executor = ProcessPoolExecutor(
+            max_workers=workers,
+            mp_context=multiprocessing.get_context("spawn"),
+        )
         try:
             pending = {}
-            while next_idx < len(chunks) or pending:
-                while next_idx < len(chunks) and len(pending) < workers * 2:
-                    future = executor.submit(_enrich_chunk, chunks[next_idx])
+            while next_idx < len(chunk_ranges) or pending:
+                while next_idx < len(chunk_ranges) and len(pending) < workers:
+                    start, end = chunk_ranges[next_idx]
+                    chunk = records[start:end]
+                    # Release parent refs to raw dicts while workers run.
+                    records[start:end] = [None] * (end - start)
+                    future = executor.submit(_enrich_chunk, chunk)
+                    del chunk
                     pending[future] = next_idx
+                    future = None
                     next_idx += 1
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
                 for future in done:
                     idx = pending.pop(future)
-                    enriched_chunk = future.result()
-                    results[idx] = enriched_chunk
-                    chunks[idx] = None
-                    processed += len(enriched_chunk)
+                    start, end = chunk_ranges[idx]
+                    result_chunk = future.result()
+                    records[start:end] = result_chunk
+                    processed += len(result_chunk)
+                    del result_chunk
                     _log(
-                        f"pre-parse progress: {processed}/{total_rows} chunks={idx + 1}/{len(chunks)} "
+                        f"pre-parse progress: {processed}/{total_rows} chunks={idx + 1}/{len(chunk_ranges)} "
                         f"elapsed={time.monotonic() - stage_t0:.1f}s rss_mb={_rss_mb():.1f}"
                     )
+                future = None
+                done.clear()
                 _check_stop("pre-parse enrichment")
         except BaseException:
             executor.shutdown(wait=False, cancel_futures=True)
             raise
         else:
             executor.shutdown(wait=True)
-        records = [r for chunk in results for r in chunk]
-        del results, chunks
+        finally:
+            pending.clear()
+            done.clear()
+            future = None
+            executor = None
+            del chunk_ranges, pending, done, future, executor
     _log(
         f"Stage career_taxonomy+jd_cleaner+country/remote_scope: done "
         f"rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s "
