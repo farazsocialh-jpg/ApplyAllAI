@@ -1,0 +1,270 @@
+name: "03a - Fetch & Health Gate"
+
+on:
+  workflow_call:
+    inputs:
+      region:
+        type: string
+        required: false
+        default: 'all'
+      country:
+        type: string
+        required: false
+        default: ''
+      source:
+        type: string
+        required: false
+        default: 'all'
+      career_family:
+        type: string
+        required: false
+        default: 'all'
+      full_refresh:
+        type: string
+        required: false
+        default: 'false'
+      incremental_update:
+        type: string
+        required: false
+        default: 'true'
+      dry_run:
+        type: string
+        required: false
+        default: 'false'
+      allow_partial_non_critical:
+        type: string
+        required: false
+        default: 'true'
+    outputs:
+      health_outcome:
+        description: 'COMPLETE, PARTIAL, or FAILED'
+        value: ${{ jobs.health-gate.outputs.outcome }}
+    secrets:
+      USAJOBS_API_KEY:
+        required: false
+      USAJOBS_USER_AGENT:
+        required: false
+      RELIEFWEB_APPNAME:
+        required: false
+  workflow_dispatch:
+    inputs:
+      region:
+        description: 'Region (all, global_snapshot, americas, europe, mena, apac, africa_remote)'
+        required: false
+        default: 'all'
+      country:
+        description: 'ISO country code (optional)'
+        required: false
+        default: ''
+      source:
+        description: 'Source id or group'
+        required: false
+        default: 'all'
+      career_family:
+        description: 'Career family id'
+        required: false
+        default: 'all'
+      full_refresh:
+        required: false
+        default: 'false'
+      incremental_update:
+        required: false
+        default: 'true'
+      allow_partial_non_critical:
+        required: false
+        default: 'true'
+
+concurrency:
+  group: ingestion-fetch-${{ inputs.region || 'all' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.build.outputs.matrix }}
+    steps:
+      - name: Build dynamic fetch matrix
+        id: build
+        env:
+          INPUT_REGION: ${{ inputs.region || 'all' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, sys
+
+          all_jobs = [
+              {"region": "global_snapshot", "chunk": i, "chunks": 6}
+              for i in range(6)
+          ] + [
+              {"region": r, "chunk": 0, "chunks": 1}
+              for r in ["americas", "europe", "mena", "apac", "africa_remote"]
+          ]
+          req = (os.environ.get("INPUT_REGION") or "all").strip()
+          if req == "all":
+              selected = all_jobs
+          else:
+              selected = [j for j in all_jobs if j["region"] == req]
+              if not selected:
+                  print(f"::error::Unknown region '{req}'. Valid: all, global_snapshot, americas, europe, mena, apac, africa_remote", file=sys.stderr)
+                  sys.exit(1)
+
+          print("matrix=" + json.dumps({"include": selected}))
+          PY
+
+  fetch:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'requirements-fetch.txt'
+      - run: python -m pip install --quiet -r requirements-fetch.txt
+      - name: Fetch jobs
+        env:
+          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+          USAJOBS_USER_AGENT: ${{ secrets.USAJOBS_USER_AGENT }}
+          RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
+          INPUT_COUNTRY: ${{ inputs.country || '' }}
+          INPUT_SOURCE: ${{ inputs.source || 'all' }}
+          INPUT_CAREER_FAMILY: ${{ inputs.career_family || 'all' }}
+          INPUT_FULL_REFRESH: ${{ inputs.full_refresh || 'false' }}
+          INPUT_INCREMENTAL: ${{ inputs.incremental_update || 'true' }}
+          MATRIX_REGION: ${{ matrix.region }}
+          MATRIX_CHUNK: ${{ matrix.chunk }}
+          MATRIX_CHUNKS: ${{ matrix.chunks }}
+        run: |
+          set -euo pipefail
+          OUT="fetched_${MATRIX_REGION}_${MATRIX_CHUNK}.jsonl"
+          MANIFEST="source_manifest_${MATRIX_REGION}_${MATRIX_CHUNK}.json"
+
+          LOOKBACK_ARGS=(--lookback-days 3 --incremental)
+          if [ "${INPUT_FULL_REFRESH}" = "true" ]; then
+            LOOKBACK_ARGS=(--full-refresh)
+          elif [ "${INPUT_INCREMENTAL}" = "false" ]; then
+            LOOKBACK_ARGS=(--lookback-days 3)
+          fi
+
+          COUNTRY_ARGS=()
+          if [ -n "${INPUT_COUNTRY}" ]; then
+            COUNTRY_ARGS+=(--country "${INPUT_COUNTRY}")
+          fi
+
+          python -u scripts/fetch_sources.py \
+            --region "${MATRIX_REGION}" \
+            --chunk "${MATRIX_CHUNK}" \
+            --chunks "${MATRIX_CHUNKS}" \
+            "${LOOKBACK_ARGS[@]}" \
+            "${COUNTRY_ARGS[@]}" \
+            --source "${INPUT_SOURCE}" \
+            --career-family "${INPUT_CAREER_FAMILY}" \
+            --output "$OUT" \
+            --manifest "$MANIFEST"
+      - name: Upload manifests (small, for health-gate)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifests-${{ matrix.region }}-${{ matrix.chunk }}
+          path: source_manifest_${{ matrix.region }}_${{ matrix.chunk }}.json
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Upload fetched JSONL (for parse/publish)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fetched-${{ matrix.region }}-${{ matrix.chunk }}
+          path: fetched_${{ matrix.region }}_${{ matrix.chunk }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 3
+
+  health-gate:
+    needs: fetch
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      outcome: ${{ steps.evaluate.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download manifests only
+        uses: actions/download-artifact@v4
+        with:
+          pattern: manifests-*
+          path: fetched_artifacts/
+          merge-multiple: true
+      - name: Evaluate ingestion health policy
+        id: evaluate
+        env:
+          ALLOW_PARTIAL: ${{ inputs.allow_partial_non_critical || 'true' }}
+        run: |
+          set -euo pipefail
+          MANIFEST_COUNT="$(find fetched_artifacts -maxdepth 1 -name 'source_manifest*.json' | wc -l | tr -d ' ')"
+          if [ "$MANIFEST_COUNT" -eq 0 ]; then
+            echo "::error title=Ingestion health::Zero source manifests downloaded; blocking publish"
+            echo "outcome=FAILED" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          ALLOW_PY="$(echo "$ALLOW_PARTIAL" | tr '[:upper:]' '[:lower:]')"
+          if [ "$ALLOW_PY" != "true" ]; then ALLOW_PY="false"; fi
+          POLICY="{\"critical_sources\":[\"stapply\"],\"fail_on_critical\":true,\"fail_on_empty_global\":true,\"allow_partial_non_critical\":${ALLOW_PY}}"
+
+          SCRIPT_RC=0
+          python scripts/evaluate_ingestion_health.py fetched_artifacts/ \
+            --policy "$POLICY" \
+            --summary health_summary.md \
+            --output health_verdict.json || SCRIPT_RC=$?
+
+          OUTCOME="$(python - <<'PY' "$SCRIPT_RC"
+          import json, pathlib, sys
+          rc = int(sys.argv[1])
+          p = pathlib.Path("health_verdict.json")
+          verdict = json.loads(p.read_text()) if p.exists() else {}
+          reported = str(verdict.get("overall_outcome") or "").upper()
+          if rc != 0:
+              print("FAILED")
+          elif reported in {"COMPLETE", "PARTIAL", "FAILED"}:
+              print(reported)
+          else:
+              print("COMPLETE")
+          PY
+          )"
+
+          echo "outcome=$OUTCOME" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Ingestion health gate"
+            echo "- Outcome: **$OUTCOME** (exit=$SCRIPT_RC, manifests=$MANIFEST_COUNT)"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Run: ${GITHUB_RUN_ID}"
+            echo ""
+            cat health_summary.md 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$OUTCOME" = "FAILED" ]; then
+            echo "::error title=Ingestion health::Critical source failure or empty ingestion; publish blocked"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ingestion-health
+          path: |
+            health_summary.md
+            health_verdict.json
+          if-no-files-found: ignore
+          retention-days: 7

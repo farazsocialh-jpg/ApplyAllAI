@@ -1,0 +1,85 @@
+name: "03c - Warm Parser Cache"
+
+on:
+  schedule:
+    - cron: '0 4 1 * *'
+  push:
+    branches: [main]
+    paths:
+      - 'requirements-fetch.txt'
+      - '.github/workflows/03c-warm-parser-cache.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: warm-parser-cache
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Restore existing model cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+          key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v1
+          restore-keys: |
+            jd-models-${{ runner.os }}-
+
+      - name: Build .venv-parser (Python 3.12 + GLiNER)
+        run: |
+          set -euo pipefail
+          python3.12 -m venv .venv-parser
+          .venv-parser/bin/python -m pip install --no-cache-dir --quiet -r requirements-fetch.txt
+          .venv-parser/bin/python -m pip install --no-cache-dir --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
+          .venv-parser/bin/python -m pip install --no-cache-dir --quiet gliner protobuf sentencepiece
+          .venv-parser/bin/python -c "import torch, gliner, duckdb, pyarrow; print('parser venv OK', torch.__version__)"
+
+      - name: Build .venv-ojd (Python 3.11 + ojd-daps-skills + en_skillner)
+        run: |
+          set -euo pipefail
+          python3.11 -m venv .venv-ojd
+          .venv-ojd/bin/python -m pip install --no-cache-dir --upgrade pip
+          .venv-ojd/bin/python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch<2.0.0"
+          .venv-ojd/bin/python -m pip install --no-cache-dir click "ojd-daps-skills==3.0.0"
+          .venv-ojd/bin/python -c "from ojd_daps_skills.extract_skills.extract_skills_utils import ExtractConfig; ExtractConfig.create()"
+          curl -sL -o /tmp/en_skillner.whl https://huggingface.co/nestauk/en_skillner/resolve/main/en_skillner-any-py3-none-any.whl
+          cp /tmp/en_skillner.whl /tmp/en_skillner-3.7.1-py3-none-any.whl
+          .venv-ojd/bin/python -m pip install --no-cache-dir /tmp/en_skillner-3.7.1-py3-none-any.whl
+          OJD_OUT="$(.venv-ojd/bin/python scripts/jd_parser.py --ojd-smoke-test 2>/tmp/ojd_smoke.err || true)"
+          echo "ojd smoke: ${OJD_OUT}"
+          if [ -s /tmp/ojd_smoke.err ]; then cat /tmp/ojd_smoke.err; fi
+
+      - name: Save .venv-parser cache
+        uses: actions/cache/save@v4
+        with:
+          path: .venv-parser
+          key: parser-venv-py312-${{ runner.os }}-torch2lt16-gliner-v1-${{ hashFiles('requirements-fetch.txt') }}
+
+      - name: Save .venv-ojd cache
+        uses: actions/cache/save@v4
+        with:
+          path: .venv-ojd
+          key: ojd-venv-py311-${{ runner.os }}-torch1-ojd3.0.0-skillner3.7.1-v1
+
+      - name: Save model weights cache
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/torch
+          key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v1
