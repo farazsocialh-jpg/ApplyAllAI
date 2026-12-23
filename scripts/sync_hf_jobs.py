@@ -44,7 +44,7 @@ _JD_CACHE_PATH = None
 PROGRESS_EVERY = 5000
 CACHE_SAVE_EVERY = 10000
 PARALLEL_MIN_ROWS = 5000
-PARALLEL_CHUNK_SIZE = 5000
+PARALLEL_CHUNK_SIZE = 1000
 
 
 def _utc_stamp():
@@ -381,7 +381,8 @@ def _enrich_record(record, taxonomy, fetch_sources, classify_remote, fallback_re
     raw_desc = r.get("description_text") or r.get("description") or ""
     cleaned = jd_cleaner.clean_description(raw_desc)
     r["description_text"] = cleaned["text"]
-    r["sections_json"] = json.dumps(cleaned["sections"], ensure_ascii=False, separators=(",", ":"))
+    # sections_json is large; jd_parser rebuilds it from description_text.
+    r.pop("sections_json", None)
     r["description_hash"] = cleaned["description_hash"]
     r["is_truncated"] = cleaned["is_truncated"]
     # description_text is the canonical field now. Drop the raw duplicate.
@@ -848,7 +849,7 @@ def main(argv=None):
     # country/remote_scope run together per chunk in worker processes.
     stage_t0 = time.monotonic()
     _CURRENT_STAGE = "pre-parse enrichment"
-    workers = min(4, os.cpu_count() or 2)
+    workers = min(2, os.cpu_count() or 2)
     total_rows = len(records)
     _log(
         f"Stage career_taxonomy+jd_cleaner+country/remote_scope: start "
