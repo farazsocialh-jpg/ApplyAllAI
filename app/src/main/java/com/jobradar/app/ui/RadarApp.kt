@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
@@ -49,6 +50,8 @@ import com.jobradar.app.Stage
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
 import com.jobradar.app.FeedMode
+import com.jobradar.app.ui.action.ActionHubScreen
+import com.jobradar.app.ui.action.PrepSheet
 import com.jobradar.app.ui.components.StartupLoadingScreen
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.cvlab.EditMasterProfileSheet
@@ -69,7 +72,7 @@ private val reportReasons = listOf(
     "Scam signal", "Expired / removed", "Incorrect employer", "Incorrect details", "Other",
 )
 
-private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, SETTINGS, CV_LAB, WAR_ROOM, INTEL, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK }
+private enum class RadarBackState { RADAR_ROOT, FOCUS_DECK, JOB_DETAIL, SNIPER_REVIEW, PREP_SHEET, SETTINGS, CV_LAB, WAR_ROOM, INTEL, ACTION, INSIDE_TRACK, STAR_DRAWER, DEEP_LINK }
 
 @Composable
 fun RadarApp(vm: RadarViewModel) {
@@ -111,6 +114,7 @@ fun RadarApp(vm: RadarViewModel) {
             state.stage == Stage.ONBOARDING -> RadarBackState.RADAR_ROOT
             starDrawerOpen -> RadarBackState.STAR_DRAWER
             insideTrackOpen -> RadarBackState.INSIDE_TRACK
+            state.actionPrepEntryId != null -> RadarBackState.PREP_SHEET
             state.showSettings -> RadarBackState.SETTINGS
             state.sniper != null -> RadarBackState.SNIPER_REVIEW
             state.deepLinkJobId != null && state.deepLinkJobId == state.openJobId -> RadarBackState.DEEP_LINK
@@ -118,6 +122,7 @@ fun RadarApp(vm: RadarViewModel) {
             state.tab == RadarTab.CV_LAB -> RadarBackState.CV_LAB
             state.tab == RadarTab.WAR_ROOM -> RadarBackState.WAR_ROOM
             state.tab == RadarTab.INTEL -> RadarBackState.INTEL
+            state.tab == RadarTab.ACTION -> RadarBackState.ACTION
             state.mode == FeedMode.FOCUS_DECK -> RadarBackState.FOCUS_DECK
             else -> RadarBackState.RADAR_ROOT
         }
@@ -125,12 +130,13 @@ fun RadarApp(vm: RadarViewModel) {
         fun handlePredictiveBack() {
             when (backState) {
                 RadarBackState.SNIPER_REVIEW -> { vm.saveDraft(); vm.closeSniper() } // auto-save + pinned banner
+                RadarBackState.PREP_SHEET -> vm.closeActionPrep()
                 RadarBackState.INSIDE_TRACK -> insideTrackOpen = false
                 RadarBackState.STAR_DRAWER -> starDrawerOpen = false
                 RadarBackState.SETTINGS -> vm.closeSettings()
                 RadarBackState.JOB_DETAIL -> vm.closeJob()
                 RadarBackState.FOCUS_DECK -> vm.setMode(FeedMode.COMPACT_LIST)
-                RadarBackState.CV_LAB, RadarBackState.WAR_ROOM, RadarBackState.INTEL -> vm.openTab(RadarTab.RADAR)
+                RadarBackState.CV_LAB, RadarBackState.WAR_ROOM, RadarBackState.INTEL, RadarBackState.ACTION -> vm.openTab(RadarTab.RADAR)
                 RadarBackState.DEEP_LINK -> vm.closeJob()
                 RadarBackState.RADAR_ROOT -> {
                     val now = System.currentTimeMillis()
@@ -192,6 +198,7 @@ fun RadarApp(vm: RadarViewModel) {
                                         RadarTab.CV_LAB -> CvLabScreen(state, vm)
                                         RadarTab.WAR_ROOM -> com.jobradar.app.ui.warroom.WarRoomScreen(state, vm)
                                         RadarTab.INTEL -> com.jobradar.app.ui.intel.IntelScreen(state, vm)
+                                        RadarTab.ACTION -> ActionHubScreen(state, vm)
                                     }
                                 }
                                 RadarTabBar(state, vm)
@@ -205,6 +212,11 @@ fun RadarApp(vm: RadarViewModel) {
                             if (sniper != null && sniper.jobId == open.listing.id) {
                                 SniperReviewSheet(sniper, state, vm)
                             }
+                        }
+
+                        val prepEntryId = state.actionPrepEntryId
+                        if (prepEntryId != null && state.stage == Stage.RADAR) {
+                            PrepSheet(entryId = prepEntryId, state = state, vm = vm)
                         }
 
                         if (state.showSettings) {
@@ -332,6 +344,12 @@ private fun RadarTabBar(state: RadarUiState, vm: RadarViewModel) {
                     }
                 }
             },
+        )
+        NavigationBarItem(
+            selected = state.tab == RadarTab.ACTION,
+            onClick = { vm.openTab(RadarTab.ACTION) },
+            icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+            label = { Text("Action") },
         )
         NavigationBarItem(
             selected = state.tab == RadarTab.WAR_ROOM,

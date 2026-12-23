@@ -89,9 +89,19 @@ class MainActivity : ComponentActivity() {
      * `applyallai://job/{id}`, `https://applyall.ai/job/{id}` and the equivalent
      * notification payload open the Job Deep Dive with a synthesized Radar parent
      * so predictive back returns to the feed rather than exiting.
+     *
+     * `applyallai://prep/{entryId}` opens the Action Hub Prep Sheet for one
+     * pipeline entry (daily follow-up reminder).
      */
     private fun handleDeepLink(intent: Intent?) {
         val uri = intent?.data ?: return
+        if (uri.scheme == "applyallai" && uri.host == "prep") {
+            val entryId = uri.pathSegments.firstOrNull().orEmpty()
+            if (::radarViewModel.isInitialized && entryId.isNotBlank()) {
+                radarViewModel.openActionPrep(entryId)
+            }
+            return
+        }
         val segments = uri.pathSegments.orEmpty()
         val jobId = when {
             segments.size >= 2 && segments[segments.size - 2] == "job" -> segments.last()

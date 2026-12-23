@@ -214,8 +214,12 @@ interface ListingCacheDao {
         HiringContactEntity::class,
         InboxSignalEntity::class,
         ListingCacheEntity::class,
+        PipelineEntryEntity::class,
+        PipelineChecklistEntity::class,
+        ClientLeadEntity::class,
+        ResumeDraftEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class RadarDatabase : RoomDatabase() {
@@ -234,6 +238,10 @@ abstract class RadarDatabase : RoomDatabase() {
     abstract fun hiringContactDao(): HiringContactDao
     abstract fun inboxSignalDao(): InboxSignalDao
     abstract fun listingCacheDao(): ListingCacheDao
+    abstract fun pipelineEntryDao(): PipelineEntryDao
+    abstract fun pipelineChecklistDao(): PipelineChecklistDao
+    abstract fun clientLeadDao(): ClientLeadDao
+    abstract fun resumeDraftDao(): ResumeDraftDao
 
     companion object {
         /** v1 shipped only the outbox; v2 added the profile/copy/snapshot tables. */
@@ -494,6 +502,77 @@ abstract class RadarDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v10 adds the Action Hub tables. Additive only: four new tables and
+         * their indexes. Existing rows are not touched.
+         */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS pipeline_entries (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "listingId TEXT, " +
+                        "title TEXT NOT NULL, " +
+                        "company TEXT NOT NULL, " +
+                        "sourceUrl TEXT NOT NULL, " +
+                        "stage TEXT NOT NULL, " +
+                        "appliedAt INTEGER, " +
+                        "lastContactAt INTEGER, " +
+                        "nextFollowUpAt INTEGER, " +
+                        "matchScoreSnapshot INTEGER, " +
+                        "notes TEXT NOT NULL, " +
+                        "outreachDraft TEXT NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS pipeline_checklist (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "entryId TEXT NOT NULL, " +
+                        "label TEXT NOT NULL, " +
+                        "isDone INTEGER NOT NULL, " +
+                        "sortOrder INTEGER NOT NULL, " +
+                        "FOREIGN KEY(entryId) REFERENCES pipeline_entries(id) ON DELETE CASCADE)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pipeline_checklist_entryId " +
+                        "ON pipeline_checklist(entryId)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS client_leads (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "externalHash TEXT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "platform TEXT NOT NULL, " +
+                        "url TEXT NOT NULL, " +
+                        "budgetText TEXT, " +
+                        "descriptionText TEXT NOT NULL, " +
+                        "postedAt INTEGER, " +
+                        "riskScore INTEGER NOT NULL, " +
+                        "riskLevel TEXT NOT NULL, " +
+                        "riskFlagsJson TEXT NOT NULL, " +
+                        "matchScore INTEGER, " +
+                        "matchStatus TEXT NOT NULL, " +
+                        "isSaved INTEGER NOT NULL, " +
+                        "isDismissed INTEGER NOT NULL)"
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_client_leads_externalHash " +
+                        "ON client_leads(externalHash)"
+                )
+                database.execSQL(
+                    "CREATE TABLE IF NOT EXISTS resume_drafts (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "listingId TEXT, " +
+                        "baseResumeId TEXT NOT NULL, " +
+                        "editedText TEXT NOT NULL, " +
+                        "baselineScore INTEGER, " +
+                        "currentScore INTEGER, " +
+                        "appliedFixIdsJson TEXT NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL)"
+                )
+            }
+        }
+
         fun build(context: Context): RadarDatabase {
             val app = context.applicationContext
             System.loadLibrary("sqlcipher")
@@ -503,7 +582,7 @@ abstract class RadarDatabase : RoomDatabase() {
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
                     MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
-                    MIGRATION_8_9,
+                    MIGRATION_8_9, MIGRATION_9_10,
                 )
             if (encryptionReady) {
                 builder.openHelperFactory(

@@ -769,6 +769,10 @@ class ProfileStore(private val db: RadarDatabase) {
     private val offers = db.offerDao()
     private val hiringContacts = db.hiringContactDao()
     private val inboxSignals = db.inboxSignalDao()
+    private val pipelineEntries = db.pipelineEntryDao()
+    private val pipelineChecklist = db.pipelineChecklistDao()
+    private val clientLeads = db.clientLeadDao()
+    private val resumeDrafts = db.resumeDraftDao()
 
     suspend fun restore(): RestoredState? {
         val storedMeta = meta.get() ?: return null
@@ -858,6 +862,10 @@ class ProfileStore(private val db: RadarDatabase) {
         offers.clear()
         hiringContacts.clear()
         inboxSignals.clear()
+        pipelineChecklist.clear()
+        pipelineEntries.clear()
+        clientLeads.clear()
+        resumeDrafts.clear()
         runCatching { db.listingCacheDao().clear() }
     }
 
@@ -926,6 +934,61 @@ class ProfileStore(private val db: RadarDatabase) {
     suspend fun saveInboxSignal(signal: InboxSignalEntity) = inboxSignals.insert(signal)
 
     suspend fun inboxSignalById(signalId: String): InboxSignalEntity? = inboxSignals.byId(signalId)
+
+    // ---- Action Hub helpers
+
+    suspend fun allPipelineEntries(): List<PipelineEntryEntity> = pipelineEntries.all()
+
+    suspend fun pipelineEntryById(id: String): PipelineEntryEntity? = pipelineEntries.byId(id)
+
+    suspend fun pipelineEntriesByStage(stage: String): List<PipelineEntryEntity> =
+        pipelineEntries.byStage(stage)
+
+    suspend fun savePipelineEntry(entry: PipelineEntryEntity) = pipelineEntries.insert(entry)
+
+    suspend fun deletePipelineEntry(id: String) = pipelineEntries.delete(id)
+
+    suspend fun duePipelineEntries(endOfToday: Long): List<PipelineEntryEntity> =
+        pipelineEntries.dueForReminder(endOfToday)
+
+    suspend fun checklist(entryId: String): List<PipelineChecklistEntity> =
+        pipelineChecklist.byEntry(entryId)
+
+    suspend fun saveChecklistItem(item: PipelineChecklistEntity) = pipelineChecklist.insert(item)
+
+    suspend fun setChecklistDone(id: String, isDone: Boolean) = pipelineChecklist.setDone(id, isDone)
+
+    suspend fun deleteChecklistItem(id: String) = pipelineChecklist.delete(id)
+
+    suspend fun deleteChecklistForEntry(entryId: String) = pipelineChecklist.deleteByEntry(entryId)
+
+    suspend fun allClientLeads(): List<ClientLeadEntity> = clientLeads.all()
+
+    suspend fun clientLeadById(id: String): ClientLeadEntity? = clientLeads.byId(id)
+
+    suspend fun clientLeadByHash(externalHash: String): ClientLeadEntity? =
+        clientLeads.byExternalHash(externalHash)
+
+    suspend fun insertClientLeads(leads: List<ClientLeadEntity>) = clientLeads.insertAll(leads)
+
+    suspend fun setClientLeadSaved(id: String, isSaved: Boolean) =
+        clientLeads.setSaved(id, isSaved)
+
+    suspend fun setClientLeadDismissed(id: String, isDismissed: Boolean) =
+        clientLeads.setDismissed(id, isDismissed)
+
+    suspend fun deleteClientLead(id: String) = clientLeads.delete(id)
+
+    suspend fun allResumeDrafts(): List<ResumeDraftEntity> = resumeDrafts.all()
+
+    suspend fun resumeDraftById(id: String): ResumeDraftEntity? = resumeDrafts.byId(id)
+
+    suspend fun latestResumeDraftForListing(listingId: String): ResumeDraftEntity? =
+        resumeDrafts.latestForListing(listingId)
+
+    suspend fun saveResumeDraft(draft: ResumeDraftEntity) = resumeDrafts.insert(draft)
+
+    suspend fun deleteResumeDraft(id: String) = resumeDrafts.delete(id)
 
     private fun encodeRow(
         versionId: String,
