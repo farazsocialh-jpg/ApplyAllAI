@@ -1261,7 +1261,13 @@ def parse_record(
     )
     if cache is not None:
         actual_key = cache_key(desc_hash, parser, parsed.get("parser_engines_run") or [])
-        cache[actual_key] = {k: v for k, v in parsed.items() if k not in {"source_name", "freshness_days"}}
+        cache[actual_key] = {
+            k: v for k, v in parsed.items()
+            if k not in {
+                "source_name", "freshness_days", "sections",
+                "requirements_required", "requirements_preferred",
+            }
+        }
     return parsed
 
 
@@ -1298,16 +1304,123 @@ def _json_payload(
     return out
 
 
-def load_cache(path: str | Path | None) -> dict[str, dict[str, Any]]:
+CACHE_DROP_KEYS = ("sections", "requirements_required", "requirements_preferred")
+
+
+def _compact_cache_entry(entry: Any) -> Any:
+    if not isinstance(entry, dict):
+        return entry
+    for key in CACHE_DROP_KEYS:
+        entry.pop(key, None)
+    return entry
+
+
+def _iter_json_object_items(path: Path, chunk_chars: int = 1 << 20):
+    """Yield (key, value) pairs from a top-level JSON object without loading it all."""
+    decoder = json.JSONDecoder()
+    with path.open("r", encoding="utf-8") as fh:
+        buf = ""
+        pos = 0
+        eof = False
+
+        def ensure(min_chars: int = 1) -> None:
+            nonlocal buf, pos, eof
+            while len(buf) - pos < min_chars and not eof:
+                if pos > chunk_chars:
+                    buf = buf[pos:]
+                    pos = 0
+                chunk = fh.read(chunk_chars)
+                if chunk:
+                    buf += chunk
+                else:
+                    eof = True
+
+        def skip_ws() -> None:
+            nonlocal pos
+            while True:
+                ensure(1)
+                while pos < len(buf) and buf[pos] in " \t\r\n":
+                    pos += 1
+                if pos < len(buf) or eof:
+                    return
+
+        def decode_next() -> Any:
+            nonlocal buf, pos, eof
+            while True:
+                ensure(1)
+                try:
+                    obj, end = decoder.raw_decode(buf, pos)
+                    pos = end
+                    return obj
+                except json.JSONDecodeError:
+                    if eof:
+                        raise
+                    buf = buf[pos:]
+                    pos = 0
+                    chunk = fh.read(chunk_chars)
+                    if chunk:
+                        buf += chunk
+                    else:
+                        eof = True
+
+        skip_ws()
+        ensure(1)
+        if pos >= len(buf):
+            return
+        if buf[pos] != "{":
+            raise ValueError("cache file is not a JSON object")
+        pos += 1
+        while True:
+            skip_ws()
+            ensure(1)
+            if pos >= len(buf):
+                return
+            ch = buf[pos]
+            if ch == "}":
+                return
+            if ch == ",":
+                pos += 1
+                continue
+            key = decode_next()
+            if not isinstance(key, str):
+                raise ValueError("cache key is not a string")
+            skip_ws()
+            ensure(1)
+            if pos >= len(buf) or buf[pos] != ":":
+                raise ValueError("cache entry has no value")
+            pos += 1
+            skip_ws()
+            value = decode_next()
+            yield key, value
+
+
+def load_cache(
+    path: str | Path | None,
+    *,
+    compact: bool = False,
+    log=None,
+) -> dict[str, dict[str, Any]]:
     if not path:
         return {}
     p = Path(path)
     if not p.exists():
         return {}
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
+        if not compact:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        cache: dict[str, dict[str, Any]] = {}
+        count = 0
+        for key, entry in _iter_json_object_items(p):
+            if isinstance(entry, dict):
+                cache[key] = _compact_cache_entry(entry)
+                count += 1
+            if log is not None and count and count % 20000 == 0:
+                log(f"JD cache loading: entries={count}")
+        return cache
+    except Exception as exc:
+        if log is not None:
+            log(f"JD cache load failed: {exc}")
         return {}
 
 
@@ -1316,7 +1429,23 @@ def save_cache(path: str | Path | None, cache: dict[str, dict[str, Any]]) -> Non
         return
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write("{")
+        first = True
+        for key, entry in cache.items():
+            if isinstance(entry, dict):
+                entry = {
+                    k: v for k, v in entry.items() if k not in CACHE_DROP_KEYS
+                }
+            if not first:
+                fh.write(",")
+            first = False
+            fh.write(json.dumps(key, ensure_ascii=False))
+            fh.write(":")
+            fh.write(json.dumps(entry, ensure_ascii=False, default=str, separators=(",", ":")))
+        fh.write("}")
+    tmp.replace(p)
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper

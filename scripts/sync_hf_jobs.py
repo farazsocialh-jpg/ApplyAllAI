@@ -73,7 +73,7 @@ def _save_cache_for_sigterm():
     try:
         cache = _ACTIVE_JD_CACHE
         if cache is None:
-            cache = jd_parser.load_cache(_JD_CACHE_PATH)
+            cache = jd_parser.load_cache(_JD_CACHE_PATH, compact=True)
         jd_parser.save_cache(_JD_CACHE_PATH, cache)
         _log(f"SIGTERM: saved JD cache to {_JD_CACHE_PATH or 'memory-only (no path)'}")
     except Exception as exc:
@@ -940,7 +940,14 @@ def main(argv=None):
 
     # 3-engine JD parsing with a description-hash cache. Runs only on the
     # requirements and preferred sections; writes clean structured fields.
-    jd_cache = jd_parser.load_cache(args.jd_cache)
+    gc.collect()
+    _log(f"Stage jd_parser: cache load start rss_mb={_rss_mb():.1f}")
+    cache_t0 = time.monotonic()
+    jd_cache = jd_parser.load_cache(args.jd_cache, compact=True, log=_log)
+    _log(
+        f"Stage jd_parser: cache load done entries={len(jd_cache)} "
+        f"elapsed={time.monotonic() - cache_t0:.1f}s rss_mb={_rss_mb():.1f}"
+    )
     _ACTIVE_JD_CACHE = jd_cache
     parsed_count = 0
     parse_t0 = time.monotonic()
@@ -972,6 +979,8 @@ def main(argv=None):
                     parsed = jd_parser.parse_record(
                         r, parser=jd_engine, cache=jd_cache, now=today,
                     )
+                    for _heavy in ("sections", "requirements_required", "requirements_preferred"):
+                        parsed.pop(_heavy, None)
                     r.update(parsed)
                     parsed_count += 1
                 except Exception as exc:
