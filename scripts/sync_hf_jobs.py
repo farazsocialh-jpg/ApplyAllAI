@@ -2,16 +2,21 @@
 """Sync active job records into a partitioned Hugging Face dataset."""
 
 import argparse
+import gc
 import gzip
+import hashlib
 import json
 import math
 import os
+import resource
 import signal
 import sys
 import tempfile
 import time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import duckdb
 from bs4 import BeautifulSoup
@@ -31,8 +36,14 @@ except Exception:  # pragma: no cover
 REPO_ID = "Ferax12/applyallai-jobs"
 
 _STOP_REQUESTED = False
+_HANDLING_SIGTERM = False
+_CURRENT_STAGE = "startup"
+_ACTIVE_JD_CACHE = None
+_JD_CACHE_PATH = None
 PROGRESS_EVERY = 5000
 CACHE_SAVE_EVERY = 10000
+PARALLEL_MIN_ROWS = 5000
+PARALLEL_CHUNK_SIZE = 5000
 
 
 def _utc_stamp():
@@ -43,16 +54,40 @@ def _log(message):
     print(f"[{_utc_stamp()}] {message}", flush=True)
 
 
+def _rss_mb():
+    try:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024.0
+    except Exception:
+        return -1.0
+
+
 def _check_stop(stage):
     if _STOP_REQUESTED:
         _log(f"SIGTERM: stopped during {stage}; exiting cleanly")
         raise SystemExit(0)
 
 
+def _save_cache_for_sigterm():
+    try:
+        cache = _ACTIVE_JD_CACHE
+        if cache is None:
+            cache = jd_parser.load_cache(_JD_CACHE_PATH)
+        jd_parser.save_cache(_JD_CACHE_PATH, cache)
+        _log(f"SIGTERM: saved JD cache to {_JD_CACHE_PATH or 'memory-only (no path)'}")
+    except Exception as exc:
+        _log(f"SIGTERM: failed to save JD cache: {exc}")
+
+
 def _handle_sigterm(signum, frame):
-    global _STOP_REQUESTED
+    global _STOP_REQUESTED, _HANDLING_SIGTERM
+    if _HANDLING_SIGTERM:
+        os._exit(0)
+    _HANDLING_SIGTERM = True
     _STOP_REQUESTED = True
-    _log(f"SIGTERM received (signal {signum}); finishing current record and saving cache")
+    _log(f"Received SIGTERM during {_CURRENT_STAGE}")
+    _save_cache_for_sigterm()
+    raise SystemExit(0)
 
 BASE_INDEX_COLS = [
     "job_id", "title", "company", "country", "category", "location",
@@ -276,6 +311,138 @@ def sanitize_salary_bounds(salary_min, salary_max, currency=None):
     if low is not None and high is not None and low > high:
         low, high = high, low
     return low, high
+
+
+def _normalize_url(value):
+    text = str(value or "").strip().lower()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parts = urlsplit(text)
+        host = (parts.hostname or "").removeprefix("www.")
+        path = parts.path.rstrip("/")
+        return urlunsplit(("https", host, path, parts.query, ""))
+    except Exception:
+        return text.rstrip("/")
+
+
+def _dedup_key(record):
+    jid = str(record.get("job_id") or "").strip()
+    if jid:
+        return "id:" + jid
+    url = _normalize_url(
+        record.get("apply_url") or record.get("job_url")
+        or record.get("url") or record.get("source_url")
+    )
+    if url:
+        return "url:" + url
+    content_hash = str(record.get("content_hash") or "").strip()
+    if content_hash:
+        return "hash:" + content_hash
+    return None
+
+
+def _record_richness(record):
+    desc = str(record.get("description_text") or record.get("description") or "")
+    url = str(
+        record.get("apply_url") or record.get("job_url")
+        or record.get("url") or record.get("source_url") or ""
+    )
+    return (len(desc), 1 if url else 0)
+
+
+def deduplicate_records(records):
+    """Keep one record per job_id, normalized URL, or content hash."""
+    deduped = []
+    seen = {}
+    for record in records:
+        key = _dedup_key(record)
+        if key is None:
+            deduped.append(record)
+            continue
+        idx = seen.get(key)
+        if idx is None:
+            seen[key] = len(deduped)
+            deduped.append(record)
+        elif _record_richness(record) > _record_richness(deduped[idx]):
+            deduped[idx] = record
+    return deduped
+
+
+def _enrich_record(record, taxonomy, fetch_sources, classify_remote, fallback_re):
+    r = dict(record)
+    import career_taxonomy
+
+    career_taxonomy.classify_record(r, taxonomy)
+
+    raw_desc = r.get("description_text") or r.get("description") or ""
+    cleaned = jd_cleaner.clean_description(raw_desc)
+    r["description_text"] = cleaned["text"]
+    r["sections_json"] = json.dumps(cleaned["sections"], ensure_ascii=False, separators=(",", ":"))
+    r["description_hash"] = cleaned["description_hash"]
+    r["is_truncated"] = cleaned["is_truncated"]
+    r["source_name"] = jd_cleaner.derive_source_name(
+        r.get("apply_url") or r.get("job_url") or r.get("url") or r.get("source_url"),
+        r.get("source_name") or r.get("source"),
+    )
+
+    if not r.get("job_id"):
+        base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
+        r["job_id"] = hashlib.md5(base.encode()).hexdigest()
+    original_country = r.get("country")
+    if not original_country and fetch_sources is not None:
+        try:
+            inferred = fetch_sources.infer_country_from_location(r.get("location"))
+        except Exception:
+            inferred = None
+        if inferred:
+            r["country"] = inferred
+
+    worldwide = False
+    remote_scope = "UNCLEAR"
+    try:
+        elig = classify_remote(
+            r.get("description_text") or r.get("description"),
+            r.get("work_mode") or ("remote" if r.get("remote") else None),
+        )
+        worldwide = bool(getattr(elig, "worldwide", False))
+        if elig.arrangement.value in ("fully_remote", "flexible") and worldwide:
+            remote_scope = "WORLDWIDE"
+        elif elig.arrangement.value in ("fully_remote", "flexible"):
+            remote_scope = "COUNTRY" if getattr(elig, "allowed_countries", None) else "UNCLEAR"
+        else:
+            remote_scope = "ONSITE"
+    except Exception:
+        _txt = (r.get("description_text") or r.get("description") or "").lower()
+        worldwide = bool(fallback_re.search(_txt))
+        remote_scope = "WORLDWIDE" if worldwide else "UNCLEAR"
+    r["remote_scope"] = remote_scope
+
+    if not original_country and not r.get("country"):
+        r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
+    return r
+
+
+def _enrich_chunk(chunk):
+    import career_taxonomy
+    import re as _re
+    from remote_eligibility import classify_remote
+    try:
+        import fetch_sources
+    except Exception:
+        fetch_sources = None
+
+    taxonomy = career_taxonomy.load_taxonomy()
+    fallback_re = _re.compile(
+        r"worldwide|work from anywhere|anywhere in the world|global remote|"
+        r"remote anywhere|location independent"
+    )
+    return [
+        _enrich_record(r, taxonomy, fetch_sources, classify_remote, fallback_re)
+        for r in chunk
+    ]
 
 
 def _shard_filename(category: str, page: int) -> str:
@@ -615,22 +782,28 @@ def main(argv=None):
         except Exception:
             pass
 
+    global _CURRENT_STAGE, _ACTIVE_JD_CACHE, _JD_CACHE_PATH
+    _JD_CACHE_PATH = args.jd_cache
+
+    _CURRENT_STAGE = "dedup"
+    before_dedup = len(records)
+    records = deduplicate_records(records)
+    _log(f"Dedup: dropped={before_dedup - len(records)} remaining={len(records)}")
+
     _log(f"Post-manifest processing: start rows={len(records)}")
     stage_t0 = time.monotonic()
+    _CURRENT_STAGE = "classify"
     _log(f"Stage dedup/classify: start rows={len(records)}")
     import classify_jobs
     records = classify_jobs.classify_records(records)
-    _log(f"Stage dedup/classify: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
+    _log(
+        f"Stage dedup/classify: done rows={len(records)} "
+        f"elapsed={time.monotonic() - stage_t0:.1f}s rss_mb={_rss_mb():.1f}"
+    )
     _check_stop("classify")
 
     stage_t0 = time.monotonic()
-    _log(f"Stage career_taxonomy: start rows={len(records)}")
-    import career_taxonomy
-    records = career_taxonomy.classify_records(records)
-    _log(f"Stage career_taxonomy: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
-    _check_stop("career_taxonomy")
-
-    stage_t0 = time.monotonic()
+    _CURRENT_STAGE = "salary sanitize"
     _log(f"Stage salary sanitize: start rows={len(records)}")
     for i, r in enumerate(records, 1):
         _check_stop("salary sanitize")
@@ -641,105 +814,107 @@ def main(argv=None):
         )
     _log(f"Stage salary sanitize: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
 
-    # Pre-parse cleanup: clean HTML/Markdown, deduplicate blocks, split
-    # sections, flag truncation and derive the real source name.
+    # Fused pre-parse pass: career_taxonomy, jd_cleaner and
+    # country/remote_scope run together per chunk in worker processes.
     stage_t0 = time.monotonic()
-    _log(f"Stage jd_cleaner: start rows={len(records)}")
-    for i, r in enumerate(records, 1):
-        _check_stop("jd_cleaner")
-        raw_desc = r.get("description_text") or r.get("description") or ""
-        cleaned = jd_cleaner.clean_description(raw_desc)
-        r["description_text"] = cleaned["text"]
-        r["sections_json"] = json.dumps(cleaned["sections"], ensure_ascii=False, separators=(",", ":"))
-        r["description_hash"] = cleaned["description_hash"]
-        r["is_truncated"] = cleaned["is_truncated"]
-        r["source_name"] = jd_cleaner.derive_source_name(
-            r.get("apply_url") or r.get("job_url") or r.get("url") or r.get("source_url"),
-            r.get("source_name") or r.get("source"),
-        )
-        if i % PROGRESS_EVERY == 0:
-            _log(
-                f"jd_cleaner progress: {i}/{len(records)} "
-                f"elapsed={time.monotonic() - stage_t0:.1f}s"
-            )
-    _log(f"Stage jd_cleaner: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
-
-    # ensure job_id
-    import hashlib
-    stage_t0 = time.monotonic()
-    _log(f"Stage country/remote_scope: start rows={len(records)}")
-    for i, r in enumerate(records, 1):
-        _check_stop("country/remote_scope")
-        if not r.get("job_id"):
-            base = (r.get("apply_url") or "") + "|" + (r.get("title") or "")
-            r["job_id"] = hashlib.md5(base.encode()).hexdigest()
-        original_country = r.get("country")
-        if not original_country:
-            try:
-                import fetch_sources
-                inferred = fetch_sources.infer_country_from_location(r.get("location"))
-            except Exception:
-                inferred = None
-            if inferred:
-                r["country"] = inferred
-
-        # Classify remote_scope for EVERY record, not only rows without a
-        # country, so jobs with a location/country no longer stay UNCLEAR.
-        worldwide = False
-        remote_scope = "UNCLEAR"
+    _CURRENT_STAGE = "pre-parse enrichment"
+    workers = min(4, os.cpu_count() or 2)
+    total_rows = len(records)
+    _log(
+        f"Stage career_taxonomy+jd_cleaner+country/remote_scope: start "
+        f"rows={total_rows} workers={workers if total_rows >= PARALLEL_MIN_ROWS else 1} "
+        f"rss_mb={_rss_mb():.1f}"
+    )
+    if total_rows < PARALLEL_MIN_ROWS or workers <= 1:
+        import career_taxonomy
+        import re as _re
+        from remote_eligibility import classify_remote
         try:
-            from remote_eligibility import classify_remote
-            elig = classify_remote(
-                r.get("description_text") or r.get("description"),
-                r.get("work_mode") or ("remote" if r.get("remote") else None),
-            )
-            worldwide = bool(getattr(elig, "worldwide", False))
-            if elig.arrangement.value in ("fully_remote", "flexible") and worldwide:
-                remote_scope = "WORLDWIDE"
-            elif elig.arrangement.value in ("fully_remote", "flexible"):
-                if getattr(elig, "allowed_countries", None):
-                    remote_scope = "COUNTRY"
-                else:
-                    remote_scope = "UNCLEAR"
-            else:
-                remote_scope = "ONSITE"
+            import fetch_sources
         except Exception:
-            import re as _re
-            _txt = (r.get("description_text") or r.get("description") or "").lower()
-            worldwide = bool(_re.search(r"worldwide|work from anywhere|anywhere in the world|global remote|remote anywhere|location independent", _txt))
-            remote_scope = "WORLDWIDE" if worldwide else "UNCLEAR"
-        r["remote_scope"] = remote_scope
-
-        # Keep the GLOBAL_REMOTE country assignment scoped to rows that still
-        # have no inferred country and are remote + worldwide.
-        if not original_country and not r.get("country"):
-            if r.get("remote") and worldwide:
-                r["country"] = "GLOBAL_REMOTE"
-            else:
-                r["country"] = "GLOBAL_REMOTE" if (r.get("remote") and worldwide) else "UNKNOWN"
-        if i % PROGRESS_EVERY == 0:
-            _log(
-                f"country/remote_scope progress: {i}/{len(records)} "
-                f"elapsed={time.monotonic() - stage_t0:.1f}s"
+            fetch_sources = None
+        taxonomy = career_taxonomy.load_taxonomy()
+        fallback_re = _re.compile(
+            r"worldwide|work from anywhere|anywhere in the world|global remote|"
+            r"remote anywhere|location independent"
+        )
+        enriched = []
+        for i, r in enumerate(records, 1):
+            _check_stop("pre-parse enrichment")
+            enriched.append(
+                _enrich_record(r, taxonomy, fetch_sources, classify_remote, fallback_re)
             )
-    _log(f"Stage country/remote_scope: done rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s")
+            if i % PROGRESS_EVERY == 0:
+                _log(
+                    f"pre-parse progress: {i}/{total_rows} "
+                    f"elapsed={time.monotonic() - stage_t0:.1f}s"
+                )
+        records = enriched
+    else:
+        chunks = [
+            records[i:i + PARALLEL_CHUNK_SIZE]
+            for i in range(0, total_rows, PARALLEL_CHUNK_SIZE)
+        ]
+        records = None
+        results = [None] * len(chunks)
+        next_idx = 0
+        processed = 0
+        executor = ProcessPoolExecutor(max_workers=workers)
+        try:
+            pending = {}
+            while next_idx < len(chunks) or pending:
+                while next_idx < len(chunks) and len(pending) < workers * 2:
+                    future = executor.submit(_enrich_chunk, chunks[next_idx])
+                    pending[future] = next_idx
+                    next_idx += 1
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    idx = pending.pop(future)
+                    enriched_chunk = future.result()
+                    results[idx] = enriched_chunk
+                    chunks[idx] = None
+                    processed += len(enriched_chunk)
+                    _log(
+                        f"pre-parse progress: {processed}/{total_rows} chunks={idx + 1}/{len(chunks)} "
+                        f"elapsed={time.monotonic() - stage_t0:.1f}s rss_mb={_rss_mb():.1f}"
+                    )
+                _check_stop("pre-parse enrichment")
+        except BaseException:
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+        else:
+            executor.shutdown(wait=True)
+        records = [r for chunk in results for r in chunk]
+        del results, chunks
+    _log(
+        f"Stage career_taxonomy+jd_cleaner+country/remote_scope: done "
+        f"rows={len(records)} elapsed={time.monotonic() - stage_t0:.1f}s "
+        f"rss_mb={_rss_mb():.1f}"
+    )
 
     # 3-engine JD parsing with a description-hash cache. Runs only on the
     # requirements and preferred sections; writes clean structured fields.
     jd_cache = jd_parser.load_cache(args.jd_cache)
+    _ACTIVE_JD_CACHE = jd_cache
     parsed_count = 0
     parse_t0 = time.monotonic()
     try:
         if not args.skip_jd_parse:
-            _log("ThreeEngineJDParser init: start")
+            gc.collect()
+            _log(
+                f"Stage jd_parser: init start rss_mb={_rss_mb():.1f} "
+                f"rows={len(records)}"
+            )
+            _CURRENT_STAGE = "jd_parser init"
             init_t0 = time.monotonic()
             jd_engine = jd_parser.ThreeEngineJDParser(
                 use_optional_engines=not args.no_optional_jd_engines,
             )
             _log(
-                f"ThreeEngineJDParser init: done elapsed={time.monotonic() - init_t0:.1f}s "
-                f"engines_run={jd_engine.engines_run}"
+                f"Stage jd_parser: init done elapsed={time.monotonic() - init_t0:.1f}s "
+                f"rss_mb={_rss_mb():.1f} engines_run={jd_engine.engines_run}"
             )
+            _CURRENT_STAGE = "JD parse"
             today = date.today()
             total = len(records)
             _log(f"JD parse: start rows={total}")

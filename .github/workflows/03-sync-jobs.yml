@@ -311,11 +311,16 @@ jobs:
           JD_MAX_NEURAL_JOBS: "250"
         run: |
           set -euo pipefail
+          free -h
           if [ "$DRY_RUN" = "true" ]; then
             python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run --jd-cache jd_cache.json
           else
             python -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --jd-cache jd_cache.json
           fi
+      - name: Memory snapshot on failure or cancel
+        if: failure() || cancelled()
+        run: |
+          free -h
       - name: Save JD description-hash cache
         if: always()
         continue-on-error: true
