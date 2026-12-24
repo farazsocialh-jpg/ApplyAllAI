@@ -21,6 +21,9 @@ import com.jobradar.core.trust.TrustEngine
 
 object RadarRanker {
 
+    /** Report a real scoring tick every this many listings. */
+    private const val SCORE_PROGRESS_BATCH = 50
+
     private const val PREF_EMPLOYMENT = 0.4
     private const val PREF_SALARY = 0.3
     private const val PREF_LOCATION = 0.3
@@ -37,6 +40,8 @@ object RadarRanker {
         strictEligibility: Boolean = false,
         applyDedupe: Boolean = true,
         applyFilters: Boolean = true,
+        onProgress: ((processed: Int, total: Int) -> Unit)? = null,
+        onScoringDone: (() -> Unit)? = null,
     ): List<RankedListing> {
         val query = search.trim().lowercase()
 
@@ -110,7 +115,12 @@ object RadarRanker {
         val profileYears = yearsOfExperience(profile)
         val candidateSeniorityRank = RequirementExtractor.seniorityRank(persona.seniority)
 
-        return urlDeduped.mapNotNull { listing ->
+        val totalListings = urlDeduped.size
+        val scored = urlDeduped.withIndex().mapNotNull { (index, listing) ->
+            val processed = index + 1
+            if (onProgress != null && (processed % SCORE_PROGRESS_BATCH == 0 || processed == totalListings)) {
+                onProgress(processed, totalListings)
+            }
             if (listing.id in duplicateOf) return@mapNotNull null
             if (applyFilters && strictEligibility && listing.eligibility == EligibilityState.UNCLEAR) return@mapNotNull null
             val excluded = persona.exclusions.any { ex ->
@@ -266,7 +276,10 @@ object RadarRanker {
             } else {
                 ranked
             }
-        }.sortedWith(
+        }
+        // Sorting and the caller's atomic commit are the real step 4 work.
+        onScoringDone?.invoke()
+        return scored.sortedWith(
             if (exploreMode) {
                 compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
                     .then(FitRanking.byScore<RankedListing> { it.fit })

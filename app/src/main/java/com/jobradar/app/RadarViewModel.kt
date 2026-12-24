@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -1514,110 +1515,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 onboarding = cur.onboarding.copy(step = 0),
                 startup = StartupGateState(
                     isBootstrapping = true,
-                    progress = StartupProgress.SERVICE_STARTED,
-                    serviceStatus = StartupStepStatus.IN_PROGRESS,
+                    progress = StartupProgress.CACHE_STARTED,
+                    cacheStatus = StartupStepStatus.IN_PROGRESS,
                 ),
                 message = null,
             )
         }
-        bootstrapJob?.cancel()
-        bootstrapJob = viewModelScope.launch {
-            try {
-                // Step 1 — Waking job feed service (SERVICE): hydrate Room cache on IO
-                val cached = withContext(Dispatchers.IO) {
-                    runCatching { store.cachedListings() }.getOrDefault(emptyList())
-                }
-                if (cached.isNotEmpty()) {
-                    update { it.copy(liveListings = cached) }
-                }
-                update {
-                    it.copy(
-                        startup = it.startup
-                            .step(StartupStep.SERVICE, StartupStepStatus.DONE, StartupProgress.SERVICE_DONE)
-                            .step(StartupStep.FILTERS, StartupStepStatus.IN_PROGRESS, StartupProgress.FILTERS_STARTED),
-                    )
-                }
-                // Step 2 — Loading filters & locations (FILTERS)
-                val countries = withContext(Dispatchers.IO) {
-                    runCatching { com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", true) }
-                        .getOrDefault(emptyList())
-                }
-                update {
-                    it.copy(
-                        geoCountries = countries,
-                        geoLoading = false,
-                        startup = it.startup
-                            .step(StartupStep.FILTERS, StartupStepStatus.DONE, StartupProgress.FILTERS_DONE)
-                            .step(StartupStep.LISTINGS, StartupStepStatus.IN_PROGRESS, StartupProgress.LISTINGS_STARTED),
-                    )
-                }
-                // Step 3 — Fetching live job listings (LISTINGS): await performLiveFeed
-                withContext(Dispatchers.IO) {
-                    runCatching { performLiveFeed(append = false) }
-                }
-                // Fall back to Room cache if offline/empty
-                update { cur ->
-                    val count = cur.liveListings.size
-                    if (count == 0 && cached.isNotEmpty()) {
-                        cur.copy(
-                            liveListings = cached,
-                            startup = cur.startup
-                                .step(StartupStep.LISTINGS, StartupStepStatus.DONE, StartupProgress.LISTINGS_DONE)
-                                .copy(loadedCount = cached.size)
-                                .step(StartupStep.MATCHING, StartupStepStatus.IN_PROGRESS, StartupProgress.MATCHING_STARTED),
-                        )
-                    } else {
-                        cur.copy(
-                            startup = cur.startup
-                                .step(StartupStep.LISTINGS, StartupStepStatus.DONE, StartupProgress.LISTINGS_DONE)
-                                .copy(loadedCount = count)
-                                .step(StartupStep.MATCHING, StartupStepStatus.IN_PROGRESS, StartupProgress.MATCHING_STARTED),
-                        )
-                    }
-                }
-                // Step 4 — Matching & scoring (MATCHING)
-                val ranked = withContext(Dispatchers.Default) { refreshFeed(state) }
-                update { cur ->
-                    cur.copy(
-                        feed = ranked.feed,
-                        focusIndex = ranked.focusIndex,
-                        discoveryInFlight = false,
-                        startup = cur.startup
-                            .step(StartupStep.MATCHING, StartupStepStatus.DONE, StartupProgress.MATCHING_DONE)
-                            .copy(isBootstrapping = false, progress = 1f),
-                    )
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                val fallbackCached = runCatching {
-                    withContext(Dispatchers.IO) { store.cachedListings() }
-                }.getOrDefault(emptyList())
-                update { cur ->
-                    val withCache = if (cur.liveListings.isEmpty() && fallbackCached.isNotEmpty()) {
-                        cur.copy(liveListings = fallbackCached)
-                    } else cur
-                    withCache.copy(
-                        discoveryInFlight = false,
-                        startup = withCache.startup.copy(
-                            isBootstrapping = false,
-                            progress = 1f,
-                            errorMessage = e.message ?: "Could not reach the job search service.",
-                        ),
-                    )
-                }
-                if (fallbackCached.isNotEmpty()) runCatching { refreshFeedAsync() }
-            } finally {
-                update { cur ->
-                    cur.copy(
-                        discoveryInFlight = false,
-                        startup = if (cur.startup.isBootstrapping) {
-                            cur.startup.copy(isBootstrapping = false, progress = 1f)
-                        } else cur.startup,
-                    )
-                }
-            }
-        }
+        bootstrapApp()
     }
 
     /**
@@ -1647,7 +1551,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     // ---------------------------------------------------------------------- feed
 
     override fun refreshFeedPublic(current: RadarUiState): RadarUiState = refreshFeed(current)
-    private fun refreshFeed(current: RadarUiState): RadarUiState {
+    private fun refreshFeed(
+        current: RadarUiState,
+        onProgress: ((processed: Int, total: Int) -> Unit)? = null,
+        onScoringDone: (() -> Unit)? = null,
+    ): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
         val sourceListings = when {
@@ -1667,6 +1575,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 inferCityName(profile.location.ifBlank { current.activePersona.location })
             },
             exploreMode = current.allJobsMode || current.jobBrowseMode == JobBrowseMode.ALL_JOBS,
+            onProgress = onProgress,
+            onScoringDone = onScoringDone,
         )
         return current.copy(feed = feed, focusIndex = 0)
     }
@@ -2768,66 +2678,202 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     private var bootstrapJob: kotlinx.coroutines.Job? = null
 
     /**
-     * Option 2 startup: wake the search service, load the filter and location
-     * lists, then fetch the first listings. The loading screen shows the real
-     * step states and closes only when the gate finishes.
+     * Startup gate: four steps tied strictly to real work, with no timers and
+     * no backend middleman. Step 1 checks the saved Room cache and saved Master
+     * Profile on IO. Step 2 fetches the HF CDN shard on IO. Step 3 scores the
+     * listings with RadarRanker / MatchEngine on Default and reports the real
+     * processed / total tick. Step 4 sorts and commits the ranked feed once.
      */
     fun bootstrapApp() {
         bootstrapJob?.cancel()
+        update { cur ->
+            cur.copy(
+                discoveryInFlight = true,
+                startup = StartupGateState(
+                    isBootstrapping = true,
+                    progress = StartupProgress.CACHE_STARTED,
+                    cacheStatus = StartupStepStatus.IN_PROGRESS,
+                ),
+            )
+        }
         bootstrapJob = viewModelScope.launch {
-            // 1. Instant Room hydration
-            val cached = withContext(Dispatchers.IO) {
-                runCatching { store.cachedListings() }.getOrDefault(emptyList())
-            }
-            // Hydrate the Room cache for offline use only. Keep the startup
-            // gate open so the stale cached rows cannot flash before the fresh
-            // shard and profile matching have resolved.
-            if (cached.isNotEmpty()) {
-                update {
-                    refreshFeed(
-                        it.copy(
-                            liveListings = cached,
-                        ),
+            try {
+                // Step 1 — Checking saved cache (0% → 20%): Room/SQLCipher cached
+                // listings and the saved Master Profile on Dispatchers.IO.
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching { store.cachedListings() }.getOrDefault(emptyList())
+                }
+                if (state.profile == null) {
+                    val savedProfile = withContext(Dispatchers.IO) {
+                        runCatching { store.restore()?.current?.profile }.getOrNull()
+                    }
+                    if (savedProfile != null) {
+                        update { cur -> cur.copy(profile = savedProfile) }
+                    }
+                }
+                update { cur ->
+                    cur.copy(
+                        startup = cur.startup
+                            .step(StartupStep.CACHE, StartupStepStatus.DONE, StartupProgress.CACHE_DONE)
+                            .copy(savedCount = cached.size)
+                            .step(StartupStep.FETCH, StartupStepStatus.IN_PROGRESS, StartupProgress.FETCH_STARTED),
                     )
                 }
-            }
 
-            // 2. Fast HF Edge Shard hydration (<400ms, no Render cold start)
-            val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
-            val roleHint = state.activePersona.targetTitles.joinToString(" ")
-            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
-                preferences = preferences,
-                country = state.selectedCountry.takeIf { it.isNotBlank() },
-                roleText = roleHint,
-                allJobs = allJobs,
-                cacheDir = getApplication<Application>().cacheDir,
-            )) {
-                is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
-                    withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
-                    update {
-                        refreshFeed(
-                            it.copy(
-                                liveListings = shard.listings,
-                                feedFetchedAt = shard.fetchedAtMillis,
-                                startup = it.startup.copy(isBootstrapping = false, progress = 1f),
-                                message = "Loaded ${shard.listings.size} jobs",
+                // Step 2 — Fetching latest jobs (20% → 60%): fetchEdgeShard
+                // downloads and gunzips the HF CDN shard (country or GLOBAL_REMOTE).
+                val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
+                val roleHint = state.activePersona.targetTitles.joinToString(" ")
+                val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                    preferences = preferences,
+                    country = state.selectedCountry.takeIf { it.isNotBlank() },
+                    roleText = roleHint,
+                    allJobs = allJobs,
+                    cacheDir = getApplication<Application>().cacheDir,
+                )
+                val listings: List<Listing>
+                val fetchedAt: Long
+                val offline: Boolean
+                when (shard) {
+                    is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
+                        withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
+                        listings = shard.listings
+                        fetchedAt = shard.fetchedAtMillis
+                        offline = false
+                    }
+                    is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure -> {
+                        listings = cached
+                        fetchedAt = state.feedFetchedAt
+                        offline = true
+                    }
+                    else -> {
+                        listings = if (cached.isNotEmpty()) cached else state.liveListings
+                        fetchedAt = state.feedFetchedAt
+                        offline = true
+                    }
+                }
+                if (offline && listings.isEmpty()) {
+                    val error = (shard as? com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure)?.error
+                        ?: "Could not fetch jobs. Check your connection and retry."
+                    update { cur ->
+                        cur.copy(
+                            discoveryInFlight = false,
+                            startup = cur.startup
+                                .step(StartupStep.FETCH, StartupStepStatus.FAILED, StartupProgress.FETCH_DONE)
+                                .copy(errorMessage = error, fetchedCount = 0),
+                        )
+                    }
+                    return@launch
+                }
+                update { cur ->
+                    val fetchStep = cur.startup
+                        .step(
+                            StartupStep.FETCH,
+                            if (offline) StartupStepStatus.FAILED else StartupStepStatus.DONE,
+                            StartupProgress.FETCH_DONE,
+                        )
+                        .copy(
+                            fetchedCount = listings.size,
+                            hasOfflineFallback = offline,
+                            errorMessage = if (offline) "Offline — using cache" else cur.startup.errorMessage,
+                            matchProcessed = 0,
+                            matchTotal = listings.size,
+                        )
+                        .step(StartupStep.MATCHING, StartupStepStatus.IN_PROGRESS, StartupProgress.MATCHING_STARTED)
+                    cur.copy(
+                        liveListings = listings,
+                        feedFetchedAt = fetchedAt,
+                        jobOffset = listings.size,
+                        hasMoreJobs = false,
+                        startup = fetchStep,
+                    )
+                }
+
+                // Step 3 — Matching roles & skills (60% → 85%): RadarRanker /
+                // MatchEngine score the listings on Dispatchers.Default in batches
+                // of 50 and report the real processed / total tick.
+                val snapshot = state.copy(liveListings = listings, feedFetchedAt = fetchedAt)
+                val onProgress: (Int, Int) -> Unit = { processed, total ->
+                    updateFromWorker { cur ->
+                        cur.copy(
+                            startup = cur.startup.copy(
+                                matchProcessed = processed,
+                                matchTotal = total,
+                                progress = StartupProgress.matching(processed, total),
                             ),
                         )
                     }
                 }
-                else -> {
-                    update { it.copy(startup = it.startup.copy(isBootstrapping = false, progress = 1f)) }
+                val onScoringDone: () -> Unit = {
+                    updateFromWorker { cur ->
+                        cur.copy(
+                            startup = cur.startup
+                                .step(StartupStep.MATCHING, StartupStepStatus.DONE, StartupProgress.MATCHING_DONE)
+                                .step(StartupStep.RANKING, StartupStepStatus.IN_PROGRESS, StartupProgress.RANKING_STARTED),
+                        )
+                    }
                 }
-            }
+                val ranked = withContext(Dispatchers.Default) {
+                    refreshFeed(snapshot, onProgress = onProgress, onScoringDone = onScoringDone)
+                }
 
-            // 3. Local geo suggestions (never blocks UI)
-            launch(Dispatchers.IO) {
-                val countries = com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", true)
-                withContext(Dispatchers.Main) {
-                    update { it.copy(geoCountries = countries, geoLoading = false) }
+                // Step 4 — Ranking your best fits (85% → 100%): the sort finished
+                // inside RadarRanker; commit the ranked feed to RadarUiState once.
+                update { cur ->
+                    cur.copy(
+                        liveListings = listings,
+                        feed = ranked.feed,
+                        focusIndex = ranked.focusIndex,
+                        feedFetchedAt = fetchedAt,
+                        discoveryInFlight = false,
+                        startup = cur.startup
+                            .step(StartupStep.MATCHING, StartupStepStatus.DONE, StartupProgress.MATCHING_DONE)
+                            .step(StartupStep.RANKING, StartupStepStatus.DONE, StartupProgress.RANKING_DONE)
+                            .copy(
+                                isBootstrapping = false,
+                                progress = StartupProgress.RANKING_DONE,
+                                matchCount = ranked.feed.size,
+                                errorMessage = if (offline) "Offline — using cache" else null,
+                            ),
+                    )
                 }
+
+                // Local geo suggestions (never block the gate).
+                launch(Dispatchers.IO) {
+                    runCatching {
+                        com.jobradar.app.data.DiscoveryClient.fetchCountries(preferences, "", true)
+                    }.getOrNull()?.let { countries ->
+                        updateFromWorker { it.copy(geoCountries = countries, geoLoading = false) }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val fallbackCached = runCatching {
+                    withContext(Dispatchers.IO) { store.cachedListings() }
+                }.getOrDefault(emptyList())
+                update { cur ->
+                    val withCache = if (cur.liveListings.isEmpty() && fallbackCached.isNotEmpty()) {
+                        cur.copy(liveListings = fallbackCached)
+                    } else cur
+                    withCache.copy(
+                        discoveryInFlight = false,
+                        startup = withCache.startup.copy(
+                            isBootstrapping = false,
+                            progress = StartupProgress.RANKING_DONE,
+                            errorMessage = e.message ?: "Could not fetch jobs. Check your connection and retry.",
+                        ),
+                    )
+                }
+                if (fallbackCached.isNotEmpty()) runCatching { refreshFeedAsync() }
             }
         }
+    }
+
+    /** Apply a state update from a worker thread on the main thread, in order. */
+    private fun updateFromWorker(transform: (RadarUiState) -> RadarUiState) {
+        if (Looper.myLooper() == Looper.getMainLooper()) update(transform)
+        else viewModelScope.launch(Dispatchers.Main.immediate) { update(transform) }
     }
 
     fun retryBootstrap() = bootstrapApp()

@@ -224,27 +224,38 @@ private fun StartupChecklistCard(
             }
 
             StartupStepRowNew(
-                pending = "Waking job feed service",
-                done = "Search service ready",
-                status = startup.serviceStatus,
-                offlineFallback = startup.hasOfflineFallback,
+                pending = "Checking saved cache",
+                done = "Saved cache checked",
+                status = startup.cacheStatus,
+                trailing = when {
+                    startup.cacheStatus == StartupStepStatus.PENDING -> null
+                    startup.savedCount > 0 -> "${startup.savedCount} saved"
+                    else -> "Fresh start"
+                },
             )
             StartupStepRowNew(
-                pending = "Loading latest jobs",
-                done = "Job listings ready",
-                status = startup.listingsStatus,
+                pending = "Fetching latest jobs",
+                done = "Latest jobs loaded",
+                status = startup.fetchStatus,
                 offlineFallback = startup.hasOfflineFallback,
-                trailing = if (startup.loadedCount > 0) "${startup.loadedCount} jobs" else null,
+                trailing = when {
+                    startup.fetchStatus == StartupStepStatus.FAILED && startup.hasOfflineFallback ->
+                        "Offline — using cache"
+                    startup.fetchedCount > 0 -> "${startup.fetchedCount} jobs"
+                    else -> null
+                },
             )
             StartupStepRowNew(
-                pending = "Matching roles to your CV profile",
-                done = "Profile matches ready",
+                pending = "Matching roles & skills",
+                done = "Roles & skills matched",
                 status = startup.matchingStatus,
+                trailing = if (startup.matchTotal > 0) "${startup.matchProcessed} / ${startup.matchTotal}" else null,
             )
             StartupStepRowNew(
-                pending = "Scoring & ranking your best fits",
+                pending = "Ranking your best fits",
                 done = "Best fits ranked",
-                status = if (startup.matchingStatus == StartupStepStatus.DONE) StartupStepStatus.DONE else StartupStepStatus.PENDING,
+                status = startup.rankingStatus,
+                trailing = startup.matchCount?.let { "$it matches" },
             )
 
             if (startup.errorMessage != null && !startup.hasOfflineFallback) {
@@ -309,7 +320,7 @@ private fun StartupStepRowNew(
             color = if (status == StartupStepStatus.PENDING || offline) extras.muted else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(start = 12.dp).weight(1f),
         )
-        if (trailing != null && status != StartupStepStatus.DONE) {
+        if (trailing != null && status != StartupStepStatus.PENDING) {
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
