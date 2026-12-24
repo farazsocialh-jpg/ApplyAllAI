@@ -42,7 +42,7 @@ _CURRENT_STAGE = "startup"
 _ACTIVE_JD_CACHE = None
 _JD_CACHE_PATH = None
 PROGRESS_EVERY = 5000
-CACHE_SAVE_EVERY = 10000
+CACHE_SAVE_EVERY = 50000
 PARALLEL_MIN_ROWS = 5000
 PARALLEL_CHUNK_SIZE = 1000
 
@@ -1013,6 +1013,16 @@ def main(argv=None):
     finally:
         jd_parser.save_cache(args.jd_cache, jd_cache)
         _log(f"JD cache saved: rows={parsed_count} elapsed={time.monotonic() - parse_t0:.1f}s")
+        # Release the description-hash cache before DuckDB/Parquet work so the
+        # runner gets this memory back and does not OOM during shard building.
+        try:
+            jd_cache.clear()
+        except Exception:
+            pass
+        _ACTIVE_JD_CACHE = None
+        del jd_cache
+        gc.collect()
+        _log(f"JD cache released rss_mb={_rss_mb():.1f}")
     if _STOP_REQUESTED:
         _log("SIGTERM: stopped; saved JD cache and exiting without publishing")
         sys.exit(0)
@@ -1755,6 +1765,7 @@ def main(argv=None):
     # Contains only jobs whose documented geographic eligibility is genuinely
     # worldwide (country == GLOBAL_REMOTE).  Country-restricted remote jobs are
     # deliberately excluded so worldwide mode does not leak them.
+    _log(f"Building GLOBAL_REMOTE shards start rss_mb={_rss_mb():.1f}")
     try:
         sources = country_sources("GLOBAL_REMOTE")
         if sources:
@@ -1804,7 +1815,7 @@ def main(argv=None):
                 params=["GLOBAL_REMOTE"],
                 namespaces=gr_namespaces,
             )
-            print("Built GLOBAL_REMOTE shards", flush=True)
+            _log(f"Built GLOBAL_REMOTE shards rss_mb={_rss_mb():.1f}")
     except Exception as exc:
         print(f"Warning: failed to build GLOBAL_REMOTE shards: {exc}", flush=True)
 
@@ -1923,14 +1934,18 @@ def main(argv=None):
         print("HF_TOKEN not set; skipping edge-shard refresh.", flush=True)
         return
 
+    _log(f"HF upload start rss_mb={_rss_mb():.1f} folder={out_root}")
     api = HfApi(token=token)
+    _log("HF create_repo start")
     api.create_repo(REPO_ID, repo_type="dataset", private=False, exist_ok=True)
+    _log("HF create_repo done")
     api.upload_folder(
         folder_path=str(out_root),
         repo_id=REPO_ID,
         repo_type="dataset",
         commit_message="Sync active jobs",
     )
+    _log(f"HF upload done rss_mb={_rss_mb():.1f}")
     print(f"Uploaded partitioned dataset from {out_root}", flush=True)
 
 

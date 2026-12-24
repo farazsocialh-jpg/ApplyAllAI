@@ -518,29 +518,38 @@ def _ojd_raw_items(items: Iterable[Any]) -> list[str]:
 
 def _ojd_worker_main() -> int:  # pragma: no cover - runs in separate venv
     """Persistent JSONL worker used when ojd lives in its own virtualenv."""
-    extractor = _load_ojd_extractor()
-    if extractor is None:
-        sys.stderr.write("ojd_daps_skills is not installed in this interpreter\n")
-        sys.stderr.flush()
-        return 2
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            payload = json.loads(line)
-            text = str(payload.get("text") or "")
-            raws = _ojd_raw_items(_ojd_extract_items(extractor, text))
-            response = {"spans": [{"raw": raw, "type": "skill"} for raw in raws]}
-        except Exception as exc:
-            global _ojd_error_reported
-            if not _ojd_error_reported:
-                _ojd_error_reported = True
-                print(f"JD parser: ojd_daps worker error: {exc}", file=sys.stderr, flush=True)
-            response = {"spans": [], "error": str(exc)}
-        sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-    return 0
+    # The ojd package writes progress (e.g. "Downloading taxonomy embeddings")
+    # to stdout on import/init. The parent reads pure JSONL from stdout, so
+    # route all incidental output to stderr and keep the real stdout for the
+    # protocol responses only.
+    real_stdout = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        extractor = _load_ojd_extractor()
+        if extractor is None:
+            sys.stderr.write("ojd_daps_skills is not installed in this interpreter\n")
+            sys.stderr.flush()
+            return 2
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+                text = str(payload.get("text") or "")
+                raws = _ojd_raw_items(_ojd_extract_items(extractor, text))
+                response = {"spans": [{"raw": raw, "type": "skill"} for raw in raws]}
+            except Exception as exc:
+                global _ojd_error_reported
+                if not _ojd_error_reported:
+                    _ojd_error_reported = True
+                    print(f"JD parser: ojd_daps worker error: {exc}", file=sys.stderr, flush=True)
+                response = {"spans": [], "error": str(exc)}
+            real_stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+            real_stdout.flush()
+        return 0
+    finally:
+        sys.stdout = real_stdout
 
 
 class OjdDapsEngine(Engine):
