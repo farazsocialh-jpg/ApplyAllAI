@@ -181,17 +181,6 @@ jobs:
           restore-keys: |
             jd-hash-cache-sqlite-${{ runner.os }}-
 
-      # Legacy JSON cache fallback: restore once so load_cache migrates it to SQLite
-      - name: Restore legacy JD JSON cache (migration only)
-        if: ${{ steps.cache-jd-sqlite.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        uses: actions/cache/restore@v4
-        with:
-          path: jd_cache.json
-          key: jd-hash-cache-legacy-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: |
-            jd-hash-cache-${{ runner.os }}-
-
       - name: Download fetch artifacts (current run)
         if: ${{ (inputs.fetch_run_id || '') == '' }}
         uses: actions/download-artifact@v4
