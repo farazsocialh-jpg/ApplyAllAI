@@ -149,4 +149,25 @@ class DiscoveryClientTest {
     fun `city derivation needs a country code`() {
         assertTrue(DiscoveryClient.citiesFromListings(listOf(listing("a", "Doha")), "").isEmpty())
     }
+
+    @Test
+    fun `discovery client decodes native and stringified skill arrays`() {
+        val nativeRow = Json.parseToJsonElement(
+            """{"id":"a","title":"Data Analyst","company":"Acme","job_url":"https://example.invalid/a","location_text":"Berlin","required_skills_json":["excel","sql"],"preferred_skills_json":["tableau"],"domain_tags_json":["finance"]}""",
+        ).jsonObject
+        val nativeListing = DiscoveryClient.parseSearchListing(nativeRow)
+
+        assertEquals(listOf("excel", "sql"), nativeListing?.requiredSkills)
+        assertEquals(listOf("tableau"), nativeListing?.preferredSkills)
+        assertEquals(listOf("finance"), nativeListing?.domainTags)
+
+        val stringifiedRow = Json.parseToJsonElement(
+            """{"id":"b","title":"Data Analyst","company":"Acme","job_url":"https://example.invalid/b","location_text":"Berlin","required_skills_json":"[\"excel\",\"sql\"]","preferred_skills_json":"[\"tableau\"]","domain_tags_json":"[\"finance\"]"}""",
+        ).jsonObject
+        val stringifiedListing = DiscoveryClient.parseSearchListing(stringifiedRow)
+
+        assertEquals(listOf("excel", "sql"), stringifiedListing?.requiredSkills)
+        assertEquals(listOf("tableau"), stringifiedListing?.preferredSkills)
+        assertEquals(listOf("finance"), stringifiedListing?.domainTags)
+    }
 }

@@ -739,9 +739,9 @@ object DiscoveryClient {
             },
             minYearsExp = obj.num("min_years_exp")?.toInt(),
             visaSponsorship = obj.str("visa_sponsorship") ?: "unknown",
-            requiredSkills = (obj["required_skills_json"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content } ?: (obj["required_skills"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
-            preferredSkills = (obj["preferred_skills_json"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
-            domainTags = (obj["domain_tags_json"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty(),
+            requiredSkills = obj.strList("required_skills_json").ifEmpty { obj.strList("required_skills") },
+            preferredSkills = obj.strList("preferred_skills_json"),
+            domainTags = obj.strList("domain_tags_json"),
             freshnessDays = obj.num("freshness_days")?.toInt() ?: 0,
             applyUrl = url,
             trust = TrustDraft(
@@ -862,6 +862,23 @@ object DiscoveryClient {
     private fun JsonObject.num(key: String): Double? {
         val primitive = this[key] as? JsonPrimitive ?: return null
         return primitive.content.toDoubleOrNull()
+    }
+
+    private fun JsonObject.strList(key: String): List<String> = when (val el = this[key]) {
+        is JsonArray -> el.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf(String::isNotBlank) }
+        is JsonPrimitive -> {
+            val raw = el.content.trim()
+            if (raw.startsWith("[")) {
+                runCatching {
+                    (Json.parseToJsonElement(raw) as? JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf(String::isNotBlank) }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        }
+        else -> emptyList()
     }
 
     private fun JsonObject.str(key: String): String? =

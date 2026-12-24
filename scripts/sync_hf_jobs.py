@@ -636,8 +636,35 @@ def write_edge_shard(
     return primary
 
 
+def _is_parsed_current(parse_status, required_skills_json, parser_version=None):
+    """True when a published row is already parsed with the current parser."""
+    status = str(parse_status or "").strip().lower()
+    if status not in ("parsed", "partial"):
+        return False
+    skills = required_skills_json
+    if isinstance(skills, str):
+        raw = skills.strip()
+        if not raw or raw in ("[]", "null", "None"):
+            return False
+        try:
+            skills = json.loads(raw)
+        except Exception:
+            return bool(raw)
+    if not isinstance(skills, list) or not skills:
+        return False
+    current_version = getattr(jd_parser, "PARSER_VERSION", None)
+    if parser_version not in (None, "") and current_version is not None:
+        if str(parser_version).strip() != str(current_version).strip():
+            return False
+    return True
+
+
 def _published_completeness(con, token):
-    """Return {job_id: (has_apply_url, has_description)} from the published dataset."""
+    """Return {job_id: (has_apply_url, has_description, is_parsed_current)}.
+
+    ``is_parsed_current`` is true only when the published row is already parsed
+    (or partially parsed with skills) using the current parser version.
+    """
     from huggingface_hub import snapshot_download
     local = snapshot_download(
         repo_id=REPO_ID, repo_type="dataset", token=token,
@@ -646,12 +673,38 @@ def _published_completeness(con, token):
     root = Path(local)
     idx_glob = str(root / "*" / "*" / "index.parquet")
     desc_glob = str(root / "*" / "*" / "descriptions.parquet")
+    idx_cols = [d[0] for d in con.execute(
+        "SELECT * FROM read_parquet(?, union_by_name=true) LIMIT 0", [idx_glob]
+    ).description]
+    has_parse_status = "parse_status" in idx_cols
+    has_required = "required_skills_json" in idx_cols
+    version_col = None
+    for candidate in idx_cols:
+        normalized = candidate.lower().replace("-", "_")
+        if normalized in ("parser_version", "jd_parser_version", "parser_version_id"):
+            version_col = candidate
+            break
+    parse_status_expr = (
+        "MAX(COALESCE(CAST(parse_status AS VARCHAR), '')) AS parse_status"
+        if has_parse_status else "'' AS parse_status"
+    )
+    required_expr = (
+        "MAX(COALESCE(CAST(required_skills_json AS VARCHAR), '')) AS required_skills_json"
+        if has_required else "'' AS required_skills_json"
+    )
+    version_expr = (
+        "MAX(COALESCE(CAST(" + version_col + " AS VARCHAR), '')) AS parser_version"
+        if version_col else "'' AS parser_version"
+    )
     rows = con.execute(
         """
         WITH idx AS (
             SELECT CAST(job_id AS VARCHAR) AS job_id,
                    MAX(CASE WHEN COALESCE(TRIM(CAST(apply_url AS VARCHAR)), '') <> ''
-                            THEN 1 ELSE 0 END) AS has_url
+                            THEN 1 ELSE 0 END) AS has_url,
+                   """ + parse_status_expr + """,
+                   """ + required_expr + """,
+                   """ + version_expr + """
             FROM read_parquet(?, union_by_name=true) GROUP BY 1
         ),
         descs AS (
@@ -660,12 +713,20 @@ def _published_completeness(con, token):
                             THEN 1 ELSE 0 END) AS has_desc
             FROM read_parquet(?, union_by_name=true) GROUP BY 1
         )
-        SELECT i.job_id, i.has_url, COALESCE(d.has_desc, 0)
+        SELECT i.job_id, i.has_url, COALESCE(d.has_desc, 0),
+               i.parse_status, i.required_skills_json, i.parser_version
         FROM idx i LEFT JOIN descs d USING (job_id)
         """,
         [idx_glob, desc_glob],
     ).fetchall()
-    return {str(jid): (bool(url), bool(desc)) for jid, url, desc in rows}
+    state = {}
+    for jid, url, desc, parse_status, required_skills_json, parser_version in rows:
+        state[str(jid)] = (
+            bool(url),
+            bool(desc),
+            _is_parsed_current(parse_status, required_skills_json, parser_version),
+        )
+    return state
 
 
 def main(argv=None):
@@ -739,16 +800,59 @@ def main(argv=None):
             mcols = [d[0] for d in con_delta.execute(
                 "SELECT * FROM read_parquet(?) LIMIT 0", [manifest_path]
             ).description]
-            # Published completeness state: {job_id: (has_apply_url, has_description)}.
-            if "has_apply_url" in mcols and "has_description" in mcols:
+            version_col = None
+            for candidate in mcols:
+                normalized = candidate.lower().replace("-", "_")
+                if normalized in ("parser_version", "jd_parser_version", "parser_version_id"):
+                    version_col = candidate
+                    break
+            # Published completeness state: {job_id: (has_apply_url, has_description,
+            # is_parsed_current)}. New manifests carry parse fields; old ones fall
+            # back to the published dataset.
+            if (
+                "has_apply_url" in mcols
+                and "has_description" in mcols
+                and ("parse_status" in mcols or "required_skills_json" in mcols)
+            ):
+                select_cols = ["job_id", "has_apply_url", "has_description"]
+                if "parse_status" in mcols:
+                    select_cols.append("parse_status")
+                if "required_skills_json" in mcols:
+                    select_cols.append("required_skills_json")
+                if version_col is not None:
+                    select_cols.append(version_col)
                 state_rows = con_delta.execute(
-                    "SELECT job_id, has_apply_url, has_description FROM read_parquet(?)",
+                    "SELECT " + ", ".join(select_cols) + " FROM read_parquet(?)",
                     [manifest_path],
                 ).fetchall()
-                published_state = {
-                    str(jid): (bool(url), bool(desc))
-                    for jid, url, desc in state_rows
-                }
+                published_state = {}
+                for row in state_rows:
+                    data = dict(zip(select_cols, row))
+                    published_state[str(data["job_id"])] = (
+                        bool(data["has_apply_url"]),
+                        bool(data["has_description"]),
+                        _is_parsed_current(
+                            data.get("parse_status"),
+                            data.get("required_skills_json"),
+                            data.get(version_col) if version_col else None,
+                        ),
+                    )
+            elif "has_apply_url" in mcols and "has_description" in mcols:
+                # Legacy manifest without parse fields: keep completeness only,
+                # but read the published dataset for parse state when possible.
+                try:
+                    published_state = _published_completeness(
+                        con_delta, os.environ.get("HF_TOKEN")
+                    )
+                except Exception:
+                    state_rows = con_delta.execute(
+                        "SELECT job_id, has_apply_url, has_description FROM read_parquet(?)",
+                        [manifest_path],
+                    ).fetchall()
+                    published_state = {
+                        str(jid): (bool(url), bool(desc), False)
+                        for jid, url, desc in state_rows
+                    }
             else:
                 # Legacy manifest: read the published dataset to learn which
                 # rows are missing apply_url / description and backfill them.
@@ -762,14 +866,17 @@ def main(argv=None):
 
             before = len(records)
             kept = []
+            queued_reparse = 0
+            skipped_current = 0
             for r in records:
                 jid = str(r.get("job_id"))
                 if jid not in published_state:
                     kept.append(r)
                     continue
-                has_url, has_desc = published_state[jid]
-                # Already complete: skip.
-                if has_url and has_desc:
+                has_url, has_desc, is_current = published_state[jid]
+                # Already complete and parsed with the current parser: skip.
+                if has_url and has_desc and is_current:
+                    skipped_current += 1
                     continue
                 url = str(
                     r.get("apply_url") or r.get("job_url") or r.get("url")
@@ -778,12 +885,15 @@ def main(argv=None):
                 desc = str(
                     r.get("description_text") or r.get("description") or ""
                 ).strip()
-                # Re-process only when the fetched record can fill a gap.
-                if (not has_url and url) or (not has_desc and desc):
+                # Re-process when the fetched record can fill a gap, or when the
+                # published row is stale/unparsed and needs re-parsing.
+                if (not has_url and url) or (not has_desc and desc) or not is_current:
+                    queued_reparse += 1
                     kept.append(r)
             records = kept
             print(
-                f"Manifest: skipped {before - len(records)} jobs already published with URL and description",
+                f"Manifest: skipped {skipped_current} already-published current rows; "
+                f"queued {queued_reparse} previously published rows for re-parse",
                 flush=True,
             )
             if not records:
@@ -1858,13 +1968,23 @@ def main(argv=None):
             fam_expr = "COALESCE(career_family, 'unknown')" if "career_family" in names else "'unknown'"
             url_expr = "COALESCE(apply_url, '')" if "apply_url" in names else "''"
             desc_path = try_download(f"{cc}/{category}/descriptions.parquet")
+            parse_status_expr = (
+                "COALESCE(NULLIF(CAST(parse_status AS VARCHAR), ''), 'unparsed')"
+                if "parse_status" in names else "'unparsed'"
+            )
+            required_skills_expr = (
+                "COALESCE(NULLIF(CAST(required_skills_json AS VARCHAR), ''), '[]')"
+                if "required_skills_json" in names else "'[]'"
+            )
             if desc_path:
                 rows = con.execute(
                     f"SELECT i.job_id, i.country, i.category, CAST(i.posted_at AS VARCHAR), "
                     f"{src_expr.replace('source_id','i.source_id') if False else src_expr}, "
                     f"{fam_expr.replace('career_family','i.career_family') if False else fam_expr}, "
                     f"COALESCE(TRIM(CAST({url_expr.replace('apply_url','i.apply_url') if False else url_expr} AS VARCHAR)), '') <> '', "
-                    f"COALESCE(d.has_desc, FALSE) "
+                    f"COALESCE(d.has_desc, FALSE), "
+                    f"{parse_status_expr.replace('parse_status', 'i.parse_status') if False else parse_status_expr}, "
+                    f"{required_skills_expr.replace('required_skills_json', 'i.required_skills_json') if False else required_skills_expr} "
                     f"FROM read_parquet(?) i "
                     f"LEFT JOIN (SELECT job_id, MAX(CASE WHEN COALESCE(TRIM(CAST(description_text AS VARCHAR)), '') <> '' THEN 1 ELSE 0 END) AS has_desc FROM read_parquet(?) GROUP BY 1) d "
                     f"ON CAST(i.job_id AS VARCHAR) = CAST(d.job_id AS VARCHAR)",
@@ -1874,7 +1994,8 @@ def main(argv=None):
                 rows = con.execute(
                     f"SELECT job_id, country, category, CAST(posted_at AS VARCHAR), "
                     f"{src_expr}, {fam_expr}, "
-                    f"COALESCE(TRIM(CAST({url_expr} AS VARCHAR)), '') <> '', FALSE "
+                    f"COALESCE(TRIM(CAST({url_expr} AS VARCHAR)), '') <> '', FALSE, "
+                    f"{parse_status_expr}, {required_skills_expr} "
                     f"FROM read_parquet(?)",
                     [index_path],
                 ).fetchall()
@@ -1895,10 +2016,13 @@ def main(argv=None):
         con.execute(
             "CREATE TABLE manifest (job_id VARCHAR, country VARCHAR, category VARCHAR, "
             "posted_at VARCHAR, source_id VARCHAR, career_family VARCHAR, "
-            "has_apply_url BOOLEAN, has_description BOOLEAN)"
+            "has_apply_url BOOLEAN, has_description BOOLEAN, "
+            "parse_status VARCHAR, required_skills_json VARCHAR)"
         )
         if manifest_rows:
-            con.executemany("INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?, ?, ?)", manifest_rows)
+            con.executemany(
+                "INSERT INTO manifest VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", manifest_rows
+            )
         con.execute(
             "COPY (SELECT * FROM manifest) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
             [str(out_root / "_manifest.parquet")],
