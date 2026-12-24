@@ -241,7 +241,7 @@ object SkillTaxonomy {
     private fun groupOf(name: String): String? = canonicalNames[normalize(name)]
 
     /** Canonical name plus known aliases for one skill. */
-    private val aliasGroups: Map<String, List<String>> = buildMap {
+    private val aliasGroups: Map<String, List<String>> = buildMap<String, MutableList<String>> {
         fun add(canonicalName: String, names: Collection<String>) {
             val key = canonical(canonicalName)
             val bucket = getOrPut(key) { mutableListOf() }

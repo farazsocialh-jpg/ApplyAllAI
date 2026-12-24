@@ -17,7 +17,7 @@ class AtsAuditEngineTest {
 
         Experience
         - Delivered 3 pipelines, saving 20% of reporting time.
-        - Improved data quality checks across 12 source tables.
+        - Improved data quality checks across 12 source tables, cutting errors by 30%.
         - Built reports with powerbi and dimensional modeling.
         - Mentored 4 junior analysts.
 

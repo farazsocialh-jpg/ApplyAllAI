@@ -657,6 +657,7 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
     var showPicker by remember { mutableStateOf(false) }
     val recheck = state.atsRecheck
     val audit = recheck?.currentAudit
+    val notice = recheck?.notice
 
     Column(Modifier.fillMaxSize()) {
         Surface(
@@ -707,7 +708,7 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
             Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Scoring...", style = MaterialTheme.typography.bodyMedium, color = p.secondaryText)
             }
-        } else if (recheck.notice != null) {
+        } else if (notice != null) {
             Column(Modifier.fillMaxSize().padding(16.dp)) {
                 val extras = ApplyAllTheme.extras
                 Box(
@@ -717,7 +718,7 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
                         .border(1.dp, extras.warning, RoundedCornerShape(10.dp))
                         .padding(12.dp),
                 ) {
-                    Text(recheck.notice, style = MaterialTheme.typography.bodyMedium, color = extras.warning)
+                    Text(notice, style = MaterialTheme.typography.bodyMedium, color = extras.warning)
                 }
             }
         } else {
