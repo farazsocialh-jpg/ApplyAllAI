@@ -173,10 +173,22 @@ jobs:
 
       # Fixed: restore-only action so it never collides with cache/save below
       - name: Restore JD description-hash cache
+        id: cache-jd-sqlite
+        uses: actions/cache/restore@v4
+        with:
+          path: jd_cache.sqlite3
+          key: jd-hash-cache-sqlite-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            jd-hash-cache-sqlite-${{ runner.os }}-
+
+      # Legacy JSON cache fallback: restore once so load_cache migrates it to SQLite
+      - name: Restore legacy JD JSON cache (migration only)
+        if: ${{ steps.cache-jd-sqlite.outputs.cache-hit != 'true' }}
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: jd_cache.json
-          key: jd-hash-cache-${{ runner.os }}-${{ github.run_id }}
+          key: jd-hash-cache-legacy-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             jd-hash-cache-${{ runner.os }}-
 
@@ -226,20 +238,20 @@ jobs:
           fi
           echo "Using Python: $PY_BIN (skip_ml=$SKIP_ML, JD_MAX_NEURAL_JOBS=$JD_MAX_NEURAL_JOBS, SYNC_MAX_NEW_JOBS=$SYNC_MAX_NEW_JOBS)"
           if [ "$DRY_RUN" = "true" ]; then
-            "$PY_BIN" -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run --jd-cache jd_cache.json
+            "$PY_BIN" -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run --jd-cache jd_cache.sqlite3
           else
-            "$PY_BIN" -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --jd-cache jd_cache.json
+            "$PY_BIN" -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --jd-cache jd_cache.sqlite3
           fi
 
       - name: Memory snapshot on failure or cancel
         if: failure() || cancelled()
         run: free -h
 
-      - name: Check jd_cache.json exists before saving
+      - name: Check jd_cache.sqlite3 exists before saving
         id: check-jd-cache
         if: always()
         run: |
-          if [ -s jd_cache.json ]; then
+          if [ -s jd_cache.sqlite3 ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -250,8 +262,8 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
-          path: jd_cache.json
-          key: jd-hash-cache-${{ runner.os }}-${{ github.run_id }}
+          path: jd_cache.sqlite3
+          key: jd-hash-cache-sqlite-${{ runner.os }}-${{ github.run_id }}
 
       - name: Update source health state
         if: always()

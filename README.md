@@ -96,7 +96,7 @@ python3 -m py_compile scripts/*.py
 
 Votes from two or more engines produce `parse_confidence` 0.85; all three
 produce 1.0. `JD_MAX_NEURAL_JOBS` caps how many jobs run the neural engines
-(default `250` per run). A description-hash cache (`jd_cache.json`) skips
+(default `250` per run). A description-hash cache (`jd_cache.sqlite3`, SQLite) skips
 re-parsing unchanged descriptions.
 
 Partition `index.parquet` files carry these columns: `remote_scope`,

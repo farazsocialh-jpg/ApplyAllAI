@@ -20,8 +20,10 @@ import json
 import os
 import re
 import select
+import sqlite3
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -1403,58 +1405,268 @@ def _iter_json_object_items(path: Path, chunk_chars: int = 1 << 20):
             yield key, value
 
 
+_CACHE_COMMIT_EVERY = 1000
+_CACHE_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS jd_cache ("
+    "key TEXT PRIMARY KEY, "
+    "value TEXT NOT NULL, "
+    "updated_at REAL NOT NULL)"
+)
+
+
+def _glob_escape(text: str) -> str:
+    return text.replace("[", "[[]").replace("*", "[*]").replace("?", "[?]")
+
+
+def _open_cache_conn(path: Path | None) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path) if path else ":memory:", timeout=30.0)
+    conn.execute("PRAGMA journal_mode=TRUNCATE")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA cache_size=-16000")
+    conn.execute(_CACHE_SCHEMA)
+    conn.commit()
+    return conn
+
+
+def _insert_cache_rows(conn: sqlite3.Connection, items, *, compact: bool, log=None) -> int:
+    imported = 0
+    now = time.time()
+    for key, entry in items:
+        if not isinstance(entry, dict):
+            continue
+        if compact:
+            entry = _compact_cache_entry(entry)
+        payload = json.dumps(entry, ensure_ascii=False, default=str, separators=(",", ":"))
+        conn.execute(
+            "INSERT INTO jd_cache(key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (key, payload, now),
+        )
+        imported += 1
+        if log is not None and imported % 20000 == 0:
+            log(f"JD cache importing: entries={imported}")
+    return imported
+
+
+def _looks_like_json_object(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(64).lstrip()
+        return head.startswith(b"{")
+    except Exception:
+        return False
+
+
+def _import_json_cache(src: Path, dest: Path, *, compact: bool, log=None) -> bool:
+    """Import a legacy JSON cache into a SQLite file at dest, then remove src."""
+    tmp = dest.with_name(dest.name + ".migrating")
+    conn = None
+    try:
+        if tmp.exists():
+            tmp.unlink()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        conn = _open_cache_conn(tmp)
+        imported = _insert_cache_rows(
+            conn, _iter_json_object_items(src), compact=compact, log=log
+        )
+        conn.commit()
+        conn.close()
+        conn = None
+        same_file = src.resolve() == dest.resolve()
+        os.replace(tmp, dest)
+        if not same_file:
+            src.unlink()
+        if log is not None:
+            log(f"JD cache migrated: entries={imported} source={src.name}")
+        return True
+    except Exception as exc:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        if log is not None:
+            log(f"JD cache migration failed: {exc}")
+        return False
+
+
+class SQLiteJDCache:
+    """Disk-backed description-hash cache stored in a single SQLite file.
+
+    Only the small SQLite page buffer stays in RAM, so the cache size does not
+    increase the runner RSS. Supports the dict-like calls used by
+    ``parse_record`` (``get``, ``__getitem__``, ``__setitem__``, ``len``).
+    """
+
+    def __init__(self, path: str | Path | None, *, compact: bool = True, log=None):
+        self.path = Path(path) if path else None
+        self.compact = compact
+        self.log = log
+        self._pending = 0
+        self._conn: sqlite3.Connection | None = _open_cache_conn(self.path)
+
+    def _require_conn(self) -> sqlite3.Connection:
+        if self._conn is None:
+            raise RuntimeError("JD cache is closed")
+        return self._conn
+
+    def get(self, key: str, default: Any = None) -> Any:
+        row = self._require_conn().execute(
+            "SELECT value FROM jd_cache WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return default
+        try:
+            return json.loads(row[0])
+        except Exception:
+            return default
+
+    def __getitem__(self, key: str) -> Any:
+        missing = object()
+        value = self.get(key, missing)
+        if value is missing:
+            raise KeyError(key)
+        return value
+
+    def __contains__(self, key: str) -> bool:
+        row = self._require_conn().execute(
+            "SELECT 1 FROM jd_cache WHERE key = ? LIMIT 1", (key,)
+        ).fetchone()
+        return row is not None
+
+    def __len__(self) -> int:
+        return int(
+            self._require_conn().execute("SELECT COUNT(*) FROM jd_cache").fetchone()[0]
+        )
+
+    def __bool__(self) -> bool:
+        return True
+
+    def _prune_phrase_duplicate(self, key: str) -> None:
+        # When a full-engine entry is stored, drop the phrase-only entry for
+        # the same description so the cache does not keep two copies.
+        if "|e" + ENGINE_PHRASE + "|" in key or "|" not in key:
+            return
+        desc_prefix = key.split("|", 1)[0]
+        pattern = f"{_glob_escape(desc_prefix)}|*|e{_glob_escape(ENGINE_PHRASE)}|*"
+        self._require_conn().execute("DELETE FROM jd_cache WHERE key GLOB ?", (pattern,))
+
+    def __setitem__(self, key: str, entry: Any) -> None:
+        conn = self._require_conn()
+        if isinstance(entry, dict):
+            entry = {k: v for k, v in entry.items() if k not in CACHE_DROP_KEYS}
+        payload = json.dumps(entry, ensure_ascii=False, default=str, separators=(",", ":"))
+        conn.execute(
+            "INSERT INTO jd_cache(key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+            (key, payload, time.time()),
+        )
+        self._prune_phrase_duplicate(key)
+        self._pending += 1
+        if self._pending >= _CACHE_COMMIT_EVERY:
+            self.commit()
+
+    def commit(self) -> None:
+        if self._conn is None:
+            return
+        self._conn.commit()
+        self._pending = 0
+
+    def prune_stale(self) -> int:
+        """Delete entries from older parser versions that can never be reused."""
+        cur = self._require_conn().execute(
+            "DELETE FROM jd_cache WHERE key NOT LIKE ?",
+            (f"%|v{PARSER_VERSION}|%",),
+        )
+        deleted = int(cur.rowcount or 0)
+        self.commit()
+        return deleted
+
+    def close(self) -> None:
+        if self._conn is None:
+            return
+        try:
+            self._conn.commit()
+        finally:
+            self._conn.close()
+            self._conn = None
+            self._pending = 0
+
+    # The sync pipeline called cache.clear() only to release RAM. Close the
+    # handle instead of deleting rows, so the cache file stays intact.
+    def clear(self) -> None:
+        self.close()
+
+    def __enter__(self) -> "SQLiteJDCache":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+
 def load_cache(
     path: str | Path | None,
     *,
     compact: bool = False,
     log=None,
-) -> dict[str, dict[str, Any]]:
+) -> SQLiteJDCache:
     if not path:
-        return {}
+        return SQLiteJDCache(None, compact=compact, log=log)
     p = Path(path)
-    if not p.exists():
-        return {}
     try:
-        if not compact:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        cache: dict[str, dict[str, Any]] = {}
-        count = 0
-        for key, entry in _iter_json_object_items(p):
-            if isinstance(entry, dict):
-                cache[key] = _compact_cache_entry(entry)
-                count += 1
-            if log is not None and count and count % 20000 == 0:
-                log(f"JD cache loading: entries={count}")
-        return cache
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if p.exists() and p.is_file() and _looks_like_json_object(p):
+            _import_json_cache(p, p, compact=compact, log=log)
+        sibling = p.with_suffix(".json") if p.suffix.lower() != ".json" else None
+        if (
+            sibling is not None
+            and not p.exists()
+            and sibling.exists()
+            and sibling.is_file()
+            and _looks_like_json_object(sibling)
+        ):
+            _import_json_cache(sibling, p, compact=compact, log=log)
     except Exception as exc:
         if log is not None:
-            log(f"JD cache load failed: {exc}")
-        return {}
+            log(f"JD cache migration check failed: {exc}")
+    try:
+        cache = SQLiteJDCache(p, compact=compact, log=log)
+    except Exception as exc:
+        if log is not None:
+            log(f"JD cache open failed: {exc}; using memory-only cache")
+        return SQLiteJDCache(None, compact=compact, log=log)
+    try:
+        deleted = cache.prune_stale()
+        if log is not None:
+            log(f"JD cache ready: entries={len(cache)} pruned_stale={deleted}")
+    except Exception as exc:
+        if log is not None:
+            log(f"JD cache prune failed: {exc}")
+    return cache
 
 
-def save_cache(path: str | Path | None, cache: dict[str, dict[str, Any]]) -> None:
+def save_cache(path: str | Path | None, cache: Any) -> None:
+    if cache is None:
+        return
+    if isinstance(cache, SQLiteJDCache):
+        cache.commit()
+        return
     if not path:
         return
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + ".tmp")
-    with tmp.open("w", encoding="utf-8") as fh:
-        fh.write("{")
-        first = True
+    target = SQLiteJDCache(p, compact=False)
+    try:
         for key, entry in cache.items():
-            if isinstance(entry, dict):
-                entry = {
-                    k: v for k, v in entry.items() if k not in CACHE_DROP_KEYS
-                }
-            if not first:
-                fh.write(",")
-            first = False
-            fh.write(json.dumps(key, ensure_ascii=False))
-            fh.write(":")
-            fh.write(json.dumps(entry, ensure_ascii=False, default=str, separators=(",", ":")))
-        fh.write("}")
-    tmp.replace(p)
+            target[key] = entry
+        target.commit()
+    finally:
+        target.close()
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
@@ -1489,6 +1701,9 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
         flush=True,
     )
     save_cache(args.cache, cache)
+    close = getattr(cache, "close", None)
+    if close is not None:
+        close()
     return 0
 
 

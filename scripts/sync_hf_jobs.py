@@ -74,7 +74,12 @@ def _save_cache_for_sigterm():
         cache = _ACTIVE_JD_CACHE
         if cache is None:
             cache = jd_parser.load_cache(_JD_CACHE_PATH, compact=True)
-        jd_parser.save_cache(_JD_CACHE_PATH, cache)
+            jd_parser.save_cache(_JD_CACHE_PATH, cache)
+            close = getattr(cache, "close", None)
+            if close is not None:
+                close()
+        else:
+            jd_parser.save_cache(_JD_CACHE_PATH, cache)
         _log(f"SIGTERM: saved JD cache to {_JD_CACHE_PATH or 'memory-only (no path)'}")
     except Exception as exc:
         _log(f"SIGTERM: failed to save JD cache: {exc}")
@@ -679,7 +684,7 @@ def main(argv=None):
     )
     parser.add_argument("--quarantine", default=None, help="Path to write quarantined (dropped) records JSONL")
     parser.add_argument("--health-json", default=None, help="Path to write ingestion health JSON summary")
-    parser.add_argument("--jd-cache", default=None, help="Description-hash cache JSON for the JD parser")
+    parser.add_argument("--jd-cache", default=None, help="Description-hash cache SQLite file for the JD parser")
     parser.add_argument("--skip-jd-parse", action="store_true", help="Skip the 3-engine JD parser (debug only)")
     parser.add_argument("--no-optional-jd-engines", action="store_true", help="Disable optional GLiNER/ojd_daps engines")
     args = parser.parse_args(argv)
@@ -1013,12 +1018,19 @@ def main(argv=None):
     finally:
         jd_parser.save_cache(args.jd_cache, jd_cache)
         _log(f"JD cache saved: rows={parsed_count} elapsed={time.monotonic() - parse_t0:.1f}s")
-        # Release the description-hash cache before DuckDB/Parquet work so the
+        # Close the SQLite cache handle before DuckDB/Parquet work so the
         # runner gets this memory back and does not OOM during shard building.
-        try:
-            jd_cache.clear()
-        except Exception:
-            pass
+        close = getattr(jd_cache, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception:
+                pass
+        else:
+            try:
+                jd_cache.clear()
+            except Exception:
+                pass
         _ACTIVE_JD_CACHE = None
         del jd_cache
         gc.collect()
