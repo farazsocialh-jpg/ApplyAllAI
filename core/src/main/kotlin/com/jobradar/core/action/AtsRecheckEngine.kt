@@ -19,6 +19,8 @@ data class AtsTarget(
     val jobDescription: String = "",
     val parseStatus: String? = "parsed",
     val eligibility: EligibilityState = EligibilityState.UNCLEAR,
+    /** Target job title used by the Role & Experience Fit check. */
+    val jobTitle: String = "",
 )
 
 /**
@@ -58,6 +60,14 @@ object AtsRecheckEngine {
             jobDescription = target.jobDescription,
             appliedIds = appliedFixIds,
         )
-        return AtsRecheckState(baseline = baseline, current = current, fixes = fixes)
+        val baselineAudit = AtsAuditEngine.audit(target, baselineResumeText)
+        val currentAudit = AtsAuditEngine.audit(target, editedResumeText)
+        return AtsRecheckState(
+            baseline = baseline,
+            current = current,
+            fixes = fixes,
+            baselineAudit = baselineAudit,
+            currentAudit = currentAudit,
+        )
     }
 }

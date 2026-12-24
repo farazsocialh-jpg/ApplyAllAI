@@ -117,6 +117,14 @@ object SkillTaxonomy {
         listOf("GitLab CI"),
     )
 
+    /** Terms that point at a related skill without naming it directly. */
+    private val extraAliasGroups: List<Pair<String, List<String>>> = listOf(
+        "Data Modelling" to listOf(
+            "star schema", "snowflake schema", "star schemas", "snowflake schemas",
+            "dimension tables", "fact tables",
+        ),
+    )
+
     /**
      * Skills from the same family. A candidate with one shows some of the
      * knowledge the other needs, so the requirement gets half credit.
@@ -151,6 +159,15 @@ object SkillTaxonomy {
         "CI/CD" to "GitLab CI",
         "AWS" to "Terraform",
         "Docker" to "containerization",
+        // Data warehousing: star/snowflake schemas and dimensional modelling are
+        // related evidence, not a flat absence of the skill.
+        "Data Warehousing" to "Data Modelling",
+        "Data Warehousing" to "Snowflake",
+        "Data Warehousing" to "Databricks",
+        "Data Warehousing" to "BigQuery",
+        "Data Warehousing" to "Redshift",
+        "Data Warehousing" to "Synapse",
+        "Data Quality" to "Data Analysis",
     )
 
     /**
@@ -177,8 +194,17 @@ object SkillTaxonomy {
         "Power BI" to "Looker",
     )
 
-    /** Normalised name to canonical name, built from the synonym groups. */
+    /** Normalised name to canonical name, built from the alias table and synonym groups. */
     private val canonicalNames: Map<String, String> = buildMap {
+        for ((canonicalName, aliases) in SkillAliasTable.groups) {
+            put(normalize(canonicalName), canonicalName)
+            for (alias in aliases) put(normalize(alias), canonicalName)
+        }
+        for ((canonicalName, aliases) in extraAliasGroups) {
+            put(normalize(canonicalName), canonicalName)
+            for (alias in aliases) put(normalize(alias), canonicalName)
+        }
+        // Synonym leaders stay the canonical names for the existing groups.
         for (group in synonymGroups) {
             for (name in group) put(normalize(name), group.first())
         }
@@ -214,6 +240,55 @@ object SkillTaxonomy {
 
     private fun groupOf(name: String): String? = canonicalNames[normalize(name)]
 
+    /** Canonical name plus known aliases for one skill. */
+    private val aliasGroups: Map<String, List<String>> = buildMap {
+        fun add(canonicalName: String, names: Collection<String>) {
+            val key = canonical(canonicalName)
+            val bucket = getOrPut(key) { mutableListOf() }
+            if (bucket.none { it.equals(key, ignoreCase = true) }) bucket += key
+            for (name in names) {
+                val clean = name.trim()
+                if (clean.isNotEmpty() && bucket.none { it.equals(clean, ignoreCase = true) }) bucket += clean
+            }
+        }
+        for (group in synonymGroups) add(group.first(), group)
+        for ((canonicalName, aliases) in SkillAliasTable.groups) add(canonicalName, aliases)
+        for ((canonicalName, aliases) in extraAliasGroups) add(canonicalName, aliases)
+    }
+
+    /** Every name that denotes [raw]: canonical label, synonyms and aliases. */
+    fun aliasNames(raw: String): List<String> {
+        val canonical = canonical(raw)
+        val names = LinkedHashSet<String>()
+        names += canonical
+        aliasGroups[canonical]?.let { names += it }
+        val cleaned = raw.trim()
+        if (cleaned.isNotEmpty()) names += cleaned
+        return names.filter { it.isNotBlank() }.distinctBy { normalize(it) }
+    }
+
+    /**
+     * True when [text] mentions [skill] with whole-word boundaries. Matching is
+     * case-insensitive, alias-aware and tolerant of punctuation between words,
+     * so "data quality" always matches "Data Quality" and "Data-Quality".
+     */
+    fun mentionedIn(text: String, skill: String): Boolean {
+        if (text.isBlank() || skill.isBlank()) return false
+        for (name in aliasNames(skill)) {
+            val clean = name.trim()
+            if (clean.isEmpty()) continue
+            val tokens = Regex("""[A-Za-z0-9]+""").findAll(clean).map { it.value }.toList()
+            val body = when {
+                tokens.isEmpty() -> Regex.escape(clean)
+                tokens.size == 1 && clean.any { !it.isLetterOrDigit() } -> Regex.escape(clean)
+                else -> tokens.joinToString("[\\s\\-_/.,]+") { Regex.escape(it) }
+            }
+            val pattern = Regex("(?<![A-Za-z0-9])$body(?![A-Za-z0-9])", RegexOption.IGNORE_CASE)
+            if (pattern.containsMatchIn(text)) return true
+        }
+        return false
+    }
+
     /** Weight of the best link from [candidate] to [requirement]. */
     fun link(requirement: String, candidate: String): SkillLink {
         val req = canonical(requirement)
@@ -234,6 +309,14 @@ object SkillTaxonomy {
     /** All known names, longest first, for whole-word recognition in text. */
     private val recognitionNames: List<Pair<String, String>> = buildList {
         for (group in synonymGroups) for (name in group) add(name to group.first())
+        for ((canonicalName, aliases) in SkillAliasTable.groups) {
+            add(canonicalName to canonical(canonicalName))
+            for (alias in aliases) add(alias to canonical(canonicalName))
+        }
+        for ((canonicalName, aliases) in extraAliasGroups) {
+            add(canonicalName to canonical(canonicalName))
+            for (alias in aliases) add(alias to canonical(canonicalName))
+        }
         for ((left, right) in relatedPairs) {
             add(left to canonical(left)); add(right to canonical(right))
         }

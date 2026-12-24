@@ -19,12 +19,20 @@ data class AtsFixItem(
 data class AtsRecheckState(
     val baseline: MatchResult,
     val current: MatchResult,
-    val fixes: List<AtsFixItem>
+    val fixes: List<AtsFixItem>,
+    /** Four-factor on-device audit scores shown by the ATS Check screen. */
+    val baselineAudit: AtsAuditResult? = null,
+    val currentAudit: AtsAuditResult? = null,
 ) {
     val delta: Int? get() =
         if (baseline.overallScore != null && current.overallScore != null)
             current.overallScore!! - baseline.overallScore!!
         else null
+
+    /** Honest audit delta: current minus baseline. */
+    val auditDelta: Int? get() = baselineAudit?.let { base ->
+        currentAudit?.let { current -> current.overallScore - base.overallScore }
+    }
 
     /** Auto-fixes are off until the posting parses and has a baseline score. */
     val autoFixesEnabled: Boolean get() = !baseline.isUnparsed && baseline.overallScore != null

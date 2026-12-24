@@ -81,10 +81,14 @@ import com.jobradar.app.data.UrlCheck
 import com.jobradar.app.data.VersionSummary
 import com.jobradar.app.data.WarRoomDetailTab
 import com.jobradar.app.data.summary
+import com.jobradar.core.action.AtsAuditEngine
+import com.jobradar.core.action.AtsAuditItem
 import com.jobradar.core.action.AtsFixGenerator
 import com.jobradar.core.action.AtsFixItem
 import com.jobradar.core.action.AtsRecheckEngine
 import com.jobradar.core.action.AtsRecheckState
+import com.jobradar.core.action.AtsResumeSections
+import com.jobradar.core.action.AtsSection
 import com.jobradar.core.action.AtsTarget
 import com.jobradar.core.action.PipelineStage
 import com.jobradar.core.audit.AtsSignals
@@ -501,6 +505,10 @@ data class RadarUiState(
     val atsResumeText: String = "",
     val atsAppliedFixIds: Set<String> = emptySet(),
     val atsRecheck: AtsRecheckState? = null,
+    /** One-step undo for the last ATS audit fix. */
+    val atsUndoResumeText: String? = null,
+    val atsUndoAppliedFixIds: Set<String>? = null,
+    val atsLastAppliedFix: AtsAuditItem? = null,
     val showSettings: Boolean = false,
     val showProfileEditor: Boolean = false,
     val reportingJobId: String? = null,
@@ -3435,6 +3443,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     atsResumeText = edited,
                     atsAppliedFixIds = applied,
                     atsRecheck = null,
+                    atsUndoResumeText = null,
+                    atsUndoAppliedFixIds = null,
+                    atsLastAppliedFix = null,
                 )
             }
             runAtsRecheck()
@@ -3458,10 +3469,19 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 atsResumeText = baseline,
                 atsAppliedFixIds = emptySet(),
                 atsRecheck = null,
+                atsUndoResumeText = null,
+                atsUndoAppliedFixIds = null,
+                atsLastAppliedFix = null,
             )
         }
         runAtsRecheck()
         persistAtsDraft()
+    }
+
+    /** Section-aware editor: replace the edited CV section, then re-score locally. */
+    fun onAtsResumeSectionEdited(section: AtsSection, body: String) {
+        val updated = AtsResumeSections.replaceBody(state.atsResumeText, section, body)
+        onAtsResumeEdited(updated)
     }
 
     /** Inline Quick Edit: debounce 300 ms, then re-score locally. */
@@ -3484,6 +3504,41 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 current.atsAppliedFixIds + fixId
             }
             current.copy(atsAppliedFixIds = ids)
+        }
+        runAtsRecheck()
+        persistAtsDraft()
+    }
+
+    /** Apply one audit fix into the right CV section and re-score immediately. */
+    fun applyAtsAuditFix(item: AtsAuditItem) {
+        val current = state
+        if (current.atsTargetKind.isEmpty()) return
+        val edited = AtsAuditEngine.applyFix(current.atsResumeText, item)
+        update {
+            it.copy(
+                atsUndoResumeText = current.atsResumeText,
+                atsUndoAppliedFixIds = current.atsAppliedFixIds,
+                atsLastAppliedFix = item,
+                atsResumeText = edited,
+                atsAppliedFixIds = current.atsAppliedFixIds + item.id,
+            )
+        }
+        runAtsRecheck()
+        persistAtsDraft()
+    }
+
+    /** Undo the last audit fix and restore the exact previous resume text. */
+    fun undoAtsAuditFix() {
+        val current = state
+        val undoText = current.atsUndoResumeText ?: return
+        update {
+            it.copy(
+                atsResumeText = undoText,
+                atsAppliedFixIds = current.atsUndoAppliedFixIds ?: emptySet(),
+                atsUndoResumeText = null,
+                atsUndoAppliedFixIds = null,
+                atsLastAppliedFix = null,
+            )
         }
         runAtsRecheck()
         persistAtsDraft()
@@ -3519,6 +3574,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                     jobDescription = listing.description,
                     parseStatus = listing.parseStatus,
                     eligibility = listing.eligibility,
+                    jobTitle = listing.title,
                 )
             }
         }
@@ -3530,6 +3586,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 jobDescription = jd,
                 parseStatus = if (jd.isBlank()) "unparsed" else "parsed",
                 eligibility = EligibilityState.UNCLEAR,
+                jobTitle = jd.lines().firstOrNull { it.isNotBlank() }?.trim()?.take(80).orEmpty(),
             )
         }
         else -> null
@@ -3560,8 +3617,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             listingId = listingId,
             baseResumeId = "master",
             editedText = current.atsResumeText,
-            baselineScore = current.atsRecheck?.baseline?.overallScore,
-            currentScore = current.atsRecheck?.current?.overallScore,
+            baselineScore = current.atsRecheck?.baselineAudit?.overallScore
+                ?: current.atsRecheck?.baseline?.overallScore,
+            currentScore = current.atsRecheck?.currentAudit?.overallScore
+                ?: current.atsRecheck?.current?.overallScore,
             appliedFixIdsJson = ActionHubCodecs.encodeFixIds(current.atsAppliedFixIds),
             updatedAt = System.currentTimeMillis(),
         )
@@ -3579,6 +3638,16 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     private fun masterResumeText(profile: Profile?): String {
         profile ?: return ""
         val lines = mutableListOf<String>()
+        val contact = listOf(
+            profile.fullName,
+            profile.contactEmail,
+            profile.phone,
+            profile.linkedinUrl,
+        ).map { it.trim() }.filter { it.isNotEmpty() }
+        if (contact.isNotEmpty()) {
+            lines += contact.joinToString(" · ")
+            lines += ""
+        }
         if (profile.summary.isNotBlank()) {
             lines += "Summary"
             lines += profile.summary.trim()
@@ -3602,6 +3671,17 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         if (profile.skills.isNotEmpty()) {
             lines += "Skills"
             lines += profile.skills.joinToString(", ")
+            lines += ""
+        }
+        if (profile.education.isNotEmpty()) {
+            lines += "Education"
+            profile.education.forEach { entry ->
+                val header = listOf(entry.credential, entry.institution)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                if (header.isNotBlank()) lines += header
+                if (entry.dateRange.isNotBlank()) lines += entry.dateRange
+            }
         }
         return lines.joinToString("\n").trim()
     }

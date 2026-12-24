@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -29,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,9 +52,11 @@ import com.jobradar.app.data.ActionHubCodecs
 import com.jobradar.app.data.ClientLeadEntity
 import com.jobradar.app.data.PipelineEntryEntity
 import com.jobradar.app.ui.theme.ApplyAllTheme
-import com.jobradar.core.action.AtsFixItem
-import com.jobradar.core.action.AtsRecheckState
-import com.jobradar.core.action.FixCategory
+import com.jobradar.core.action.AtsAuditItem
+import com.jobradar.core.action.AtsAuditResult
+import com.jobradar.core.action.AtsPassedCheck
+import com.jobradar.core.action.AtsResumeSections
+import com.jobradar.core.action.AtsSection
 import com.jobradar.core.action.PipelinePolicy
 import com.jobradar.core.action.PipelineStage
 import kotlinx.coroutines.CoroutineScope
@@ -652,9 +654,9 @@ private fun LeadCard(
 @Composable
 private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
     val p = ApplyAllTheme.palette
-    val extras = ApplyAllTheme.extras
     var showPicker by remember { mutableStateOf(false) }
     val recheck = state.atsRecheck
+    val audit = recheck?.currentAudit
 
     Column(Modifier.fillMaxSize()) {
         Surface(
@@ -663,17 +665,26 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
             border = BorderStroke(1.dp, p.border),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Target job", style = MaterialTheme.typography.labelSmall, color = p.secondaryText)
-                Text(
-                    state.atsTargetLabel.ifBlank { "No target selected" },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = p.primaryText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                OutlinedButton(onClick = { showPicker = true }) {
-                    Text(if (state.atsTargetLabel.isBlank()) "Choose target" else "Change target")
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Target job", style = MaterialTheme.typography.labelSmall, color = p.secondaryText)
+                    Text(
+                        state.atsTargetLabel.ifBlank { "No target selected" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = p.primaryText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(
+                    onClick = { showPicker = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(if (state.atsTargetKind.isEmpty()) "Choose" else "Change")
                 }
             }
         }
@@ -692,9 +703,22 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-        } else if (recheck == null) {
+        } else if (recheck == null || audit == null) {
             Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Scoring...", style = MaterialTheme.typography.bodyMedium, color = p.secondaryText)
+            }
+        } else if (recheck.notice != null) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                val extras = ApplyAllTheme.extras
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(extras.warningBg, RoundedCornerShape(10.dp))
+                        .border(1.dp, extras.warning, RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                ) {
+                    Text(recheck.notice, style = MaterialTheme.typography.bodyMedium, color = extras.warning)
+                }
             }
         } else {
             LazyColumn(
@@ -702,65 +726,49 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                item(key = "summary") { AtsSummaryStrip(recheck) }
-                val notice = recheck.notice
-                if (notice != null) {
-                    item(key = "notice") {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .background(extras.warningBg, RoundedCornerShape(10.dp))
-                                .border(1.dp, extras.warning, RoundedCornerShape(10.dp))
-                                .padding(12.dp),
-                        ) {
-                            Text(notice, style = MaterialTheme.typography.bodyMedium, color = extras.warning)
-                        }
+                item(key = "score") { AtsScoreCard(recheck.baselineAudit, audit) }
+                val lastApplied = state.atsLastAppliedFix
+                if (lastApplied != null && lastApplied.id in state.atsAppliedFixIds) {
+                    item(key = "applied") {
+                        AtsAppliedRow(lastApplied, onUndo = { vm.undoAtsAuditFix() })
+                    }
+                }
+                item(key = "sections") {
+                    AtsSectionEditor(
+                        resumeText = state.atsResumeText,
+                        onEdit = { section, body -> vm.onAtsResumeSectionEdited(section, body) },
+                    )
+                }
+                if (audit.criticalFixes.isNotEmpty()) {
+                    item(key = "fix-header") { AtsGroupHeader("Fix Before Applying (${audit.criticalFixes.size})") }
+                    items(audit.criticalFixes, key = { "fix-${it.id}" }) { item ->
+                        AtsAuditFixRow(
+                            item = item,
+                            applied = item.id in state.atsAppliedFixIds,
+                            onAdd = { vm.applyAtsAuditFix(item) },
+                        )
                     }
                 } else {
-                    item(key = "quick-edit") {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Quick edit resume", style = MaterialTheme.typography.titleSmall, color = p.primaryText)
-                            Text(
-                                "Edits re-score locally after a short pause. Nothing leaves this device.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = p.secondaryText,
-                            )
-                            OutlinedTextField(
-                                value = state.atsResumeText,
-                                onValueChange = vm::onAtsResumeEdited,
-                                modifier = Modifier.fillMaxWidth(),
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                minLines = 6,
-                                maxLines = 14,
-                            )
-                        }
-                    }
-                    item(key = "fixes-header") {
+                    item(key = "fix-empty") {
                         Text(
-                            "Fixes (${recheck.fixes.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = p.primaryText,
+                            "No critical gaps. Your resume covers the required skills and format checks.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.secondaryText,
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    if (recheck.fixes.isEmpty()) {
-                        item(key = "fixes-empty") {
-                            Text(
-                                "No open gaps. This resume covers the parsed requirements.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = p.secondaryText,
-                            )
-                        }
-                    } else {
-                        items(recheck.fixes, key = { it.id }) { fix ->
-                            AtsFixRow(
-                                fix = fix,
-                                onToggle = { vm.toggleAtsFix(fix.id) },
-                                onApply = { vm.applyAtsFix(fix) },
-                            )
-                        }
+                }
+                if (audit.polishItems.isNotEmpty()) {
+                    item(key = "polish-header") { AtsGroupHeader("Optional Polish (${audit.polishItems.size})") }
+                    items(audit.polishItems, key = { "polish-${it.id}" }) { item ->
+                        AtsAuditFixRow(
+                            item = item,
+                            applied = item.id in state.atsAppliedFixIds,
+                            onAdd = { vm.applyAtsAuditFix(item) },
+                        )
                     }
                 }
+                item(key = "passed") { AtsPassedChecksRow(audit.passedChecks) }
             }
         }
     }
@@ -782,54 +790,145 @@ private fun AtsTab(state: RadarUiState, vm: RadarViewModel) {
 }
 
 @Composable
-private fun AtsSummaryStrip(recheck: AtsRecheckState) {
+private fun AtsScoreCard(baseline: AtsAuditResult?, current: AtsAuditResult) {
     val p = ApplyAllTheme.palette
-    val extras = ApplyAllTheme.extras
-    val baseline = recheck.baseline.overallScore
-    val current = recheck.current.overallScore
-    val delta = recheck.delta
+    val accent = Color(0xFF58A6FF)
+    val baselineScore = baseline?.overallScore
+    val delta = baselineScore?.let { current.overallScore - it } ?: 0
     Surface(
         color = p.surfaceCard,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, p.border),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column {
-                Text("Baseline", style = MaterialTheme.typography.labelSmall, color = p.secondaryText)
-                Text(
-                    baseline?.let { "$it%" } ?: "–",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = p.primaryText,
-                )
-            }
-            Text("→", style = MaterialTheme.typography.titleLarge, color = p.secondaryText)
-            Column {
-                Text("Current", style = MaterialTheme.typography.labelSmall, color = p.secondaryText)
-                Text(
-                    current?.let { "$it%" } ?: "–",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = p.primaryText,
-                )
-            }
-            if (delta != null) {
-                val deltaText = when {
-                    delta > 0 -> "(+$delta%)"
-                    else -> "($delta%)"
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (baselineScore != null) {
+                    Text(
+                        "$baselineScore% →",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = p.secondaryText,
+                    )
                 }
-                val bg = if (delta < 0) extras.warningBg else p.matchBadgeBg
-                val fg = if (delta < 0) extras.warning else p.matchBadgeText
-                Box(
-                    Modifier
-                        .background(bg, RoundedCornerShape(999.dp))
-                        .border(1.dp, fg, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                Text(
+                    "${current.overallScore}%",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = p.primaryText,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (delta > 0) {
+                    Box(
+                        Modifier
+                            .background(p.matchBadgeBg, RoundedCornerShape(999.dp))
+                            .border(1.dp, p.matchBadgeBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            "+$delta",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p.matchBadgeText,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+            AtsSubScoreBar("Skills", current.skillsScore, 45, accent)
+            AtsSubScoreBar("Role Fit", current.roleFitScore, 20, accent)
+            AtsSubScoreBar("Format", current.formatScore, 20, accent)
+            AtsSubScoreBar("Evidence", current.placementScore, 15, accent)
+        }
+    }
+}
+
+@Composable
+private fun AtsSubScoreBar(label: String, score: Int, weight: Int, color: Color) {
+    val p = ApplyAllTheme.palette
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$label · $weight%",
+                style = MaterialTheme.typography.labelSmall,
+                color = p.secondaryText,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "$score%",
+                style = MaterialTheme.typography.labelSmall,
+                color = p.primaryText,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(p.surfaceTrack),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth((score.coerceIn(0, 100)) / 100f)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(color),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AtsGroupHeader(text: String) {
+    val p = ApplyAllTheme.palette
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = p.primaryText,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun AtsAuditFixRow(item: AtsAuditItem, applied: Boolean, onAdd: () -> Unit) {
+    val p = ApplyAllTheme.palette
+    val green = Color(0xFF238636)
+    Surface(
+        color = p.surfaceCard,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (applied) green else p.border),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = p.primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    item.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (applied) {
+                Text("✓", color = green, fontWeight = FontWeight.Bold)
+            } else {
+                OutlinedButton(
+                    onClick = onAdd,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                 ) {
-                    Text(deltaText, style = MaterialTheme.typography.labelSmall, color = fg, fontWeight = FontWeight.SemiBold)
+                    Text("+ Add", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -837,61 +936,154 @@ private fun AtsSummaryStrip(recheck: AtsRecheckState) {
 }
 
 @Composable
-private fun AtsFixRow(
-    fix: AtsFixItem,
-    onToggle: () -> Unit,
-    onApply: () -> Unit,
-) {
+private fun AtsAppliedRow(item: AtsAuditItem, onUndo: () -> Unit) {
     val p = ApplyAllTheme.palette
+    val green = Color(0xFF238636)
     Surface(
         color = p.surfaceCard,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, if (fix.applied) p.chipSelectedBorder else p.border),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, green),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        fix.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = p.primaryText,
-                    )
-                    Text(
-                        "${categoryLabel(fix.category)} · +${fix.impactPoints} pts",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = p.secondaryText,
-                    )
-                }
-                Switch(checked = fix.applied, onCheckedChange = { onToggle() })
-            }
-            Text(fix.rationale, style = MaterialTheme.typography.bodySmall, color = p.secondaryText)
-            fix.suggestedSnippet?.let { snippet ->
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("✓", color = green, fontWeight = FontWeight.Bold)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
-                    "Suggestion: $snippet",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = p.chipSelectedText,
+                    item.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = p.primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                TextButton(
-                    onClick = onApply,
-                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
-                ) {
-                    Text("Insert suggestion")
-                }
+                Text(
+                    "Added · +${item.impactPts} pts",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.secondaryText,
+                )
+            }
+            TextButton(
+                onClick = onUndo,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text("Undo")
             }
         }
     }
 }
 
-private fun categoryLabel(category: FixCategory): String = when (category) {
-    FixCategory.MISSING_SKILL -> "Missing skill"
-    FixCategory.SECTION_GAP -> "Section gap"
-    FixCategory.KEYWORD_PHRASING -> "Keyword phrasing"
-    FixCategory.FORMATTING -> "Formatting"
+@Composable
+private fun AtsSectionEditor(resumeText: String, onEdit: (AtsSection, String) -> Unit) {
+    val p = ApplyAllTheme.palette
+    var selected by remember { mutableStateOf(AtsSection.SKILLS) }
+    val sectionBody = remember(resumeText, selected) { AtsResumeSections.body(resumeText, selected) }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Resume sections", style = MaterialTheme.typography.titleSmall, color = p.primaryText)
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            listOf(AtsSection.SKILLS, AtsSection.SUMMARY, AtsSection.EXPERIENCE).forEach { section ->
+                val active = section == selected
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) p.chipSelectedBg else p.surfaceCard)
+                        .border(
+                            1.dp,
+                            if (active) p.chipSelectedBorder else p.border,
+                            RoundedCornerShape(999.dp),
+                        )
+                        .clickable { selected = section }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        section.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) p.chipSelectedText else p.secondaryText,
+                    )
+                }
+            }
+        }
+        OutlinedTextField(
+            value = sectionBody,
+            onValueChange = { onEdit(selected, it) },
+            modifier = Modifier.fillMaxWidth(),
+            textStyle = MaterialTheme.typography.bodySmall,
+            label = { Text("${selected.label} section") },
+            minLines = 3,
+            maxLines = 10,
+        )
+        Text(
+            "Edits re-score locally after a short pause. Nothing leaves this device.",
+            style = MaterialTheme.typography.labelSmall,
+            color = p.secondaryText,
+        )
+    }
+}
+
+@Composable
+private fun AtsPassedChecksRow(checks: List<AtsPassedCheck>) {
+    val p = ApplyAllTheme.palette
+    val green = Color(0xFF238636)
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        color = p.surfaceCard,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, p.border),
+        modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "✓ Passed Checks (${checks.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = p.primaryText,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    if (expanded) "Hide" else "Show",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.secondaryText,
+                )
+            }
+            if (expanded) {
+                if (checks.isEmpty()) {
+                    Text("No passed checks yet.", style = MaterialTheme.typography.bodySmall, color = p.secondaryText)
+                } else {
+                    checks.forEach { check ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text("✓", color = green, style = MaterialTheme.typography.labelMedium)
+                            Text(check.title, style = MaterialTheme.typography.bodySmall, color = p.primaryText)
+                            if (check.detail.isNotBlank()) {
+                                Text(
+                                    "· ${check.detail}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = p.secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun AtsTargetPicker(
+
     state: RadarUiState,
     onDismiss: () -> Unit,
     onPickListing: (String) -> Unit,
