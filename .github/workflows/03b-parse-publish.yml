@@ -171,7 +171,10 @@ jobs:
             ~/.cache/torch
           key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v1
 
-      # Fixed: restore-only action so it never collides with cache/save below
+      # Restore-only action so it never collides with cache/save below.
+      # Each run saves the cache under its own run_id key and restores the
+      # newest copy through the prefix match. GitHub removes older entries
+      # when the repository cache limit is reached.
       - name: Restore JD description-hash cache
         id: cache-jd-sqlite
         uses: actions/cache/restore@v4

@@ -1,9 +1,17 @@
 package com.jobradar.app.ui
 
 import android.app.Application
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.jobradar.core.action.AtsAuditEngine
+import com.jobradar.core.action.AtsRecheckEngine
+import com.jobradar.core.action.AtsRecheckState
+import com.jobradar.core.action.AtsTarget
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -17,6 +25,7 @@ import com.jobradar.app.data.SniperBulletState
 import com.jobradar.app.data.SniperParagraphState
 import com.jobradar.app.data.SniperReorderState
 import com.jobradar.app.data.SniperState
+import com.jobradar.app.ui.action.ActionHubScreen
 import com.jobradar.app.ui.cvlab.CvLabScreen
 import com.jobradar.app.ui.feed.RadarFeedScreen
 import com.jobradar.app.ui.intel.IntelScreen
@@ -206,5 +215,82 @@ class RadarScreenshotTest {
         capture("SniperReviewSheet_oled", dark = true) {
             SniperReviewSheet(state.sniper!!, state, vm)
         }
+    }
+
+    private fun atsState(): RadarUiState {
+        val vm = vm()
+        val baselineText = """
+            Avery Quinn
+            avery.quinn@example.com · +974 5555 0000 · linkedin.com/in/averyquinn
+
+            Summary
+            Backend engineer building billing and payments APIs for high-traffic products.
+
+            Experience
+            - Led 6 engineers rebuilding billing on Kotlin and PostgreSQL, cutting checkout latency 40%.
+            - Shipped the multi-tenant PostgreSQL migration for 3M monthly sessions.
+            - Ran Kubernetes rollouts for 12 services, cutting deploy time by 65%.
+            - Mentored 4 engineers on observability and incident response.
+
+            Skills
+            Kotlin, PostgreSQL, Kubernetes, system design, observability
+
+            Education
+            BSc Computer Science
+        """.trimIndent()
+        val editedText = baselineText.replace(
+            "Kotlin, PostgreSQL, Kubernetes, system design, observability",
+            "Kotlin, PostgreSQL, Kubernetes, Docker, system design, observability",
+        )
+        val jd = "Backend Engineer. Requirements: Kotlin, PostgreSQL, Kubernetes, Docker. 3+ years of experience."
+        val target = AtsTarget(
+            requiredSkills = listOf("Kotlin", "PostgreSQL", "Kubernetes", "Docker"),
+            jobTitle = "Backend Engineer",
+            jobDescription = jd,
+        )
+        val baselineAudit = AtsAuditEngine.audit(target, baselineText)
+        val currentAudit = AtsAuditEngine.audit(target, editedText)
+        val appliedFix = baselineAudit.criticalFixes.firstOrNull { it.skill == "Docker" }
+            ?: baselineAudit.polishItems.firstOrNull { it.skill == "Docker" }
+        return vm.state.copy(
+            atsTargetKind = "pasted",
+            atsTargetLabel = "Pasted job description",
+            atsJdText = jd,
+            atsBaselineText = baselineText,
+            atsResumeText = editedText,
+            atsAppliedFixIds = setOfNotNull(appliedFix?.id),
+            atsRecheck = AtsRecheckState(
+                baseline = AtsRecheckEngine.score(target, baselineText),
+                current = AtsRecheckEngine.score(target, editedText),
+                fixes = emptyList(),
+                baselineAudit = baselineAudit,
+                currentAudit = currentAudit,
+            ),
+            atsLastAppliedFix = appliedFix,
+        )
+    }
+
+    private fun captureAtsCheck(name: String, dark: Boolean) {
+        val state = atsState()
+        val vm = vm()
+        compose.setContent {
+            ApplyAllAppTheme(darkTheme = dark) {
+                Surface(color = MaterialTheme.colorScheme.background) { ActionHubScreen(state, vm) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("ATS Check").performClick()
+        compose.waitForIdle()
+        compose.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
+    }
+
+    @Test
+    fun atsCheckSwissLight() {
+        captureAtsCheck("ActionHub_AtsCheck_swiss", dark = false)
+    }
+
+    @Test
+    fun atsCheckPureOledDark() {
+        captureAtsCheck("ActionHub_AtsCheck_oled", dark = true)
     }
 }

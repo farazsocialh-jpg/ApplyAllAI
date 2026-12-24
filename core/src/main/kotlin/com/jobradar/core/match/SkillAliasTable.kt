@@ -4,6 +4,7 @@ package com.jobradar.core.match
  * Shared alias dictionary generated from `data/skill_aliases.json`.
  * Keys are canonical skill labels; values are the aliases that map to them.
  * Kept as Kotlin data so :core needs no JSON dependency or asset loader.
+ * Do not edit by hand. Regenerate with `python3 scripts/generate_skill_alias_table.py`.
  */
 internal object SkillAliasTable {
     val groups: List<Pair<String, List<String>>> = listOf(

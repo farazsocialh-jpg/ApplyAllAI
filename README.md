@@ -37,6 +37,7 @@ The repository has two parts:
   Ranking, trust and eligibility run on the device.
 - **Trust and ranking** — hard eligibility gates, trust dimensions, calibrated
   match scoring, MinHash duplicate collapsing.
+- **ATS Check** — check the Master Profile or an edited resume against a feed job or a pasted job description. The on-device `AtsAuditEngine` in `core/action/` scores four transparent factors: Skills & aliases 45%, Role fit 20%, Format 20%, Evidence placement 15%. It shows critical fixes and optional polish, edits Summary/Experience/Skills in place with one-step undo, and re-scores locally.
 - **Local-first persistence** — Room encrypted with SQLCipher; the passphrase is
   wrapped by a non-exportable Android Keystore key. Feedback is queued in a
   local outbox.
@@ -97,7 +98,9 @@ python3 -m py_compile scripts/*.py
 Votes from two or more engines produce `parse_confidence` 0.85; all three
 produce 1.0. `JD_MAX_NEURAL_JOBS` caps how many jobs run the neural engines
 (default `250` per run). A description-hash cache (`jd_cache.sqlite3`, SQLite) skips
-re-parsing unchanged descriptions.
+re-parsing unchanged descriptions. Each 03b run restores the newest cache by key
+prefix and saves it under that run's key; GitHub keeps the newest copies and
+removes the older ones.
 
 Partition `index.parquet` files carry these columns: `remote_scope`,
 `required_skills_json`, `preferred_skills_json`, `domain_tags_json`,
@@ -106,7 +109,8 @@ Partition `index.parquet` files carry these columns: `remote_scope`,
 ## Module layout
 
 - `core/` — pure Kotlin, no Android dependencies:
-  - `match/` — hard gates, calibrated blend, RRF, local rerank proxy
+  - `match/` — hard gates, calibrated blend, RRF, local rerank proxy; skill aliases are generated from `data/skill_aliases.json` (`python3 scripts/generate_skill_alias_table.py`; `:core:test` fails when the two differ)
+  - `action/` — ATS Check audit engine (`AtsAuditEngine`), section-aware resume editor (`AtsResumeSections`), fix-and-recheck (`AtsFixGenerator`, `AtsRecheckEngine`)
   - `trust/` — trust dimensions and feed visibility
   - `audit/` — 5-pillar CV audit and calibration constants
   - `cvlab/` — Fix Queue detection, proposals, apply logic

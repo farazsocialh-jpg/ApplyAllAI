@@ -1318,93 +1318,6 @@ def _json_payload(
 CACHE_DROP_KEYS = ("sections", "requirements_required", "requirements_preferred")
 
 
-def _compact_cache_entry(entry: Any) -> Any:
-    if not isinstance(entry, dict):
-        return entry
-    for key in CACHE_DROP_KEYS:
-        entry.pop(key, None)
-    return entry
-
-
-def _iter_json_object_items(path: Path, chunk_chars: int = 1 << 20):
-    """Yield (key, value) pairs from a top-level JSON object without loading it all."""
-    decoder = json.JSONDecoder()
-    with path.open("r", encoding="utf-8") as fh:
-        buf = ""
-        pos = 0
-        eof = False
-
-        def ensure(min_chars: int = 1) -> None:
-            nonlocal buf, pos, eof
-            while len(buf) - pos < min_chars and not eof:
-                if pos > chunk_chars:
-                    buf = buf[pos:]
-                    pos = 0
-                chunk = fh.read(chunk_chars)
-                if chunk:
-                    buf += chunk
-                else:
-                    eof = True
-
-        def skip_ws() -> None:
-            nonlocal pos
-            while True:
-                ensure(1)
-                while pos < len(buf) and buf[pos] in " \t\r\n":
-                    pos += 1
-                if pos < len(buf) or eof:
-                    return
-
-        def decode_next() -> Any:
-            nonlocal buf, pos, eof
-            while True:
-                ensure(1)
-                try:
-                    obj, end = decoder.raw_decode(buf, pos)
-                    pos = end
-                    return obj
-                except json.JSONDecodeError:
-                    if eof:
-                        raise
-                    buf = buf[pos:]
-                    pos = 0
-                    chunk = fh.read(chunk_chars)
-                    if chunk:
-                        buf += chunk
-                    else:
-                        eof = True
-
-        skip_ws()
-        ensure(1)
-        if pos >= len(buf):
-            return
-        if buf[pos] != "{":
-            raise ValueError("cache file is not a JSON object")
-        pos += 1
-        while True:
-            skip_ws()
-            ensure(1)
-            if pos >= len(buf):
-                return
-            ch = buf[pos]
-            if ch == "}":
-                return
-            if ch == ",":
-                pos += 1
-                continue
-            key = decode_next()
-            if not isinstance(key, str):
-                raise ValueError("cache key is not a string")
-            skip_ws()
-            ensure(1)
-            if pos >= len(buf) or buf[pos] != ":":
-                raise ValueError("cache entry has no value")
-            pos += 1
-            skip_ws()
-            value = decode_next()
-            yield key, value
-
-
 _CACHE_COMMIT_EVERY = 1000
 _CACHE_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS jd_cache ("
@@ -1426,73 +1339,6 @@ def _open_cache_conn(path: Path | None) -> sqlite3.Connection:
     conn.execute(_CACHE_SCHEMA)
     conn.commit()
     return conn
-
-
-def _insert_cache_rows(conn: sqlite3.Connection, items, *, compact: bool, log=None) -> int:
-    imported = 0
-    now = time.time()
-    for key, entry in items:
-        if not isinstance(entry, dict):
-            continue
-        if compact:
-            entry = _compact_cache_entry(entry)
-        payload = json.dumps(entry, ensure_ascii=False, default=str, separators=(",", ":"))
-        conn.execute(
-            "INSERT INTO jd_cache(key, value, updated_at) VALUES (?, ?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
-            (key, payload, now),
-        )
-        imported += 1
-        if log is not None and imported % 20000 == 0:
-            log(f"JD cache importing: entries={imported}")
-    return imported
-
-
-def _looks_like_json_object(path: Path) -> bool:
-    try:
-        with path.open("rb") as fh:
-            head = fh.read(64).lstrip()
-        return head.startswith(b"{")
-    except Exception:
-        return False
-
-
-def _import_json_cache(src: Path, dest: Path, *, compact: bool, log=None) -> bool:
-    """Import a legacy JSON cache into a SQLite file at dest, then remove src."""
-    tmp = dest.with_name(dest.name + ".migrating")
-    conn = None
-    try:
-        if tmp.exists():
-            tmp.unlink()
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        conn = _open_cache_conn(tmp)
-        imported = _insert_cache_rows(
-            conn, _iter_json_object_items(src), compact=compact, log=log
-        )
-        conn.commit()
-        conn.close()
-        conn = None
-        same_file = src.resolve() == dest.resolve()
-        os.replace(tmp, dest)
-        if not same_file:
-            src.unlink()
-        if log is not None:
-            log(f"JD cache migrated: entries={imported} source={src.name}")
-        return True
-    except Exception as exc:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except Exception:
-            pass
-        if log is not None:
-            log(f"JD cache migration failed: {exc}")
-        return False
 
 
 class SQLiteJDCache:
@@ -1620,20 +1466,9 @@ def load_cache(
     p = Path(path)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        if p.exists() and p.is_file() and _looks_like_json_object(p):
-            _import_json_cache(p, p, compact=compact, log=log)
-        sibling = p.with_suffix(".json") if p.suffix.lower() != ".json" else None
-        if (
-            sibling is not None
-            and not p.exists()
-            and sibling.exists()
-            and sibling.is_file()
-            and _looks_like_json_object(sibling)
-        ):
-            _import_json_cache(sibling, p, compact=compact, log=log)
     except Exception as exc:
         if log is not None:
-            log(f"JD cache migration check failed: {exc}")
+            log(f"JD cache directory check failed: {exc}")
     try:
         cache = SQLiteJDCache(p, compact=compact, log=log)
     except Exception as exc:
@@ -1673,7 +1508,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - CLI helper
     ap = argparse.ArgumentParser(description="Parse job descriptions with the 3-engine reconciler.")
     ap.add_argument("--input", required=True, help="JSONL file of job records")
     ap.add_argument("--output", required=True, help="JSONL file for parsed records")
-    ap.add_argument("--cache", default=None, help="Description-hash cache JSON")
+    ap.add_argument("--cache", default=None, help="Description-hash cache SQLite file")
     ap.add_argument("--no-optional-engines", action="store_true")
     args = ap.parse_args(argv)
     parser = ThreeEngineJDParser(use_optional_engines=not args.no_optional_engines)
