@@ -2,6 +2,7 @@ package com.jobradar.core.action
 
 import com.jobradar.core.match.SkillLink
 import com.jobradar.core.match.SkillTaxonomy
+import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -78,6 +79,16 @@ object AtsAuditEngine {
     private val BULLET = Regex("""^\s*[-•*]\s+""")
     private val WORD = Regex("""[A-Za-z0-9][A-Za-z0-9'+#./-]*""")
     private val YEARS = Regex("""(\d{1,2})\+?\s*(?:years?|yrs?)\b""", RegexOption.IGNORE_CASE)
+    private const val MONTH_PATTERN =
+        "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    private val DATED_RANGE = Regex(
+        """\b($MONTH_PATTERN\.?\s+)?((?:19|20)\d{2})\s*(?:[-–—]|to|until)\s*(?:($MONTH_PATTERN)\.?\s+)?((?:19|20)\d{2}|present|current|now|today)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val MONTH_INDEX = mapOf(
+        "jan" to 0, "feb" to 1, "mar" to 2, "apr" to 3, "may" to 4, "jun" to 5,
+        "jul" to 6, "aug" to 7, "sep" to 8, "oct" to 9, "nov" to 10, "dec" to 11,
+    )
 
     private val STOP_WORDS = setOf(
         "and", "the", "of", "for", "with", "a", "an", "in", "to", "or", "at", "on", "by", "as",
@@ -453,8 +464,58 @@ object AtsAuditEngine {
         ).containsMatchIn(text)
     }
 
-    private fun extractYears(text: String): Int? =
-        YEARS.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull()
+    private fun extractYears(text: String): Int? {
+        val stated = YEARS.findAll(text).mapNotNull { it.groupValues[1].toIntOrNull() }.maxOrNull()
+        val experience = AtsResumeSections.body(text, AtsSection.EXPERIENCE).ifBlank { text }
+        return listOfNotNull(stated, yearsFromDateRanges(experience)).maxOrNull()
+    }
+
+    /**
+     * Total years from date ranges such as "2020 – 2023", "Jan 2020 – Mar 2023"
+     * or "2020 – Present". Overlapping ranges are merged so shared months count once.
+     */
+    private fun yearsFromDateRanges(text: String): Int? {
+        val intervals = DATED_RANGE.findAll(text).mapNotNull { match ->
+            val startYear = match.groupValues[2].toIntOrNull() ?: return@mapNotNull null
+            val startMonth = monthIndex(match.groupValues[1])
+            val endToken = match.groupValues[4]
+            val isPresent = endToken.equals("present", true) || endToken.equals("current", true) ||
+                endToken.equals("now", true) || endToken.equals("today", true)
+            val endYear: Int
+            val endMonth: Int
+            if (isPresent) {
+                val today = LocalDate.now()
+                endYear = today.year
+                endMonth = today.monthValue - 1
+            } else {
+                endYear = endToken.toIntOrNull() ?: return@mapNotNull null
+                endMonth = monthIndex(match.groupValues[3])
+            }
+            val start = startYear * 12 + startMonth
+            val end = endYear * 12 + endMonth
+            if (end > start) start to end else null
+        }.sortedBy { it.first }.toList()
+        if (intervals.isEmpty()) return null
+        var totalMonths = 0
+        var curStart = intervals.first().first
+        var curEnd = intervals.first().second
+        for ((start, end) in intervals.drop(1)) {
+            if (start <= curEnd) {
+                if (end > curEnd) curEnd = end
+            } else {
+                totalMonths += curEnd - curStart
+                curStart = start
+                curEnd = end
+            }
+        }
+        totalMonths += curEnd - curStart
+        return totalMonths / 12
+    }
+
+    private fun monthIndex(token: String): Int {
+        val key = token.trim().take(3).lowercase()
+        return MONTH_INDEX[key] ?: 0
+    }
 
     private fun slug(value: String): String =
         Regex("""[a-z0-9]+""").findAll(value.lowercase()).joinToString("-") { it.value }.ifEmpty { "item" }

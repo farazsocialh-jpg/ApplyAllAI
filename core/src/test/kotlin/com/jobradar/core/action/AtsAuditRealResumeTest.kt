@@ -142,6 +142,72 @@ class AtsAuditRealResumeTest {
     }
 
     @Test
+    fun `date ranges in Experience count toward total years of experience`() {
+        val datedResume = """
+            you@example.com · +974 5555 0000
+
+            Summary
+            Data Analyst building reporting for finance teams.
+
+            Experience
+            Data Analyst · Northwind Bank
+            2020 – 2023
+            - Built 14 Power BI dashboards for 3 finance teams, cutting reporting time by 40%.
+            - Wrote SQL models in Snowflake and added data quality checks on 12 source tables.
+
+            Skills
+            SQL, Power BI, Snowflake, Data Quality
+
+            Education
+            BSc Computer Science
+        """.trimIndent()
+        val target = AtsTarget(
+            requiredSkills = listOf("SQL"),
+            jobTitle = "Data Analyst",
+            jobDescription = "Data Analyst. 3+ years of experience required. SQL is required.",
+        )
+        val audit = AtsAuditEngine.audit(target, datedResume)
+
+        assertTrue(audit.polishItems.none { it.id == "role-years" })
+        assertEquals(100, audit.roleFitScore)
+    }
+
+    @Test
+    fun `overlapping date ranges merge before counting years`() {
+        val overlappingResume = """
+            you@example.com · +974 5555 0000
+
+            Summary
+            Data Analyst building reporting for finance teams.
+
+            Experience
+            Data Analyst · Northwind Bank
+            2018 – 2021
+            - Built 14 Power BI dashboards for 3 finance teams, cutting reporting time by 40%.
+            Senior Data Analyst · Contoso
+            2020 – 2023
+            - Wrote SQL models in Snowflake and added data quality checks on 12 source tables.
+
+            Skills
+            SQL, Power BI, Snowflake, Data Quality
+
+            Education
+            BSc Computer Science
+        """.trimIndent()
+        val target = AtsTarget(
+            requiredSkills = listOf("SQL"),
+            jobTitle = "Data Analyst",
+            jobDescription = "Data Analyst. 6+ years of experience required. SQL is required.",
+        )
+        val audit = AtsAuditEngine.audit(target, overlappingResume)
+        val roleYears = audit.polishItems.firstOrNull { it.id == "role-years" }
+
+        // 2018–2021 plus 2020–2023 is a 5-year union, not 6 years.
+        assertNotNull(roleYears)
+        assertTrue(roleYears!!.subtitle.contains("Found 5 years"))
+    }
+
+    @Test
     fun `experience shortfall and generic title create role fit polish items`() {
         val target = AtsTarget(
             requiredSkills = listOf("SQL"),
