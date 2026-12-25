@@ -1563,6 +1563,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         current: RadarUiState,
         onProgress: ((processed: Int, total: Int) -> Unit)? = null,
         onScoringDone: (() -> Unit)? = null,
+        onPartial: ((List<RankedListing>) -> Unit)? = null,
     ): RadarUiState {
         val profile = current.profile ?: return current
         val active = current.dismissed.keys
@@ -1585,6 +1586,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             exploreMode = current.allJobsMode || current.jobBrowseMode == JobBrowseMode.ALL_JOBS,
             onProgress = onProgress,
             onScoringDone = onScoringDone,
+            onPartial = onPartial,
         )
         return current.copy(feed = feed, focusIndex = 0)
     }
@@ -2864,8 +2866,26 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                         )
                     }
                 }
+                val onPartial: (List<RankedListing>) -> Unit = { partial ->
+                    updateFromWorker { cur ->
+                        if (cur.startup.isBootstrapping) {
+                            cur.copy(
+                                feed = partial,
+                                discoveryInFlight = true,
+                                startup = cur.startup.copy(isBootstrapping = false),
+                            )
+                        } else {
+                            cur.copy(feed = partial)
+                        }
+                    }
+                }
                 val ranked = withContext(Dispatchers.Default) {
-                    refreshFeed(snapshot, onProgress = onProgress, onScoringDone = onScoringDone)
+                    refreshFeed(
+                        snapshot,
+                        onProgress = onProgress,
+                        onScoringDone = onScoringDone,
+                        onPartial = onPartial,
+                    )
                 }
 
                 // Step 4 — Ranking your best fits (85% → 100%): the sort finished

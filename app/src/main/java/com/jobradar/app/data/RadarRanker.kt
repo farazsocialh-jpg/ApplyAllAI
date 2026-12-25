@@ -42,6 +42,7 @@ object RadarRanker {
         applyFilters: Boolean = true,
         onProgress: ((processed: Int, total: Int) -> Unit)? = null,
         onScoringDone: (() -> Unit)? = null,
+        onPartial: ((List<RankedListing>) -> Unit)? = null,
     ): List<RankedListing> {
         val query = search.trim().lowercase()
 
@@ -116,6 +117,16 @@ object RadarRanker {
         val candidateSeniorityRank = RequirementExtractor.seniorityRank(persona.seniority)
 
         val totalListings = urlDeduped.size
+        val partialScored = mutableListOf<RankedListing>()
+        val sortComparator = if (exploreMode) {
+            compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
+                .then(FitRanking.byScore<RankedListing> { it.fit })
+                .thenBy { it.listing.id }
+        } else {
+            FitRanking.byScore<RankedListing> { it.fit }
+                .thenBy { cityDistanceKm(preferredCity, it.listing.location) }
+                .thenBy { it.listing.id }
+        }
         val scored = urlDeduped.withIndex().mapNotNull { (index, listing) ->
             val processed = index + 1
             if (onProgress != null && (processed % SCORE_PROGRESS_BATCH == 0 || processed == totalListings)) {
@@ -271,25 +282,22 @@ object RadarRanker {
                 FeedFilter.FRACTIONAL -> listing.employmentType == "Fractional"
                 FeedFilter.HIGH_MATCH -> ranked.fit.tier == FitTier.STRONG_FIT
             }
-            if (applyFilters) {
+            val result = if (applyFilters) {
                 if (matchesFilter) ranked else null
             } else {
                 ranked
             }
+            if (result != null) {
+                partialScored += result
+                if (onPartial != null && (processed % SCORE_PROGRESS_BATCH == 0 || processed == totalListings)) {
+                    onPartial(partialScored.sortedWith(sortComparator))
+                }
+            }
+            result
         }
         // Sorting and the caller's atomic commit are the real step 4 work.
         onScoringDone?.invoke()
-        return scored.sortedWith(
-            if (exploreMode) {
-                compareBy<RankedListing> { cityDistanceKm(preferredCity, it.listing.location) }
-                    .then(FitRanking.byScore<RankedListing> { it.fit })
-                    .thenBy { it.listing.id }
-            } else {
-                FitRanking.byScore<RankedListing> { it.fit }
-                    .thenBy { cityDistanceKm(preferredCity, it.listing.location) }
-                    .thenBy { it.listing.id }
-            },
-        )
+        return scored.sortedWith(sortComparator)
     }
 
     /**

@@ -331,7 +331,11 @@ fun JobsHubScreen(
                 )
             }
 
-            val isLoadingTab = if (tab == JobsTab.MATCHED) state.discoveryInFlight else state.exploreInFlight
+            val isLoadingTab = if (tab == JobsTab.MATCHED) {
+                state.discoveryInFlight || state.startup.isBootstrapping
+            } else {
+                state.exploreInFlight || state.startup.isBootstrapping
+            }
             Column(Modifier.fillMaxSize()) {
                 JobsTopProgressBar(isLoading = isLoadingTab)
                 val locationLabel = when {
@@ -381,7 +385,12 @@ fun JobsHubScreen(
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("Nothing on the radar", style = MaterialTheme.typography.headlineSmall, color = p.primaryText)
+                        Text(
+                            if (tab == JobsTab.MATCHED && state.profile != null) "No strong matches yet"
+                            else "Nothing on the radar",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = p.primaryText,
+                        )
                         val exploreError = if (tab == JobsTab.EXPLORE) state.exploreError else null
                         if (exploreError != null) {
                             Text(
@@ -396,11 +405,17 @@ fun JobsHubScreen(
                         } else {
                             Text(
                                 if (state.profile == null) "Confirm your Master Profile first."
+                                else if (tab == JobsTab.MATCHED) "No strong matches yet — try Explore."
                                 else "No listings match this filter.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = p.secondaryText,
                                 modifier = Modifier.padding(top = 8.dp),
                             )
+                            if (tab == JobsTab.MATCHED && state.profile != null) {
+                                TextButton(onClick = { scope.launch { pagerState.animateScrollToPage(1) } }) {
+                                    Text("Open Explore")
+                                }
+                            }
                         }
                         if (showPagination) {
                             PaginationBar(
