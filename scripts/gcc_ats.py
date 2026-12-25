@@ -123,7 +123,15 @@ def apply_nationalization(record: dict[str, Any], title: str, description: str) 
         if line not in existing:
             existing.append(line)
     record["work_authorization_evidence"] = existing
-    record["eligibility_evidence"] = evidence
+    record["eligibility_evidence"] = [
+        {
+            "source": item["scheme"],
+            "method": "nationalization_pattern",
+            "label": item["label"],
+            "quote": item["quote"],
+        }
+        for item in signals
+    ]
     record["eligibility_blockers"] = [f"national_only:{item['scheme'].lower()}" for item in signals]
     record["eligibility"] = "UNCLEAR"
     record["nationalization_signals"] = [item["scheme"] for item in signals]

@@ -1,5 +1,6 @@
 package com.jobradar.app.data
 
+import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.trust.EmployerLegitimacy
 import com.jobradar.core.trust.ListingAuthenticity
@@ -169,6 +170,19 @@ class DiscoveryClientTest {
         assertEquals(listOf("excel", "sql"), stringifiedListing?.requiredSkills)
         assertEquals(listOf("tableau"), stringifiedListing?.preferredSkills)
         assertEquals(listOf("finance"), stringifiedListing?.domainTags)
+    }
+
+    @Test
+    fun `gcc nationalization eligibility tags reach the listing`() {
+        val row = Json.parseToJsonElement(
+            """{"id":"gcc-1","title":"HSE Engineer","company":"QatarEnergy","job_url":"https://example.invalid/gcc-1","location_text":"Doha, Qatar","eligibility":"UNCLEAR","eligibility_evidence":[{"source":"Qatarisation","quote":"Qatari nationals"}],"eligibility_blockers":["national_only:qatarisation"]}""",
+        ).jsonObject
+
+        val listing = DiscoveryClient.parseSearchListing(row)
+
+        assertEquals(EligibilityState.UNCLEAR, listing?.eligibility)
+        assertEquals(listOf("Qatarisation: \"Qatari nationals\""), listing?.eligibilityEvidence)
+        assertEquals(listOf("national_only:qatarisation"), listing?.eligibilityBlockers)
     }
 
     @Test

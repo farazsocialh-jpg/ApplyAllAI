@@ -927,15 +927,18 @@ object DiscoveryClient {
             eligibility = EligibilityState.fromWire(obj.str("eligibility")),
             eligibilityEvidence = (obj["eligibility_evidence"] as? JsonArray)
                 ?.mapNotNull { item ->
-                    val evidence = item as? JsonObject
-                    evidence?.str("source")?.let { source ->
-                        val quote = evidence.str("quote")
-                        val where = evidence.str("location")
-                        when {
-                            quote != null && where != null -> "$source · $where: \"$quote\""
-                            quote != null -> "$source: \"$quote\""
-                            else -> evidence.str("observed_at")?.let { "$source ($it)" } ?: source
+                    when (item) {
+                        is JsonObject -> item.str("source")?.let { source ->
+                            val quote = item.str("quote")
+                            val where = item.str("location")
+                            when {
+                                quote != null && where != null -> "$source · $where: \"$quote\""
+                                quote != null -> "$source: \"$quote\""
+                                else -> item.str("observed_at")?.let { "$source ($it)" } ?: source
+                            }
                         }
+                        is JsonPrimitive -> item.takeIf { it.isString }?.content
+                        else -> null
                     }
                 }
                 .orEmpty(),

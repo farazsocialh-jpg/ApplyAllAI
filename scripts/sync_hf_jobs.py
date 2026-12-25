@@ -117,6 +117,10 @@ JD_DESC_COLS = [
     "sections_json", "requirements_detail_json", "is_truncated", "description_hash",
 ]
 
+ELIGIBILITY_COLS = [
+    "eligibility", "eligibility_evidence", "eligibility_blockers",
+]
+
 
 def load_country_to_region():
     try:
@@ -377,8 +381,39 @@ def deduplicate_records(records):
     return deduped
 
 
+def _json_array_value(value):
+    if isinstance(value, list):
+        return value
+    if value is None or value == "":
+        return []
+    text = str(value).strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            parsed = json.loads(text)
+            return parsed if isinstance(parsed, list) else []
+        except Exception:
+            return []
+    return [s.strip() for s in text.split(",") if s.strip()]
+
+
+def _json_array_text(value):
+    return json.dumps(
+        _json_array_value(value), ensure_ascii=False, separators=(",", ":"), default=str
+    )
+
+
 def _enrich_record(record, taxonomy, fetch_sources, classify_remote, fallback_re):
     r = dict(record)
+    r["eligibility"] = str(r.get("eligibility") or "UNCLEAR").strip() or "UNCLEAR"
+    r["eligibility_evidence"] = _json_array_text(r.get("eligibility_evidence"))
+    blockers = _json_array_value(r.get("eligibility_blockers"))
+    r["eligibility_blockers"] = json.dumps(
+        [str(b) for b in blockers if b is not None],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
     import career_taxonomy
 
     career_taxonomy.classify_record(r, taxonomy)
@@ -485,7 +520,7 @@ def _build_listings(rows) -> list:
         "source_name", "parse_status", "parse_confidence", "min_years_exp",
         "work_mode", "visa_sponsorship", "required_skills_json",
         "preferred_skills_json", "domain_tags_json", "freshness_days",
-        "is_truncated",
+        "is_truncated", "eligibility", "eligibility_evidence", "eligibility_blockers",
     ]
     listings = []
     for row in rows:
@@ -501,6 +536,11 @@ def _build_listings(rows) -> list:
             else ("remote" if remote_flag else "unknown")
         )
         item.setdefault("employment_type", "full-time")
+        item["eligibility"] = str(item.get("eligibility") or "UNCLEAR").strip() or "UNCLEAR"
+        item["eligibility_evidence"] = _json_array_value(item.get("eligibility_evidence"))
+        item["eligibility_blockers"] = [
+            str(b) for b in _json_array_value(item.get("eligibility_blockers")) if b is not None
+        ]
         skills = [s for s in str(item.pop("skills_tags", "") or "").split(",") if s]
         item["skills"] = skills
         item.setdefault("salary_currency", None)
@@ -591,6 +631,9 @@ def write_edge_shard(
         field_expr("domain_tags_json", "'[]'", coalesce_sql="'[]'"),
         field_expr("freshness_days", "0", cast="INTEGER", coalesce_sql="0"),
         field_expr("is_truncated", "FALSE", cast="BOOLEAN", coalesce_sql="FALSE"),
+        field_expr("eligibility", "'UNCLEAR'", coalesce_sql="'UNCLEAR'"),
+        field_expr("eligibility_evidence", "'[]'", coalesce_sql="'[]'"),
+        field_expr("eligibility_blockers", "'[]'", coalesce_sql="'[]'"),
     ])
 
     primary = None
@@ -727,6 +770,73 @@ def _published_completeness(con, token):
             _is_parsed_current(parse_status, required_skills_json, parser_version),
         )
     return state
+
+
+def _index_select_columns(con, path):
+    """Select INDEX_COLS from an older partition that may lack newer extras."""
+    names = [d[0] for d in con.execute(
+        "SELECT * FROM read_parquet(?) LIMIT 0", [path]
+    ).description]
+    parts = []
+    for col in BASE_INDEX_COLS:
+        if col == "posted_at":
+            parts.append("TRY_CAST(posted_at AS DATE) AS posted_at")
+        elif col == "closing_date":
+            parts.append("TRY_CAST(closing_date AS DATE) AS closing_date")
+        elif col in ("salary_min", "salary_max"):
+            parts.append(
+                f"CASE WHEN isfinite(TRY_CAST({col} AS DOUBLE)) "
+                f"AND TRY_CAST({col} AS DOUBLE) > 0 "
+                f"AND TRY_CAST({col} AS DOUBLE) <= 1000000 "
+                f"THEN TRY_CAST({col} AS DOUBLE) ELSE NULL END AS {col}"
+            )
+        else:
+            parts.append(col)
+    parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
+    parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
+    parts.append("COALESCE(remote_scope, 'UNCLEAR') AS remote_scope" if "remote_scope" in names else "'UNCLEAR' AS remote_scope")
+    for col in PROVENANCE_COLS:
+        if col in names:
+            parts.append(f"COALESCE(CAST({col} AS VARCHAR), '') AS {col}")
+        elif col in ("source_id", "career_family"):
+            parts.append(f"'unknown' AS {col}")
+        else:
+            parts.append(f"'' AS {col}")
+    if "parse_status" in names:
+        parts.append("COALESCE(NULLIF(CAST(parse_status AS VARCHAR), ''), 'unparsed') AS parse_status")
+    else:
+        parts.append("'unparsed' AS parse_status")
+    if "parse_confidence" in names:
+        parts.append("COALESCE(TRY_CAST(parse_confidence AS DOUBLE), 0.0) AS parse_confidence")
+    else:
+        parts.append("CAST(0.0 AS DOUBLE) AS parse_confidence")
+    if "min_years_exp" in names:
+        parts.append("TRY_CAST(min_years_exp AS INTEGER) AS min_years_exp")
+    else:
+        parts.append("CAST(NULL AS INTEGER) AS min_years_exp")
+    for col, default in (
+        ("work_mode", "'unknown'"),
+        ("visa_sponsorship", "'unknown'"),
+        ("required_skills_json", "'[]'"),
+        ("preferred_skills_json", "'[]'"),
+        ("domain_tags_json", "'[]'"),
+        ("eligibility", "'UNCLEAR'"),
+        ("eligibility_evidence", "'[]'"),
+        ("eligibility_blockers", "'[]'"),
+    ):
+        if col in names:
+            parts.append(f"COALESCE(NULLIF(CAST({col} AS VARCHAR), ''), {default}) AS {col}")
+        else:
+            parts.append(f"{default} AS {col}")
+    if "freshness_days" in names:
+        parts.append("COALESCE(TRY_CAST(freshness_days AS INTEGER), 0) AS freshness_days")
+    else:
+        parts.append("CAST(0 AS INTEGER) AS freshness_days")
+    if "is_truncated" in names:
+        parts.append("COALESCE(TRY_CAST(is_truncated AS BOOLEAN), FALSE) AS is_truncated")
+    else:
+        parts.append("FALSE AS is_truncated")
+    return ", ".join(parts)
 
 
 def main(argv=None):
@@ -1218,6 +1328,9 @@ def main(argv=None):
         "required_skills_json": "VARCHAR DEFAULT '[]'",
         "preferred_skills_json": "VARCHAR DEFAULT '[]'",
         "domain_tags_json": "VARCHAR DEFAULT '[]'",
+        "eligibility": "VARCHAR DEFAULT 'UNCLEAR'",
+        "eligibility_evidence": "VARCHAR DEFAULT '[]'",
+        "eligibility_blockers": "VARCHAR DEFAULT '[]'",
         "freshness_days": "INTEGER DEFAULT 0",
         "sections_json": "VARCHAR DEFAULT '{}'",
         "requirements_detail_json": "VARCHAR DEFAULT '[]'",
@@ -1260,6 +1373,9 @@ def main(argv=None):
             COALESCE(NULLIF(CAST(required_skills_json AS VARCHAR), ''), '[]') AS required_skills_json,
             COALESCE(NULLIF(CAST(preferred_skills_json AS VARCHAR), ''), '[]') AS preferred_skills_json,
             COALESCE(NULLIF(CAST(domain_tags_json AS VARCHAR), ''), '[]') AS domain_tags_json,
+            COALESCE(NULLIF(CAST(eligibility AS VARCHAR), ''), 'UNCLEAR') AS eligibility,
+            COALESCE(NULLIF(CAST(eligibility_evidence AS VARCHAR), ''), '[]') AS eligibility_evidence,
+            COALESCE(NULLIF(CAST(eligibility_blockers AS VARCHAR), ''), '[]') AS eligibility_blockers,
             COALESCE(TRY_CAST(freshness_days AS INTEGER), 0) AS freshness_days,
             COALESCE(NULLIF(CAST(sections_json AS VARCHAR), ''), '{}') AS sections_json,
             COALESCE(NULLIF(CAST(requirements_detail_json AS VARCHAR), ''), '[]') AS requirements_detail_json,
@@ -1354,7 +1470,8 @@ def main(argv=None):
                COALESCE(d.remote_scope, 'UNCLEAR') AS remote_scope,
                d.parse_status, d.parse_confidence, d.min_years_exp, d.work_mode,
                d.visa_sponsorship, d.required_skills_json, d.preferred_skills_json,
-               d.domain_tags_json, d.freshness_days,
+               d.domain_tags_json, d.eligibility, d.eligibility_evidence,
+               d.eligibility_blockers, d.freshness_days,
                d.sections_json, d.requirements_detail_json, d.is_truncated, d.description_hash,
                COALESCE(NULLIF(d.source_id, ''), 'unknown') AS source_id,
                d.source_name, d.source_url, d.source_job_id,
@@ -1424,69 +1541,13 @@ def main(argv=None):
         "first_seen_at, last_seen_at, ingested_at, country_code, career_family, "
         "content_hash, deduplication_key, parse_status, parse_confidence, "
         "min_years_exp, work_mode, visa_sponsorship, required_skills_json, "
-        "preferred_skills_json, domain_tags_json, freshness_days, is_truncated"
+        "preferred_skills_json, domain_tags_json, eligibility, eligibility_evidence, "
+        "eligibility_blockers, freshness_days, is_truncated"
     )
 
     def index_select(path):
         """Select INDEX_COLS from an older partition that may lack the extras."""
-        names = [d[0] for d in con.execute("SELECT * FROM read_parquet(?) LIMIT 0", [path]).description]
-        parts = []
-        for col in BASE_INDEX_COLS:
-            if col == "posted_at":
-                parts.append("TRY_CAST(posted_at AS DATE) AS posted_at")
-            elif col == "closing_date":
-                parts.append("TRY_CAST(closing_date AS DATE) AS closing_date")
-            elif col in ("salary_min", "salary_max"):
-                parts.append(
-                    f"CASE WHEN isfinite(TRY_CAST({col} AS DOUBLE)) "
-                    f"AND TRY_CAST({col} AS DOUBLE) > 0 "
-                    f"AND TRY_CAST({col} AS DOUBLE) <= 1000000 "
-                    f"THEN TRY_CAST({col} AS DOUBLE) ELSE NULL END AS {col}"
-                )
-            else:
-                parts.append(col)
-        parts.append("COALESCE(skills_tags, '') AS skills_tags" if "skills_tags" in names else "'' AS skills_tags")
-        parts.append("COALESCE(region, '') AS region" if "region" in names else "'' AS region")
-        parts.append("COALESCE(remote_scope, 'UNCLEAR') AS remote_scope" if "remote_scope" in names else "'UNCLEAR' AS remote_scope")
-        for col in PROVENANCE_COLS:
-            if col in names:
-                parts.append(f"COALESCE(CAST({col} AS VARCHAR), '') AS {col}")
-            elif col in ("source_id", "career_family"):
-                parts.append(f"'unknown' AS {col}")
-            else:
-                parts.append(f"'' AS {col}")
-        if "parse_status" in names:
-            parts.append("COALESCE(NULLIF(CAST(parse_status AS VARCHAR), ''), 'unparsed') AS parse_status")
-        else:
-            parts.append("'unparsed' AS parse_status")
-        if "parse_confidence" in names:
-            parts.append("COALESCE(TRY_CAST(parse_confidence AS DOUBLE), 0.0) AS parse_confidence")
-        else:
-            parts.append("CAST(0.0 AS DOUBLE) AS parse_confidence")
-        if "min_years_exp" in names:
-            parts.append("TRY_CAST(min_years_exp AS INTEGER) AS min_years_exp")
-        else:
-            parts.append("CAST(NULL AS INTEGER) AS min_years_exp")
-        for col, default in (
-            ("work_mode", "'unknown'"),
-            ("visa_sponsorship", "'unknown'"),
-            ("required_skills_json", "'[]'"),
-            ("preferred_skills_json", "'[]'"),
-            ("domain_tags_json", "'[]'"),
-        ):
-            if col in names:
-                parts.append(f"COALESCE(NULLIF(CAST({col} AS VARCHAR), ''), {default}) AS {col}")
-            else:
-                parts.append(f"{default} AS {col}")
-        if "freshness_days" in names:
-            parts.append("COALESCE(TRY_CAST(freshness_days AS INTEGER), 0) AS freshness_days")
-        else:
-            parts.append("CAST(0 AS INTEGER) AS freshness_days")
-        if "is_truncated" in names:
-            parts.append("COALESCE(TRY_CAST(is_truncated AS BOOLEAN), FALSE) AS is_truncated")
-        else:
-            parts.append("FALSE AS is_truncated")
-        return ", ".join(parts)
+        return _index_select_columns(con, path)
 
     def desc_select(path):
         """Select description columns from an older file that may lack extras."""
@@ -1655,6 +1716,9 @@ def main(argv=None):
                         TRY_CAST(required_skills_json AS VARCHAR) AS required_skills_json,
                         TRY_CAST(preferred_skills_json AS VARCHAR) AS preferred_skills_json,
                         TRY_CAST(domain_tags_json AS VARCHAR) AS domain_tags_json,
+                        TRY_CAST(eligibility AS VARCHAR) AS eligibility,
+                        TRY_CAST(eligibility_evidence AS VARCHAR) AS eligibility_evidence,
+                        TRY_CAST(eligibility_blockers AS VARCHAR) AS eligibility_blockers,
                         TRY_CAST(freshness_days AS INTEGER) AS freshness_days,
                         TRY_CAST(is_truncated AS BOOLEAN) AS is_truncated
                     FROM merged_index_dedup
