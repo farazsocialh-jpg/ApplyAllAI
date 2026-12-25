@@ -2875,6 +2875,109 @@ async def _enrich_with_details(records: list[dict[str, Any]], base_url: str, max
     return out
 
 
+GCC_BLOCKED_EXTERNAL_SOURCES = {
+    "gulftalent": "blocked by Cloudflare/WAF on CI runners",
+    "expatriates": "blocked by Cloudflare/WAF on CI runners",
+    "bahrain_csb": "blocked by Cloudflare/WAF on CI runners",
+    "naukrigulf": "unreachable from CI runners (timeout/WAF)",
+    "dubai_careers": "unreachable from CI runners (timeout/WAF)",
+    "kawader": "unreachable from CI runners (timeout/WAF)",
+    "jadarat": "unreachable from CI runners (DNS/network)",
+    "qatarliving": "blocked by Cloudflare/WAF on CI runners",
+    "founditgulf": "blocked by Cloudflare/WAF on CI runners",
+    "tanqeeb": "blocked by Cloudflare/WAF on CI runners",
+    "laimoon": "unreachable from CI runners (DNS)",
+    "indeed_gcc": "blocked by Cloudflare/WAF on CI runners",
+}
+
+# Optional GCC secondary regional boards (evaluated behind source flags).
+GCC_SECONDARY_BOARDS = {
+    "founditgulf": {
+        "url": "https://www.founditgulf.com/",
+        "country": None,
+        "name": "Foundit Gulf",
+        "multi_country": True,
+        "enabled": False,
+    },
+    "qureos": {
+        "url": "https://qureos.com/jobs",
+        "country": "AE",
+        "name": "Qureos",
+        "multi_country": False,
+        "enabled": False,
+    },
+    "laimoon": {
+        "url": "https://www.laimoon.com/",
+        "country": "AE",
+        "name": "Laimoon",
+        "multi_country": False,
+        "enabled": False,
+    },
+    "tanqeeb": {
+        "url": "https://www.tanqeeb.com/",
+        "country": None,
+        "name": "Tanqeeb",
+        "multi_country": True,
+        "enabled": False,
+    },
+}
+
+
+def _extract_next_data_jobs(soup: BeautifulSoup, base_url: str) -> list[dict[str, Any]]:
+    """Extract job-like records from a Next.js ``__NEXT_DATA__`` JSON blob."""
+    script = soup.find("script", id="__NEXT_DATA__")
+    if not script or not script.string:
+        return []
+    try:
+        data = json.loads(script.string)
+    except Exception:
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def walk(node: Any, depth: int = 0) -> None:
+        if depth > 8 or len(out) >= 100:
+            return
+        if isinstance(node, dict):
+            title = node.get("title") or node.get("job_title") or node.get("jobTitle")
+            url = (
+                node.get("url") or node.get("apply_url") or node.get("job_url")
+                or node.get("slug") or node.get("absolute_url")
+            )
+            if isinstance(title, str) and isinstance(url, str) and len(title.strip()) >= 4:
+                resolved = _strip_tracking(_resolve_url(base_url, url.strip()))
+                if resolved and resolved not in seen and _is_job_url(resolved):
+                    seen.add(resolved)
+                    out.append({
+                        "title": title,
+                        "apply_url": resolved,
+                        "company": node.get("company") or node.get("company_name"),
+                        "location": node.get("location") or node.get("city"),
+                        "country": node.get("country"),
+                        "description_text": node.get("description") or node.get("summary") or "",
+                        "posted_at": node.get("posted_at") or node.get("published_at") or node.get("created_at"),
+                    })
+            for value in node.values():
+                walk(value, depth + 1)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item, depth + 1)
+
+    walk(data)
+    return out
+
+
+def _is_blocked_external_failure(source_id: str, exc: BaseException, status: int | None) -> bool:
+    if source_id in GCC_BLOCKED_EXTERNAL_SOURCES:
+        return True
+    if status in (401, 403, 429):
+        return True
+    if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError, httpx.RemoteProtocolError)):
+        return True
+    lower = f"{type(exc).__name__} {exc}".lower()
+    return "timeout" in lower or "timed out" in lower or "nodename" in lower or "name or service not known" in lower
+
+
 async def _collect_source(
     source_id: str,
     url: str,
@@ -2909,9 +3012,24 @@ async def _collect_source(
             hc = _extract_html_cards(soup, base_url, selectors or {})
             if hc:
                 candidates.extend(hc)
+            # 4. Next.js embedded state (for example qatarliving.com)
+            if not candidates:
+                nx = _extract_next_data_jobs(soup, base_url)
+                if nx:
+                    candidates.extend(nx)
     except Exception as exc:
+        status = getattr(r, "status_code", None)
+        if status is None:
+            status = _http_status_from_exception(exc)
         print(f"[{source_id}] error: {exc}")
-        return _finish_source(source_id, category, out, error=exc, http_status=getattr(r, "status_code", None), country=default_country)
+        if _is_blocked_external_failure(source_id, exc, status):
+            reason = GCC_BLOCKED_EXTERNAL_SOURCES.get(source_id)
+            message = reason or f"{source_id} unreachable/blocked: {type(exc).__name__}: {str(exc)[:200]}"
+            return _finish_source(
+                source_id, category, out, http_status=status, country=default_country,
+                status=BLOCKED_EXTERNAL, message=message,
+            )
+        return _finish_source(source_id, category, out, error=exc, http_status=status, country=default_country)
 
     http_status = getattr(r, "status_code", 200) if r is not None else None
 
@@ -3035,7 +3153,10 @@ async def _collect_source(
                 continue
         final.append(rec)
 
-    return _finish_source(source_id, category, final, http_status=http_status, country=default_country)
+    return _finish_source(
+        source_id, category, final, http_status=http_status, country=default_country,
+        warnings=None if final else ["no_listings_extracted"],
+    )
 
 
 # Source-specific wrappers (each uses actual public listing URL and appropriate selectors)
@@ -3100,6 +3221,49 @@ async def fetch_bahrain_csb(search_terms=None):
 
 async def fetch_kuwait_csc(search_terms=None):
     return await _collect_source("kuwait_csc", "https://www.csc.gov.kw/", "KW", "Kuwait Civil Service Commission", "government_portal")
+
+async def fetch_indeed_gcc(search_terms=None):
+    """Optional Indeed GCC evaluator: stops at the first WAF/403 block."""
+    out: list[dict[str, Any]] = []
+    for cc, host in (
+        ("AE", "ae.indeed.com"), ("SA", "sa.indeed.com"), ("QA", "qa.indeed.com"),
+        ("KW", "kw.indeed.com"), ("BH", "bh.indeed.com"), ("OM", "om.indeed.com"),
+    ):
+        recs = await _collect_source(
+            "indeed_gcc", f"https://{host}/jobs?q=engineer", cc, "Indeed GCC",
+            "regional_job_board", fetch_details=False,
+        )
+        out.extend(recs)
+        executions = source_runtime.get_executions()
+        if executions and executions[-1].get("status") == BLOCKED_EXTERNAL:
+            break
+    return out
+
+
+async def fetch_gcc_secondary_boards(source_filter: str = "all", country_filter: str | None = None) -> list[dict[str, Any]]:
+    """Optional GCC regional board evaluation behind GCC_ENABLE_SECONDARY_BOARDS."""
+    flag = str(os.environ.get("GCC_ENABLE_SECONDARY_BOARDS", "")).strip().lower() in ("1", "true", "yes")
+    source_filter = (source_filter or "all").strip().lower()
+    out: list[dict[str, Any]] = []
+    if source_filter == "dubizzle_jobs" or (flag and source_filter in ("", "all", "portals")):
+        out.extend(await fetch_dubizzle_jobs())
+    for name, cfg in GCC_SECONDARY_BOARDS.items():
+        selected = source_filter == name or (
+            flag and source_filter in ("", "all", "portals") and cfg.get("enabled")
+        )
+        if not selected:
+            continue
+        if country_filter and cfg.get("country") and cfg["country"] != country_filter:
+            continue
+        recs = await _collect_source(
+            name, cfg["url"], cfg.get("country"), cfg["name"], "regional_job_board",
+            multi_country=bool(cfg.get("multi_country")),
+        )
+        out.extend(recs)
+    if source_filter == "indeed_gcc" or (flag and source_filter in ("", "all", "portals")):
+        out.extend(await fetch_indeed_gcc())
+    return out
+
 
 # Free zero-key national/global sources only. Jooble, Adzuna and Reed are
 # deliberately absent: they are disabled paid third-party job APIs.
@@ -3193,6 +3357,7 @@ SOURCE_OWNERSHIP = {
     "stapply": "global_snapshot",
     "stapply_parquet": "global_snapshot",
     "ats": "global_snapshot",
+    "gcc_ats": "mena",
     **PORTAL_SOURCE_OWNERS,
     **NATIONAL_SOURCE_OWNERS,
 }
@@ -3254,6 +3419,12 @@ SOURCE_FILTER_LIMITATIONS = {
     "beoe": "country upstream (PK only); career family downstream only",
     "fpsc": "country upstream (PK only); career family downstream only",
     "ppsc": "country upstream (PK only); career family downstream only",
+    "gcc_ats": "country upstream via registry (QA/AE/SA/KW/BH/OM/GCC); career family downstream only",
+    "founditgulf": "country downstream only; career family downstream only",
+    "qureos": "country upstream (AE only); career family downstream only",
+    "laimoon": "country upstream (AE only); career family downstream only",
+    "tanqeeb": "country downstream only; career family downstream only",
+    "indeed_gcc": "country upstream (AE/SA/QA/KW/BH/OM only); career family downstream only",
     "gulftalent": "country downstream only; career family downstream only",
     "naukrigulf": "country downstream only; career family downstream only",
     "dubizzle_jobs": "country upstream (AE only); career family downstream only",
@@ -3432,6 +3603,15 @@ async def fetch_region_async(
             if source_filter not in ("", "all"):
                 national_records = [r for r in national_records if str(r.get("source", "")).lower() == source_filter]
             out.extend(national_records)
+            if region_name == "mena":
+                if _source_enabled("gcc_ats"):
+                    try:
+                        import gcc_ats
+                        out.extend(await gcc_ats.fetch_gcc_records(country_filter=country))
+                    except Exception as e:
+                        print(f"[gcc_ats] {e}")
+                        _finish_source("gcc_ats", "gcc_employer_ats", [], error=e)
+                out.extend(await fetch_gcc_secondary_boards(source_filter, country))
 
     stats = {"records_before_country_filter": len(out)}
     if country and apply_filters:
@@ -3494,7 +3674,9 @@ def _known_country_codes() -> set[str]:
 
 
 def _valid_source_values() -> set[str]:
-    values = {"all", "stapply", "stapply_parquet", "ats", "portals", "jobspy"}
+    values = {"all", "stapply", "stapply_parquet", "ats", "portals", "jobspy", "gcc_ats"}
+    values.update(GCC_SECONDARY_BOARDS.keys())
+    values.update({"dubizzle_jobs", "indeed_gcc"})
     values.update(NATIONAL_SOURCES.keys())
     values.update(ATS_SOURCE_NAMES)
     values.update(PORTAL_FEEDS)

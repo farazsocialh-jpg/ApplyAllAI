@@ -347,7 +347,7 @@ object RadarRanker {
         return 6371.0 * 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
     }
 
-    private fun normalizeApplyUrl(url: String): String {
+    internal fun normalizeApplyUrl(url: String): String {
         return try {
             val uri = java.net.URI(url.trim())
             ((uri.host ?: "").lowercase()) + (uri.path ?: "").trimEnd('/')
@@ -356,7 +356,7 @@ object RadarRanker {
         }
     }
 
-    private fun fingerprint(listing: Listing): String =
+    internal fun fingerprint(listing: Listing): String =
         (listing.employer.trim() + "|" + listing.title.trim()).lowercase().replace(Regex("""\s+"""), " ")
 
     private fun yearsOfExperience(profile: Profile): Int? {

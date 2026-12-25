@@ -919,6 +919,8 @@ def main(argv=None):
     if max_new_jobs > 0 and len(records) > max_new_jobs:
         _CURRENT_STAGE = "backlog cap"
 
+        _gcc_backlog_countries = {"QA", "AE", "SA", "KW", "BH", "OM"}
+
         def _recency_key(r):
             posted = str(r.get("posted_at") or "")
             fresh = r.get("freshness_days")
@@ -926,7 +928,9 @@ def main(argv=None):
                 fresh_val = int(fresh) if fresh is not None else 10**9
             except (TypeError, ValueError):
                 fresh_val = 10**9
-            return (posted, -fresh_val)
+            # Keep GCC rows ahead of generic global backfill inside the cap.
+            gcc_rank = 1 if str(r.get("country") or "").upper() in _gcc_backlog_countries else 0
+            return (gcc_rank, posted, -fresh_val)
 
         records.sort(key=_recency_key, reverse=True)
         deferred = len(records) - max_new_jobs
@@ -1085,8 +1089,23 @@ def main(argv=None):
             _CURRENT_STAGE = "JD parse"
             today = date.today()
             total = len(records)
-            _log(f"JD parse: start rows={total}")
-            for i, r in enumerate(records, 1):
+            # GCC rows run first so they receive the limited 3-engine neural
+            # budget (GLiNER + ojd_daps + esco_matcher) before global backfill.
+            gcc_parse_countries = {"QA", "AE", "SA", "KW", "BH", "OM"}
+            parse_order = sorted(
+                range(len(records)),
+                key=lambda idx: (
+                    0 if str(records[idx].get("country") or "").upper() in gcc_parse_countries else 1,
+                    idx,
+                ),
+            )
+            gcc_first = sum(
+                1 for idx in parse_order
+                if str(records[idx].get("country") or "").upper() in gcc_parse_countries
+            )
+            _log(f"JD parse: start rows={total} gcc_priority_rows={gcc_first}")
+            for i, idx in enumerate(parse_order, 1):
+                r = records[idx]
                 if _STOP_REQUESTED:
                     _log(f"JD parse: SIGTERM stop at {i - 1}/{total}; saving cache")
                     break

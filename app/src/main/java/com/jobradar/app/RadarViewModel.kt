@@ -2548,12 +2548,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val roleHint = state.activePersona.targetTitles.joinToString(" ")
             val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
             update { it.copy(discoveryInFlight = true) }
-            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+            when (val shard = com.jobradar.app.data.DiscoveryClient.fetchMergedShard(
                 preferences = preferences,
                 country = shardCountry,
                 roleText = roleHint,
                 allJobs = allJobs && roleHint.isBlank(),
                 cacheDir = getApplication<Application>().cacheDir,
+                includeLinkedInGuest = true,
+                includeGccRemote = "remote" in state.workModeFilter || state.includeGlobalRemote,
             )) {
                 is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
                     withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
@@ -2732,12 +2734,14 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 // downloads and gunzips the HF CDN shard (country or GLOBAL_REMOTE).
                 val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
                 val roleHint = state.activePersona.targetTitles.joinToString(" ")
-                val shard = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
+                val shard = com.jobradar.app.data.DiscoveryClient.fetchMergedShard(
                     preferences = preferences,
                     country = state.selectedCountry.takeIf { it.isNotBlank() },
                     roleText = roleHint,
                     allJobs = allJobs,
                     cacheDir = getApplication<Application>().cacheDir,
+                    includeLinkedInGuest = true,
+                    includeGccRemote = "remote" in state.workModeFilter || state.includeGlobalRemote,
                 )
                 val listings: List<Listing>
                 val fetchedAt: Long

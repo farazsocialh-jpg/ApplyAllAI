@@ -40,6 +40,25 @@ def render_summary(manifests: list[dict], verdicts: list[dict]) -> str:
         )
         for reason in v.get("reasons") or []:
             lines.append(f"  - {reason}")
+    gcc_executions = [
+        ex
+        for m in manifests
+        for ex in (m.get("executions") or [])
+        if str(ex.get("source_id") or "").startswith("gcc_")
+    ]
+    if gcc_executions:
+        lines.append("")
+        lines.append("### GCC employer coverage")
+        lines.append("| Employer | Country | ATS | Status | HTTP | Jobs | Note |")
+        lines.append("|---|---|---|---|---|---|---|")
+        for ex in gcc_executions:
+            meta = ex.get("metadata") or {}
+            note = str(ex.get("error_message") or meta.get("note") or "")[:120].replace("|", "/")
+            lines.append(
+                f"| {meta.get('employer') or ex.get('source_id')} | {ex.get('country') or meta.get('country') or ''} | "
+                f"{meta.get('ats') or ''} | {ex.get('status')} | {ex.get('http_status') or ''} | "
+                f"{ex.get('records_accepted', 0)} | {note} |"
+            )
     lines.append("")
     lines.append("Blocked/failed source detail:")
     for m in manifests:

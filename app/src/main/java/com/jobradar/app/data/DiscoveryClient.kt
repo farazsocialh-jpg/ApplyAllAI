@@ -10,7 +10,10 @@ import com.jobradar.core.trust.ListingAuthenticity
 import com.jobradar.core.trust.RecruitmentActivity
 import com.jobradar.core.trust.TrustDraft
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -18,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import java.time.Instant
 import java.time.LocalDate
@@ -549,6 +553,219 @@ object DiscoveryClient {
         "remote", "remote only", "anywhere", "worldwide", "global", "global remote",
         "unknown", "unspecified", "multiple locations", "various", "n/a", "-",
     )
+
+    private val GCC_COUNTRY_CODES = setOf("QA", "AE", "SA", "KW", "BH", "OM")
+    private val GCC_REMOTE_TERMS = listOf(
+        "qatar", "doha", "united arab emirates", "uae", "dubai", "abu dhabi",
+        "saudi", "ksa", "riyadh", "jeddah", "kuwait", "bahrain", "oman", "muscat",
+        "gcc", "middle east", "mena",
+    )
+
+    /**
+     * On-device LinkedIn Guest job search. This uses the phone IP only and
+     * never uploads or republishes anything to Hugging Face.
+     */
+    suspend fun fetchLinkedInGuestJobs(
+        country: String?,
+        roleText: String,
+        limit: Int = 25,
+    ): List<Listing> = withContext(Dispatchers.IO) {
+        val code = normalizeCountryCode(country) ?: return@withContext emptyList()
+        val locationName = COUNTRY_NAMES.entries
+            .filter { it.value == code && it.key.length >= 3 }
+            .maxByOrNull { it.key.length }?.key
+            ?: code
+        val keywords = roleText.trim().ifBlank { "jobs" }
+        val urlStr = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search" +
+            "?keywords=" + URLEncoder.encode(keywords, "UTF-8") +
+            "&location=" + URLEncoder.encode(locationName, "UTF-8") +
+            "&start=0"
+        supervisorScope {
+            val deferred = async {
+                runCatching {
+                    val url = URL(urlStr)
+                    if (!isHttps(url)) return@runCatching emptyList()
+                    withTimeoutOrNull(8_000L) {
+                        val html = fetchGuestHtml(url)
+                        parseLinkedInGuestHtml(html, locationName)
+                    } ?: emptyList()
+                }.getOrDefault(emptyList())
+            }
+            deferred.await().take(limit.coerceAtLeast(1))
+        }
+    }
+
+    /** Parse LinkedIn Guest search HTML cards into the shared Listing model. */
+    internal fun parseLinkedInGuestHtml(html: String, fallbackLocation: String = ""): List<Listing> {
+        if (html.isBlank()) return emptyList()
+        val results = mutableListOf<Listing>()
+        val titleRe = Regex("""<h3[^>]*base-search-card__title[^>]*>(.*?)</h3>""", RegexOption.DOT_MATCHES_ALL)
+        val companyRe = Regex("""<h4[^>]*base-search-card__subtitle[^>]*>(.*?)</h4>""", RegexOption.DOT_MATCHES_ALL)
+        val locationRe = Regex("""job-search-card__location[^>]*>(.*?)</span>""", RegexOption.DOT_MATCHES_ALL)
+        val linkRe = Regex("""base-card__full-link[^>]*href="([^"]+)"""", RegexOption.DOT_MATCHES_ALL)
+        val timeRe = Regex("""<time[^>]*datetime="([^"]+)"""", RegexOption.DOT_MATCHES_ALL)
+        for (block in html.split("data-entity-urn=\"urn:li:jobPosting:").drop(1)) {
+            val id = block.substringBefore('"').trim()
+            val segment = block.substringBefore("</li>")
+            val rawLink = linkRe.find(segment)?.groupValues?.get(1)
+                ?: Regex("""href="([^"]*linkedin\.com/jobs/view/[^"]+)"""").find(segment)?.groupValues?.get(1)
+                ?: continue
+            val applyUrl = rawLink.replace("&amp;", "&").trim()
+            val title = linkedInText(titleRe.find(segment)?.groupValues?.get(1).orEmpty())
+            if (title.isEmpty()) continue
+            val company = linkedInText(companyRe.find(segment)?.groupValues?.get(1).orEmpty())
+                .ifBlank { "Unspecified employer" }
+            val location = linkedInText(locationRe.find(segment)?.groupValues?.get(1).orEmpty())
+                .ifBlank { fallbackLocation }
+            val postedAt = timeRe.find(segment)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+            val isRemote = location.contains("remote", ignoreCase = true)
+            results += Listing(
+                id = "linkedin-guest-$id",
+                title = title,
+                employer = company,
+                location = location.ifBlank { "Remote" },
+                remote = isRemote,
+                workMode = if (isRemote) "remote" else "unknown",
+                employmentType = "Full-Time",
+                salaryMin = null,
+                salaryMax = null,
+                description = "$title at $company",
+                skills = emptyList(),
+                postedHoursAgo = hoursSince(postedAt) ?: 24.0,
+                postedAt = postedAt,
+                sourceTier = 2,
+                sourceLabel = "linkedin_guest",
+                sourceName = "LinkedIn",
+                applyUrl = applyUrl,
+                trust = TrustDraft(
+                    employer = EmployerLegitimacy.PROBABLE,
+                    listing = ListingAuthenticity.CORROBORATED_BOARD,
+                    activity = RecruitmentActivity.PUBLISHED_ACTIVITY_UNKNOWN,
+                    evidence = listOf("LinkedIn guest job search (on-device, never republished)"),
+                ),
+            )
+        }
+        return results.distinctBy { it.id }
+    }
+
+    private fun linkedInText(raw: String): String =
+        stripHtml(raw).replace(Regex("\\s+"), " ").trim()
+
+    /**
+     * Merge extra on-device rows with the HF shard, reusing the same URL and
+     * employer|title fingerprint rules as RadarRanker.
+     */
+    internal fun mergeAndDedupListings(primary: List<Listing>, extra: List<Listing>): List<Listing> {
+        val seenIds = mutableSetOf<String>()
+        val seenUrls = mutableSetOf<String>()
+        val seenFingerprints = mutableSetOf<String>()
+        val out = mutableListOf<Listing>()
+        for (listing in primary + extra) {
+            if (listing.id in seenIds) continue
+            val urlKey = RadarRanker.normalizeApplyUrl(listing.applyUrl)
+            val fpKey = RadarRanker.fingerprint(listing)
+            if (urlKey.isNotEmpty() && urlKey in seenUrls) continue
+            if (fpKey in seenFingerprints) continue
+            seenIds += listing.id
+            if (urlKey.isNotEmpty()) seenUrls += urlKey
+            seenFingerprints += fpKey
+            out += listing
+        }
+        return out
+    }
+
+    /** True when a GLOBAL_REMOTE role targets the selected GCC country or region. */
+    internal fun targetsGccRemote(listing: Listing, targetCountry: String): Boolean {
+        val code = targetCountry.trim().uppercase()
+        if (code !in GCC_COUNTRY_CODES) return false
+        val countryName = COUNTRY_NAMES.entries
+            .filter { it.value == code && it.key.length >= 3 }
+            .maxByOrNull { it.key.length }?.key.orEmpty()
+        val haystack = listOf(
+            listing.location,
+            listing.title,
+            listing.description,
+            listing.remoteCountries.joinToString(" "),
+        ).joinToString(" ").lowercase()
+        if (Regex("(?<![a-z])" + Regex.escape(code.lowercase()) + "(?![a-z])").containsMatchIn(haystack)) return true
+        if (countryName.isNotEmpty() && haystack.contains(countryName)) return true
+        return GCC_REMOTE_TERMS.any { haystack.contains(it) }
+    }
+
+    private fun fetchGuestHtml(url: URL): String {
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 8_000
+            useCaches = false
+            instanceFollowRedirects = true
+            setRequestProperty("Accept", "text/html,application/xhtml+xml")
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",
+            )
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            return String(connection.inputStream.use { it.readBytes() }, Charsets.UTF_8)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Shard fetch plus fail-soft on-device LinkedIn Guest merge, and optional
+     * GCC-targeted GLOBAL_REMOTE rows when the user has remote enabled.
+     */
+    suspend fun fetchMergedShard(
+        preferences: SharedPreferences,
+        country: String?,
+        roleText: String,
+        allJobs: Boolean = false,
+        cacheDir: java.io.File? = null,
+        page: Int = 0,
+        includeLinkedInGuest: Boolean = true,
+        includeGccRemote: Boolean = false,
+    ): EdgeShardResult = withContext(Dispatchers.IO) {
+        supervisorScope {
+            val shardDeferred = async {
+                fetchEdgeShard(preferences, country, roleText, allJobs, cacheDir, page)
+            }
+            val guestDeferred = async {
+                if (includeLinkedInGuest && page <= 0 && !country.isNullOrBlank()) {
+                    runCatching { fetchLinkedInGuestJobs(country, roleText) }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+            val remoteDeferred = async {
+                val code = normalizeCountryCode(country)
+                if (includeGccRemote && page <= 0 && code in GCC_COUNTRY_CODES) {
+                    when (val remoteShard = fetchEdgeShard(preferences, "GLOBAL_REMOTE", roleText, allJobs, cacheDir, page)) {
+                        is EdgeShardResult.Updated -> remoteShard.listings.filter { targetsGccRemote(it, code!!) }
+                        else -> emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+            }
+            val shard = shardDeferred.await()
+            val guest = runCatching { guestDeferred.await() }.getOrDefault(emptyList())
+            val remote = runCatching { remoteDeferred.await() }.getOrDefault(emptyList())
+            val extras = mergeAndDedupListings(remote, guest)
+            when (shard) {
+                is EdgeShardResult.Updated -> {
+                    val merged = mergeAndDedupListings(shard.listings, extras)
+                    EdgeShardResult.Updated(merged, merged.size, shard.fetchedAtMillis)
+                }
+                is EdgeShardResult.Failure -> {
+                    if (extras.isNotEmpty()) EdgeShardResult.Updated(extras, extras.size) else shard
+                }
+                else -> shard
+            }
+        }
+    }
 
     /**
      * On-device fallback: the zero-key Remotive and Arbeitnow feeds, normalized

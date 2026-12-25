@@ -170,4 +170,67 @@ class DiscoveryClientTest {
         assertEquals(listOf("tableau"), stringifiedListing?.preferredSkills)
         assertEquals(listOf("finance"), stringifiedListing?.domainTags)
     }
+
+    @Test
+    fun `linkedin guest html cards become listings`() {
+        val html = """
+            <li>
+              <div class="base-card base-search-card job-search-card" data-entity-urn="urn:li:jobPosting:4367720525">
+                <a class="base-card__full-link" href="https://qa.linkedin.com/jobs/view/data-analyst-at-qatarenergy-4367720525?refId=x&amp;trackingId=y"></a>
+                <div class="base-search-card__info">
+                  <h3 class="base-search-card__title">
+                    Petroleum Data Analyst
+                  </h3>
+                  <h4 class="base-search-card__subtitle"><a>QatarEnergy</a></h4>
+                  <span class="job-search-card__location">Doha, Qatar</span>
+                  <time datetime="2026-12-24"></time>
+                </div>
+              </div>
+            </li>
+        """.trimIndent()
+
+        val listings = DiscoveryClient.parseLinkedInGuestHtml(html, "Qatar")
+
+        assertEquals(1, listings.size)
+        val listing = listings.single()
+        assertEquals("linkedin-guest-4367720525", listing.id)
+        assertEquals("Petroleum Data Analyst", listing.title)
+        assertEquals("QatarEnergy", listing.employer)
+        assertEquals("Doha, Qatar", listing.location)
+        assertTrue(listing.applyUrl.contains("refId=x&trackingId=y"))
+        assertEquals("LinkedIn", listing.sourceName)
+    }
+
+    @Test
+    fun `merge dedups by normalized url and employer title fingerprint`() {
+        val primary = listing("hf-1", "Doha, Qatar", "Data Analyst").copy(
+            employer = "QatarEnergy",
+            applyUrl = "https://example.invalid/jobs/1?utm_source=hf",
+        )
+        val sameUrl = listing("li-1", "Doha, Qatar", "Data Analyst").copy(
+            employer = "QatarEnergy",
+            applyUrl = "https://example.invalid/jobs/1?refId=li",
+        )
+        val sameFingerprint = listing("li-2", "Doha, Qatar", "Data Analyst").copy(
+            employer = "QatarEnergy",
+            applyUrl = "https://other.invalid/jobs/2",
+        )
+        val fresh = listing("li-3", "Doha, Qatar", "HSE Engineer").copy(
+            employer = "QatarEnergy",
+            applyUrl = "https://other.invalid/jobs/3",
+        )
+
+        val merged = DiscoveryClient.mergeAndDedupListings(listOf(primary), listOf(sameUrl, sameFingerprint, fresh))
+
+        assertEquals(listOf("hf-1", "li-3"), merged.map { it.id })
+    }
+
+    @Test
+    fun `gcc remote targeting keeps qatar roles and hides unrelated ones`() {
+        val qatarRemote = listing("r1", "Remote - Doha, Qatar", "Data Analyst").copy(remote = true, workMode = "remote")
+        val berlinRemote = listing("r2", "Remote - Berlin, Germany", "Data Analyst").copy(remote = true, workMode = "remote")
+
+        assertTrue(DiscoveryClient.targetsGccRemote(qatarRemote, "QA"))
+        assertTrue(!DiscoveryClient.targetsGccRemote(berlinRemote, "QA"))
+    }
 }

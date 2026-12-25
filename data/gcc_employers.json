@@ -1,0 +1,345 @@
+{
+  "version": "1.0",
+  "generated": "2026-12-25",
+  "description": "Verified GCC employer careers/ATS registry for public, zero-key job ingestion.",
+  "countries": ["QA", "AE", "SA", "KW", "BH", "OM", "GCC"],
+  "employers": [
+    {
+      "name": "Qatar Foundation",
+      "country": "QA",
+      "sector": "Education",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-eolw-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "AD Ports Group",
+      "country": "AE",
+      "sector": "Logistics",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-ewzx-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "DP World",
+      "country": "AE",
+      "sector": "Logistics",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "ehpv.fa.em2.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "Dubai Airports",
+      "country": "AE",
+      "sector": "Aviation",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "hcrg.fa.em2.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "e& (Etisalat)",
+      "country": "AE",
+      "sector": "Telecommunications",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "iaayey.fa.ocs.oraclecloud26.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "Emaar Properties",
+      "country": "AE",
+      "sector": "Real Estate",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "emhm.fa.em2.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "Emirates NBD",
+      "country": "AE",
+      "sector": "Banking",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-evlo-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "First Abu Dhabi Bank (FAB)",
+      "country": "AE",
+      "sector": "Banking",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "ehjd.fa.em2.oraclecloud.com",
+      "site": "fabCareers",
+      "enabled": true
+    },
+    {
+      "name": "NMC Healthcare",
+      "country": "AE",
+      "sector": "Healthcare",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "eiby.fa.em2.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "PureHealth",
+      "country": "AE",
+      "sector": "Healthcare",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-eutv-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX_6007",
+      "enabled": true
+    },
+    {
+      "name": "SEHA",
+      "country": "AE",
+      "sector": "Healthcare",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-eutv-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "Ma'aden",
+      "country": "SA",
+      "sector": "Mining",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-epod-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "Mobily",
+      "country": "SA",
+      "sector": "Telecommunications",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "careers.mobily.com.sa/en/sites/opportunities",
+      "site": "CX",
+      "enabled": false,
+      "note": "Public endpoint is an HTML site, not an Oracle REST host"
+    },
+    {
+      "name": "ROSHN",
+      "country": "SA",
+      "sector": "Real Estate",
+      "ats": "oracle_recruiting_cloud",
+      "endpoint": "fa-epph-saasfaprod1.fa.ocs.oraclecloud.com",
+      "site": "CX",
+      "enabled": true
+    },
+    {
+      "name": "Etihad Airways",
+      "country": "AE",
+      "sector": "Aviation",
+      "ats": "smartrecruiters",
+      "endpoint": "jobs.smartrecruiters.com/EtihadAirways5",
+      "enabled": true
+    },
+    {
+      "name": "Masdar",
+      "country": "AE",
+      "sector": "Renewable Energy",
+      "ats": "smartrecruiters",
+      "endpoint": "careers.smartrecruiters.com/masdar",
+      "enabled": true
+    },
+    {
+      "name": "Aldar Properties",
+      "country": "AE",
+      "sector": "Real Estate",
+      "ats": "lever",
+      "endpoint": "jobs.lever.co/aldar",
+      "enabled": true
+    },
+    {
+      "name": "Ooredoo Group",
+      "country": "QA",
+      "sector": "Telecommunications",
+      "ats": "successfactors",
+      "endpoint": "career55.sapsf.eu",
+      "website": "careers.ooredoo.com",
+      "enabled": true
+    },
+    {
+      "name": "Emirates Global Aluminium (EGA)",
+      "country": "AE",
+      "sector": "Manufacturing",
+      "ats": "successfactors",
+      "endpoint": "career5.successfactors.eu",
+      "website": "careers.ega.ae",
+      "enabled": true
+    },
+    {
+      "name": "ENOC",
+      "country": "AE",
+      "sector": "Energy",
+      "ats": "successfactors",
+      "endpoint": "career22.sapsf.com",
+      "website": "careers.enoc.com",
+      "enabled": true
+    },
+    {
+      "name": "SABIC",
+      "country": "SA",
+      "sector": "Chemicals",
+      "ats": "successfactors",
+      "endpoint": "jobs.sabic.com",
+      "enabled": true
+    },
+    {
+      "name": "Saudia",
+      "country": "SA",
+      "sector": "Aviation",
+      "ats": "successfactors",
+      "endpoint": "careers.saudia.com",
+      "enabled": true
+    },
+    {
+      "name": "stc",
+      "country": "SA",
+      "sector": "Telecommunications",
+      "ats": "successfactors",
+      "endpoint": "careers.stc.com.sa",
+      "enabled": true
+    },
+    {
+      "name": "OQ",
+      "country": "OM",
+      "sector": "Energy",
+      "ats": "successfactors",
+      "endpoint": "careers.oq.com",
+      "enabled": true
+    },
+    {
+      "name": "GCC General Secretariat",
+      "country": "GCC",
+      "sector": "Government",
+      "ats": "successfactors",
+      "endpoint": "career.gcc-sg.org",
+      "enabled": true
+    },
+    {
+      "name": "Ooredoo Qatar",
+      "country": "QA",
+      "sector": "Telecommunications",
+      "ats": "sniperhire",
+      "endpoint": "ooredoo.sniperhire.net/ooredoo/vacancysearch.aspx",
+      "enabled": true
+    },
+    {
+      "name": "Zain",
+      "country": "KW",
+      "sector": "Telecommunications",
+      "ats": "sniperhire",
+      "endpoint": "careers.zain.com",
+      "enabled": true
+    },
+    {
+      "name": "Qatar Airways",
+      "country": "QA",
+      "sector": "Aviation",
+      "ats": "taleo",
+      "endpoint": "aa115.taleo.net/careersection/qa_external_cs",
+      "enabled": true
+    },
+    {
+      "name": "Dubai Health / Dubai RTA",
+      "country": "AE",
+      "sector": "Government",
+      "ats": "taleo",
+      "endpoint": "jobs.dubaicareers.ae/careersection",
+      "enabled": true
+    },
+    {
+      "name": "ADNOC Group",
+      "country": "AE",
+      "sector": "Energy",
+      "ats": "phenom",
+      "endpoint": "jobs.adnoc.ae/us/en",
+      "enabled": true
+    },
+    {
+      "name": "Majid Al Futtaim",
+      "country": "AE",
+      "sector": "Retail",
+      "ats": "phenom",
+      "endpoint": "careers.majidalfuttaim.com/global/en",
+      "enabled": true
+    },
+    {
+      "name": "Emirates Group",
+      "country": "AE",
+      "sector": "Aviation",
+      "ats": "avature",
+      "endpoint": "emiratesjobs.avature.net/careersmarketplace/Login",
+      "enabled": false,
+      "note": "Avature marketplace requires an interactive session"
+    },
+    {
+      "name": "Cleveland Clinic Abu Dhabi",
+      "country": "AE",
+      "sector": "Healthcare",
+      "ats": "workday",
+      "endpoint": "ccf.wd1.myworkdayjobs.com/ClevelandClinicCareers",
+      "enabled": false,
+      "note": "Workday returns HTTP 429 from datacenter runners"
+    },
+    {
+      "name": "Chalhoub Group",
+      "country": "AE",
+      "sector": "Retail",
+      "ats": "teamtailor",
+      "endpoint": "careers.chalhoubgroup.com",
+      "enabled": true
+    },
+    {
+      "name": "flydubai",
+      "country": "AE",
+      "sector": "Aviation",
+      "ats": "icims",
+      "endpoint": "flydubai.icims.com/icims2/servlet/icims2",
+      "enabled": false,
+      "note": "iCIMS host does not resolve from CI runners"
+    },
+    {
+      "name": "NEOM",
+      "country": "SA",
+      "sector": "Development",
+      "ats": "eightfold",
+      "endpoint": "careers.neom.com/careers",
+      "enabled": false,
+      "note": "Eightfold returns HTTP 429 from datacenter runners"
+    },
+    {
+      "name": "Al Rajhi Bank",
+      "country": "SA",
+      "sector": "Banking",
+      "ats": "bayt_site",
+      "endpoint": "careers.alrajhibank.com.sa",
+      "enabled": false,
+      "note": "Bayt-hosted search results load through JavaScript"
+    },
+    {
+      "name": "National Bank of Kuwait (NBK)",
+      "country": "KW",
+      "sector": "Banking",
+      "ats": "oracle_irecruitment",
+      "endpoint": "careers.nbk.com",
+      "enabled": false,
+      "note": "Oracle iRecruitment page is JavaScript and bot-protected"
+    },
+    {
+      "name": "Omantel",
+      "country": "OM",
+      "sector": "Telecommunications",
+      "ats": "peoplestrong",
+      "endpoint": "sjscareers.peoplestrong.com",
+      "enabled": false,
+      "note": "PeopleStrong returns HTTP 403 from datacenter runners"
+    }
+  ]
+}
