@@ -12,6 +12,7 @@ import os
 import resource
 import signal
 import sys
+import shutil
 import tempfile
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
@@ -2166,6 +2167,11 @@ def main(argv=None):
     )
     _log(f"HF upload done rss_mb={_rss_mb():.1f}")
     print(f"Uploaded partitioned dataset from {out_root}", flush=True)
+    # Release unpacked shard/parquet files now that they have been pushed.
+    try:
+        shutil.rmtree(out_root, ignore_errors=True)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

@@ -210,7 +210,13 @@ jobs:
           fi
           echo "Found $JSONL_COUNT fetched JSONL shard(s)"
 
-      - name: Publish jobs to HF (single publisher)
+      - name: Preflight runner memory & disk
+        run: |
+          free -h
+          df -h
+
+      - name: Parse and sync HF shards
+        timeout-minutes: 35
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
@@ -219,7 +225,10 @@ jobs:
           SYNC_MAX_NEW_JOBS: ${{ inputs.max_new_jobs || '120000' }}
           JD_OJD_PYTHON: ${{ github.workspace }}/.venv-ojd/bin/python
           JD_GLINER_MODEL: urchade/gliner_medium-v2.1
-          JD_MAX_NEURAL_JOBS: ${{ (inputs.skip_ml || 'false') == 'true' && '0' || '250' }}
+          JD_MAX_NEURAL_JOBS: ${{ (inputs.skip_ml || 'false') == 'true' && '0' || '50' }}
+          TOKENIZERS_PARALLELISM: "false"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
         run: |
           set -euo pipefail
           free -h
@@ -228,6 +237,7 @@ jobs:
           else
             PY_BIN=".venv-parser/bin/python"
           fi
+          python3 -c "import gc; gc.collect()"
           echo "Using Python: $PY_BIN (skip_ml=$SKIP_ML, JD_MAX_NEURAL_JOBS=$JD_MAX_NEURAL_JOBS, SYNC_MAX_NEW_JOBS=$SYNC_MAX_NEW_JOBS)"
           if [ "$DRY_RUN" = "true" ]; then
             "$PY_BIN" -u scripts/sync_hf_jobs.py --input-dir fetched_artifacts/ --dry-run --jd-cache jd_cache.sqlite3

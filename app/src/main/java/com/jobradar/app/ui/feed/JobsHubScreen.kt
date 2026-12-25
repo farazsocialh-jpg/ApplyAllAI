@@ -331,7 +331,9 @@ fun JobsHubScreen(
                 )
             }
 
+            val isLoadingTab = if (tab == JobsTab.MATCHED) state.discoveryInFlight else state.exploreInFlight
             Column(Modifier.fillMaxSize()) {
+                JobsTopProgressBar(isLoading = isLoadingTab)
                 val locationLabel = when {
                     sharedLocationCities.isNotEmpty() -> sharedLocationCities.first()
                     sharedLocationCountries.size == 1 -> sharedLocationCountries.first()
@@ -362,7 +364,18 @@ fun JobsHubScreen(
                         onSortChange = setSort,
                     )
                 }
-                if (pageItems.isEmpty()) {
+                if (isLoadingTab && pageItems.isEmpty()) {
+                    Column(
+                        Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        JobsRadarStatusRow(
+                            isMatchedTab = tab == JobsTab.MATCHED,
+                            locationLabel = locationLabel,
+                        )
+                        JobsSkeletonFeed(cardCount = 4)
+                    }
+                } else if (pageItems.isEmpty()) {
                     Column(
                         Modifier.fillMaxSize().padding(32.dp),
                         verticalArrangement = Arrangement.Center,

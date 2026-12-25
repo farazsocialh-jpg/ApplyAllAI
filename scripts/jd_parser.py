@@ -883,7 +883,17 @@ class ThreeEngineJDParser:
         else:
             self.engines = [PhraseMatcherEngine(self.aliases)]
             if use_optional_engines:
-                self.engines.extend([GlinerEngine(self.aliases), OjdDapsEngine(self.aliases)])
+                # Load GLiNER first, then release transient references before
+                # starting the isolated ojd_daps worker so two PyTorch runtimes
+                # are not resident at the same time.
+                self.engines.append(GlinerEngine(self.aliases))
+                try:
+                    import gc
+
+                    gc.collect()
+                except Exception:
+                    pass
+                self.engines.append(OjdDapsEngine(self.aliases))
         self.phrase_engine = next(
             (engine for engine in self.engines if engine.name == ENGINE_PHRASE),
             PhraseMatcherEngine(self.aliases),

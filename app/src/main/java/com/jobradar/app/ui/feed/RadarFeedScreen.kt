@@ -251,6 +251,7 @@ fun RadarFeedScreen(
     val allJobs = state.allJobsMode || state.jobBrowseMode == JobBrowseMode.ALL_JOBS
 
     Column(modifier.fillMaxSize()) {
+        JobsTopProgressBar(isLoading = state.discoveryInFlight || state.startup.isBootstrapping)
         // Edge-to-edge window: the header sits below the system status bar.
         Row(
             Modifier
