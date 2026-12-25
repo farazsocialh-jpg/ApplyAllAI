@@ -2524,6 +2524,40 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun loadMoreJobs() = loadNextPage()
     private var liveFeedJob: kotlinx.coroutines.Job? = null
     private var rankFeedJob: kotlinx.coroutines.Job? = null
+    private var matchedFetchJob: kotlinx.coroutines.Job? = null
+    private var exploreFetchJob: kotlinx.coroutines.Job? = null
+
+    fun fetchForTab(isMatched: Boolean, force: Boolean = false) {
+        val isLoading = if (isMatched) {
+            state.discoveryInFlight && !state.allJobsMode
+        } else {
+            state.exploreInFlight
+        }
+        if (!force && isLoading) return
+
+        if (isMatched) matchedFetchJob?.cancel() else exploreFetchJob?.cancel()
+
+        val job = viewModelScope.launch {
+            try {
+                if (state.allJobsMode != !isMatched) {
+                    setAllJobsMode(!isMatched)
+                }
+                performLiveFeed(append = false)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                update { cur ->
+                    cur.copy(
+                        discoveryInFlight = false,
+                        exploreInFlight = if (isMatched) cur.exploreInFlight else false,
+                        message = t.message ?: "Failed to load jobs",
+                    )
+                }
+            }
+        }
+
+        if (isMatched) matchedFetchJob = job else exploreFetchJob = job
+    }
 
     fun refreshLiveFeed(append: Boolean = false) {
         if (append && (state.discoveryInFlight || !state.hasMoreJobs)) return

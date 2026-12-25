@@ -83,6 +83,34 @@ class RadarFeedViewModel(
 
     var applyLaunchAtMs: Long = 0L
     var applyReadyMarked: Boolean = false
+    private var matchedFetchJob: kotlinx.coroutines.Job? = null
+    private var exploreFetchJob: kotlinx.coroutines.Job? = null
+
+    fun fetchForTab(isMatched: Boolean, force: Boolean = false) {
+        val isLoading = if (isMatched) {
+            state.discoveryInFlight && !state.allJobsMode
+        } else {
+            state.exploreInFlight
+        }
+        if (!force && isLoading) return
+
+        if (isMatched) matchedFetchJob?.cancel() else exploreFetchJob?.cancel()
+
+        val job = viewModelScope.launch {
+            try {
+                if (state.allJobsMode != !isMatched) {
+                    setAllJobsMode(!isMatched)
+                }
+                host?.refreshLiveFeedPublic()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                update { it.copy(message = t.message ?: "Failed to load jobs") }
+            }
+        }
+
+        if (isMatched) matchedFetchJob = job else exploreFetchJob = job
+    }
 
     fun selectPersona(id: String) = update { refresh(it.copy(activePersonaId = id)) }
     fun setFilter(filter: com.jobradar.app.data.FeedFilter) =
