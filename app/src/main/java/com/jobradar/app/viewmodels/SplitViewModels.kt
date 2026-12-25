@@ -98,10 +98,13 @@ class RadarFeedViewModel(
 
         val job = viewModelScope.launch {
             try {
-                if (state.allJobsMode != !isMatched) {
-                    setAllJobsMode(!isMatched)
+                val targetAllJobs = !isMatched
+                if (state.allJobsMode != targetAllJobs) {
+                    // setAllJobsMode already triggers one refresh for this mode change.
+                    setAllJobsMode(targetAllJobs)
+                } else {
+                    host?.refreshLiveFeedPublic()
                 }
-                host?.refreshLiveFeedPublic()
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {

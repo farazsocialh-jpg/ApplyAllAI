@@ -2536,13 +2536,18 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         if (!force && isLoading) return
 
         if (isMatched) matchedFetchJob?.cancel() else exploreFetchJob?.cancel()
+        // Cancel any feed pull already running so tab switches do not overlap.
+        liveFeedJob?.cancel()
 
         val job = viewModelScope.launch {
             try {
-                if (state.allJobsMode != !isMatched) {
-                    setAllJobsMode(!isMatched)
+                val targetAllJobs = !isMatched
+                if (state.allJobsMode != targetAllJobs) {
+                    // setAllJobsMode already triggers one refresh for this mode change.
+                    setAllJobsMode(targetAllJobs)
+                } else {
+                    performLiveFeed(append = false)
                 }
-                performLiveFeed(append = false)
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
