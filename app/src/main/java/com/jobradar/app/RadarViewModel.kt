@@ -166,6 +166,31 @@ internal fun clampExplorePage(page: Int, totalJobsCount: Int): Int {
     return page.coerceIn(1, maxPage)
 }
 
+/**
+ * Apply a location change without clearing liveListings: the current jobs stay
+ * visible and the loading flags show until the fresh pull lands.
+ */
+internal fun RadarUiState.withLocationLoading(
+    country: String = selectedCountry,
+    city: String = selectedCity,
+    workModes: Set<String> = workModeFilter,
+    statusMessage: String? = message,
+): RadarUiState {
+    val allJobs = allJobsMode || jobBrowseMode == JobBrowseMode.ALL_JOBS
+    return copy(
+        selectedCountry = country,
+        selectedCity = city,
+        workModeFilter = workModes,
+        discoveryInFlight = true,
+        exploreInFlight = exploreInFlight || allJobs,
+        jobOffset = 0,
+        hasMoreJobs = false,
+        currentPage = 1,
+        totalJobsCount = 0,
+        message = statusMessage,
+    )
+}
+
 /** New searches and location changes restart Explore at Page 1. */
 internal fun RadarUiState.resetExplorePaging(): RadarUiState =
     copy(currentPage = 1, totalJobsCount = 0, exploreTotal = 0, explorePage = 1, exploreFeed = emptyList(), exploreListings = emptyList())
@@ -1544,13 +1569,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             (c.isNotBlank() && state.selectedCity.isBlank())
         if (!changed) return
         update { cur ->
-            refreshFeed(
-                cur.copy(
-                    selectedCountry = cur.selectedCountry.ifBlank { cc },
-                    selectedCity = cur.selectedCity.ifBlank { c },
-                    currentPage = 1,
-                    totalJobsCount = 0,
-                ),
+            cur.withLocationLoading(
+                country = cur.selectedCountry.ifBlank { cc },
+                city = cur.selectedCity.ifBlank { c },
             )
         }
         refreshLiveFeed(false)
@@ -1576,7 +1597,8 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             listings = listings,
             persona = current.activePersona,
             profile = profile,
-            search = current.search,
+            // Matched owns its local query; the Explore server query never ranks it.
+            search = "",
             filter = current.filter,
             showPlausible = current.plausibleOptIn,
             strictEligibility = current.strictEligibility,
@@ -1599,8 +1621,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 refreshFeed(snapshot)
             }
             update { cur ->
-                if (cur.search == snapshot.search &&
-                    cur.filter == snapshot.filter &&
+                if (cur.filter == snapshot.filter &&
                     cur.allJobsMode == snapshot.allJobsMode &&
                     cur.jobBrowseMode == snapshot.jobBrowseMode
                 ) {
@@ -2601,16 +2622,13 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Updated -> {
                     withContext(Dispatchers.IO) { runCatching { store.saveCachedListings(shard.listings) } }
                     update { cur ->
-                        val merged = if (cur.search.isBlank()) {
+                        // A fresh pull replaces the old location slice. Only an
+                        // append request keeps earlier listings. The Explore
+                        // search query never filters this Matched feed.
+                        val merged = if (append) {
                             (shard.listings + cur.liveListings).distinctBy { listing -> listing.id }
                         } else {
-                            shard.listings.filter { listing ->
-                                val q = cur.search.lowercase()
-                                listing.title.lowercase().contains(q) ||
-                                    listing.employer.lowercase().contains(q) ||
-                                    listing.location.lowercase().contains(q) ||
-                                    listing.skills.any { it.lowercase().contains(q) }
-                            }
+                            shard.listings
                         }
                         cur.copy(
                             liveListings = merged,
@@ -2618,10 +2636,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                             discoveryInFlight = false,
                             jobOffset = merged.size,
                             hasMoreJobs = false,
-                            message = when {
-                                merged.isNotEmpty() -> null
-                                cur.search.isBlank() -> "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
-                                else -> "No jobs match your search."
+                            message = if (merged.isNotEmpty()) {
+                                null
+                            } else {
+                                "No feed yet. Broaden radius/adjacent roles or paste a Tier 3 job URL."
                             },
                         )
                     }
@@ -2975,19 +2993,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     /** Country/city chosen from the dynamic backend lists; both may be blank. */
     fun setLocationFilter(country: String, city: String) {
         update { current ->
-            refreshFeed(
-                current.copy(
-                    selectedCountry = country.trim().uppercase(),
-                    selectedCity = city.trim(),
-                    liveListings = emptyList(),
-                    jobOffset = 0,
-                    hasMoreJobs = false,
-                    currentPage = 1,
-                    totalJobsCount = 0,
-                    message = listOf(city, country).filter { part -> part.isNotBlank() }
-                        .joinToString(", ")
-                        .ifBlank { "Worldwide" },
-                ),
+            current.withLocationLoading(
+                country = country.trim().uppercase(),
+                city = city.trim(),
+                statusMessage = listOf(city, country).filter { part -> part.isNotBlank() }
+                    .joinToString(", ")
+                    .ifBlank { "Worldwide" },
             )
         }
         refreshLiveFeed(append = false)
@@ -2995,18 +3006,11 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun clearLocationFilter() {
         update { current ->
-            refreshFeed(
-                current.copy(
-                    selectedCountry = "",
-                    selectedCity = "",
-                    workModeFilter = current.workModeFilter - "remote",
-                    liveListings = emptyList(),
-                    jobOffset = 0,
-                    hasMoreJobs = false,
-                    currentPage = 1,
-                    totalJobsCount = 0,
-                    message = "Worldwide",
-                ),
+            current.withLocationLoading(
+                country = "",
+                city = "",
+                workModes = current.workModeFilter - "remote",
+                statusMessage = "Worldwide",
             )
         }
         refreshLiveFeed(append = false)
@@ -3015,16 +3019,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
     fun setRemoteOnly(enabled: Boolean) {
         update { current ->
             val updated = if (enabled) current.workModeFilter + "remote" else current.workModeFilter - "remote"
-            refreshFeed(
-                current.copy(
-                    workModeFilter = updated,
-                    liveListings = emptyList(),
-                    jobOffset = 0,
-                    hasMoreJobs = false,
-                    currentPage = 1,
-                    totalJobsCount = 0,
-                    message = if (enabled) "Remote" else "Worldwide",
-                ),
+            current.withLocationLoading(
+                workModes = updated,
+                statusMessage = if (enabled) "Remote" else "Worldwide",
             )
         }
         refreshLiveFeed(append = false)

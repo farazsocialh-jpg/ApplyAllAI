@@ -3,6 +3,7 @@ package com.jobradar.app.ui.feed
 import com.jobradar.app.data.Listing
 import com.jobradar.app.data.RankedListing
 import com.jobradar.app.data.seniorityLabel
+import com.jobradar.core.match.MatchTier
 import com.jobradar.core.match.SkillLink
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -72,6 +73,8 @@ data class JobFilterState(
     fun reset(): JobFilterState = JobFilterState(query = query)
 }
 
+private const val MATCHED_MIN_SCORE = 40
+
 private val AGENCY_WORDS = listOf(
     "staffing", "recruiting", "recruitment", "talent", "agency", "consultancy", "manpower",
 )
@@ -89,7 +92,7 @@ fun Listing.isDirectApply(): Boolean {
     return aggregators.none { url.contains(it) }
 }
 
-private fun hasRoleTie(ranked: RankedListing, targetTitles: List<String>): Boolean {
+internal fun hasRoleTie(ranked: RankedListing, targetTitles: List<String>): Boolean {
     if (ranked.skillHits.isNotEmpty() || ranked.fit.matches.any { it.link != SkillLink.NONE }) {
         return true
     }
@@ -140,7 +143,13 @@ fun filterJobs(
         val workMode = listing.workMode.trim().lowercase()
         val hasSalary = listing.salaryMin != null || listing.salaryMax != null
 
-        if (tab == JobsTab.MATCHED && !hasRoleTie(ranked, targetTitles)) return@filter false
+        if (tab == JobsTab.MATCHED) {
+            if (!hasRoleTie(ranked, targetTitles)) return@filter false
+            // Keep low-confidence matches out of the primary Matched list.
+            if (ranked.matchResult.tier == MatchTier.LOW_FIT) return@filter false
+            val overall = ranked.matchResult.overallScore
+            if (overall != null && overall < MATCHED_MIN_SCORE) return@filter false
+        }
 
         if (tab == JobsTab.MATCHED && query.isNotEmpty()) {
             val haystack = buildString {

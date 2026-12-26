@@ -63,15 +63,37 @@ class MatchedTabMatchResultTest {
         )
     }
 
-    private fun scored(score: Int?, status: MatchStatus = MatchStatus.SCORED) = MatchResult(
+    private fun scored(
+        score: Int?,
+        status: MatchStatus = MatchStatus.SCORED,
+        tier: MatchTier = if (score == null) MatchTier.SCORE_UNAVAILABLE else MatchTier.GOOD_FIT,
+    ) = MatchResult(
         status = status,
         overallScore = score,
-        tier = if (score == null) MatchTier.SCORE_UNAVAILABLE else MatchTier.GOOD_FIT,
+        tier = tier,
         skillsScore = score,
         experienceScore = score,
         domainScore = score,
         eligibility = EligibilityState.UNCLEAR,
     )
+
+    @Test
+    fun `low fit jobs stay out of matched`() {
+        val feed = listOf(
+            ranked("low", scored(27, tier = MatchTier.LOW_FIT)),
+            ranked("possible", scored(55)),
+        )
+        val result = filterJobs(
+            feed = feed,
+            tab = JobsTab.MATCHED,
+            filter = JobFilterState(),
+            targetTitles = listOf("Data Analyst"),
+            reviewedIds = emptySet(),
+            strictEligibility = false,
+            sort = JobsSort.BEST_MATCH,
+        )
+        assertEquals(listOf("possible"), result.map { it.listing.id })
+    }
 
     @Test
     fun `unparsed jobs stay at the bottom of matched`() {

@@ -93,7 +93,6 @@ import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
-import com.jobradar.core.match.SkillLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,23 +103,6 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
-
-/**
- * True when the listing shares a skill or a target-role word with the profile.
- * Used by the Matched tab so unrelated roles stay under Explore.
- */
-private fun hasRoleTie(ranked: RankedListing, targetTitles: List<String>): Boolean {
-    if (ranked.skillHits.isNotEmpty() || ranked.fit.matches.any { it.link != SkillLink.NONE }) {
-        return true
-    }
-    val titleLower = ranked.listing.title.lowercase()
-    val stopWords = setOf("senior", "junior", "lead", "global", "manager", "associate", "remote", "usa", "pakistan")
-    val roleWords = targetTitles
-        .flatMap { it.lowercase().split(Regex("""[^a-z0-9]+""")) }
-        .filter { it.length >= 4 && it !in stopWords }
-        .toSet()
-    return roleWords.any { titleLower.contains(it) }
-}
 
 /** `Posted Dec 7 (2d ago)` from an ISO-8601 instant. */
 private fun postedLine(iso: String?, hoursAgo: Double): String {

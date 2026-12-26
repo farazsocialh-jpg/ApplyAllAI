@@ -166,7 +166,8 @@ class RadarFeedViewModel(
     }
 
     // The debounced refresh lives in RadarViewModel; keep the reset here.
-    fun setSearch(query: String) = update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
+    // Keep liveListings so the Matched feed never empties while Explore searches.
+    fun setSearch(query: String) = update { refresh(it.copy(search = query, jobOffset = 0, hasMoreJobs = false)) }
 
     fun setMode(mode: FeedMode) = update { it.copy(mode = mode, focusIndex = 0) }
 
