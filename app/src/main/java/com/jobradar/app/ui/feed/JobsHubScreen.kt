@@ -247,8 +247,13 @@ fun JobsHubScreen(
             IconButton(onClick = { vm.openTab(RadarTab.INTEL) }) {
                 Icon(Icons.Filled.Info, contentDescription = "Tools & intel", tint = p.secondaryText)
             }
-            IconButton(onClick = { vm.refreshLiveFeed() }) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh jobs", tint = p.secondaryText)
+            val refreshing = state.discoveryInFlight || state.exploreInFlight
+            IconButton(onClick = { vm.refreshLiveFeed() }, enabled = !refreshing) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = "Refresh jobs",
+                    tint = if (refreshing) p.secondaryText.copy(alpha = 0.4f) else p.secondaryText,
+                )
             }
             IconButton(onClick = { vm.openSettings() }) {
                 Icon(Icons.Filled.Settings, contentDescription = "Profile & settings", tint = p.secondaryText)

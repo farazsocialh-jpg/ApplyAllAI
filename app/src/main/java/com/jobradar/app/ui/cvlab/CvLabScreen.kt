@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
+import com.jobradar.app.exportCv
+import com.jobradar.app.renderCvPreview
 import com.jobradar.app.RadarViewModel
 import com.jobradar.app.data.FixCardState
 import com.jobradar.app.data.IssueStatus

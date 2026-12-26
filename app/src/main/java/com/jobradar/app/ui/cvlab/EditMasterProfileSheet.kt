@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
+import com.jobradar.app.saveMasterProfile
 import com.jobradar.app.data.EducationEntry
 import com.jobradar.app.data.ExperienceEntry
 import com.jobradar.app.data.Profile

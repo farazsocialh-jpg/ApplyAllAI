@@ -208,7 +208,10 @@ internal fun RadarViewModel.fetchForTabImpl(isMatched: Boolean, force: Boolean =
 
 internal fun RadarViewModel.refreshLiveFeedImpl(append: Boolean = false) {
     if (append && (state.discoveryInFlight || !state.hasMoreJobs)) return
-    if (!append) liveFeedJob?.cancel()
+    if (!append) {
+        liveFeedJob?.cancel()
+        if (state.allJobsMode) update { it.copy(currentPage = 1) }
+    }
     val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { performLiveFeed(append) }
     liveFeedJob = job
     job.start()
@@ -266,7 +269,17 @@ internal suspend fun RadarViewModel.performLiveFeedImpl(append: Boolean = false)
                 if (shard.listings.isNotEmpty()) checkFirstMoverAlerts()
             }
             is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure -> {
-                update { it.copy(discoveryInFlight = false, message = shard.error) }
+                val cached = runCatching { withContext(Dispatchers.IO) { store.cachedListings() } }.getOrDefault(emptyList())
+                update { cur ->
+                    val withCache = if (cur.liveListings.isEmpty() && cached.isNotEmpty()) {
+                        cur.copy(liveListings = cached)
+                    } else cur
+                    withCache.copy(
+                        discoveryInFlight = false,
+                        message = if (cached.isNotEmpty()) "Offline - showing cached jobs" else shard.error,
+                    )
+                }
+                if (cached.isNotEmpty()) runCatching { refreshFeedAsync() }
             }
             else -> update { it.copy(discoveryInFlight = false) }
         }
@@ -353,7 +366,7 @@ internal suspend fun RadarViewModel.performExplorePage() {
             if (pageListings.isNotEmpty()) checkFirstMoverAlerts()
         }
         is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure -> {
-            update { it.copy(exploreInFlight = false, exploreError = result.error) }
+            update { it.copy(exploreInFlight = false, exploreError = "Offline - could not load this page") }
         }
         else -> {
             update { it.copy(exploreInFlight = false) }

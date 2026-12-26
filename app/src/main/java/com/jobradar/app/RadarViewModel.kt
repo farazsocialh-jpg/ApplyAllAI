@@ -721,72 +721,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         renderCvPreview(templateId)
     }
 
-    fun renderCvPreview(templateId: String = state.selectedTemplate) {
-        val profile = state.profile ?: return
-        val audit = state.audit
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                PdfExport.pendingCv(
-                    context = context,
-                    profile = profile,
-                    audit = audit,
-                    templateId = templateId,
-                    summary = profile.summary,
-                    bullets = profile.bullets,
-                    skills = profile.skills,
-                    fileName = "pending-$templateId.pdf",
-                )
-            }
-            update { it.copy(previewPdfPath = file.absolutePath) }
-        }
-    }
-
     override fun renderCvPreviewPublic(templateId: String) = renderCvPreview(templateId)
-
-    fun exportCv(templateId: String = state.selectedTemplate) {
-        val profile = state.profile ?: return
-        val audit = state.audit
-        val template = AtsTemplateStudio.template(templateId)
-        val context = getApplication<Application>()
-        viewModelScope.launch {
-            val outcome = runCatching {
-                withContext(Dispatchers.IO) {
-                    PdfExport.exportCvServerFirst(
-                        context = context,
-                        preferences = preferences,
-                        profile = profile,
-                        audit = audit,
-                        templateId = template.id,
-                        summary = "",
-                        bullets = profile.bullets,
-                    )
-                }
-            }
-            val result = outcome.getOrElse { error ->
-                update { it.copy(message = error.message ?: "Export blocked by preflight") }
-                return@launch
-            }
-            val file = result.file
-            val location = withContext(Dispatchers.IO) {
-                PdfExport.publish(context, file, file.name)
-            }
-            val record = PdfExport.record(
-                kind = PdfExport.KIND_CV,
-                label = "Current CV",
-                templateId = template.id,
-                fileName = file.name,
-            )
-            withContext(Dispatchers.IO) { store.addExport(record) }
-            update {
-                it.copy(
-                    exports = listOf(record.summary()) + it.exports,
-                    lastExportedPdfPath = file.absolutePath,
-                    message = "CV saved · $location · ${result.badge}",
-                )
-            }
-        }
-    }
 
     // ------------------------------------------------------------- sniper review
 
@@ -1080,52 +1015,6 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
 
     fun closeProfileEditor() = update { it.copy(showProfileEditor = false) }
 
-    fun saveMasterProfile(updatedProfile: Profile, updatedTargetTitles: List<String>) {
-        val o = this
-        val versionId = java.util.UUID.randomUUID().toString()
-        val now = System.currentTimeMillis()
-        val persona = state.activePersona.copy(targetTitles = updatedTargetTitles)
-        val personas = state.personas.map { if (it.id == persona.id) persona else it }
-        val review = state.review
-        val audit = o.buildAudit(review, persona)
-        update {
-            it.copy(
-                profile = updatedProfile,
-                audit = audit,
-                personas = personas,
-                masterVersionId = versionId,
-                currentVersionId = versionId,
-                baselineScore = audit.displayedTotal,
-                versions = listOf(
-                    VersionSummary(
-                        versionId = versionId,
-                        label = "Master Profile · edited",
-                        origin = ORIGIN_MASTER,
-                        score = audit.displayedTotal,
-                        band = audit.band.label,
-                        createdAt = now,
-                    ),
-                ) + it.versions,
-                showProfileEditor = false,
-                message = "Master profile saved",
-            )
-        }
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                o.store.saveMaster(
-                    versionId = versionId,
-                    profile = updatedProfile,
-                    audit = audit,
-                    review = review,
-                    label = "Master Profile · edited",
-                    summary = "Edited via profile editor",
-                )
-            }
-            if (updatedTargetTitles != state.activePersona.targetTitles || updatedProfile.skills != (state.profile?.skills ?: emptyList<String>())) {
-                refreshLiveFeed(false)
-            }
-        }
-    }
 
     fun exportData() {
         val current = state

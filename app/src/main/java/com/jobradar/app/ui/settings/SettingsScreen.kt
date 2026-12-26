@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.LaunchedEffect
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
+import com.jobradar.app.saveMasterProfile
 import com.jobradar.app.ThemeChoice
 import com.jobradar.app.data.RadarTab
 
