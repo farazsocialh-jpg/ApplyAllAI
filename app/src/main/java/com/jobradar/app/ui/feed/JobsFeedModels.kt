@@ -224,8 +224,6 @@ fun filterJobs(
             if (ranked.matchResult.tier == MatchTier.LOW_FIT) return@filter false
             val overall = ranked.matchResult.overallScore
             if (overall != null && overall < MATCHED_MIN_SCORE) return@filter false
-            // An unparsed posting with no skill evidence is a title-only guess.
-            if (ranked.matchResult.isUnparsed && ranked.skillHits.isEmpty()) return@filter false
         }
 
         if (tab == JobsTab.MATCHED && query.isNotEmpty()) {
