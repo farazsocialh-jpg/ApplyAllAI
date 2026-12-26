@@ -11,6 +11,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.test.core.app.ApplicationProvider
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
@@ -233,5 +236,68 @@ class JobsHubUiTest {
         compose.onNodeWithText("Junior Data Entry").assertDoesNotExist()
         compose.onNodeWithText("No strong matches yet").assertIsDisplayed()
         compose.onNodeWithText("Open Explore").assertIsDisplayed()
+    }
+
+    @Test
+    fun exploreBrowsingDoesNotOverwriteMatchedLiveListings() {
+        val vm = newVm()
+        val strong = job("strong-1", "Senior Android Engineer", MatchTier.STRONG_FIT, 86)
+        vm.update {
+            it.copy(
+                profile = profile,
+                personas = listOf(persona),
+                activePersonaId = persona.id,
+                feed = listOf(strong),
+                liveListings = listOf(strong.listing),
+                selectedCountry = "QA",
+                selectedCountries = listOf("QA"),
+                search = "",
+                allJobsMode = false,
+                startup = StartupGateState(isBootstrapping = false, progress = 1f),
+            )
+        }
+        val beforeLive = vm.state.liveListings
+
+        // Simulate browsing Explore through the same entry point the hub uses.
+        vm.setAllJobsMode(true)
+
+        // Explore browsing must never replace the Matched liveListings.
+        org.junit.Assert.assertEquals(beforeLive, vm.state.liveListings)
+
+        val holder = mutableStateOf(vm.state)
+        compose.setContent { ApplyAllAppTheme(darkTheme = false) { JobsHubScreen(holder.value, vm) } }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun exploreSearchDoesNotOverwriteMatchedFeed() {
+        val vm = newVm()
+        val strong = job("strong-1", "Senior Android Engineer", MatchTier.STRONG_FIT, 86)
+        vm.update {
+            it.copy(
+                profile = profile,
+                personas = listOf(persona),
+                activePersonaId = persona.id,
+                feed = listOf(strong),
+                liveListings = listOf(strong.listing),
+                selectedCountry = "QA",
+                selectedCountries = listOf("QA"),
+                search = "",
+                allJobsMode = true,
+                startup = StartupGateState(isBootstrapping = false, progress = 1f),
+            )
+        }
+        val beforeLive = vm.state.liveListings
+
+        // Simulate an Explore search through the same entry point the hub uses.
+        vm.setSearch("nurse")
+
+        // Explore search must never replace the Matched liveListings.
+        org.junit.Assert.assertEquals(beforeLive, vm.state.liveListings)
+        org.junit.Assert.assertEquals("nurse", vm.state.search)
+
+        val holder = mutableStateOf(vm.state)
+        compose.setContent { ApplyAllAppTheme(darkTheme = false) { JobsHubScreen(holder.value, vm) } }
+        compose.waitForIdle()
     }
 }

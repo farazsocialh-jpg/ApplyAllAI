@@ -15,6 +15,9 @@ import com.jobradar.core.action.AtsTarget
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.jobradar.app.RadarUiState
 import com.jobradar.app.RadarViewModel
+import com.jobradar.app.StartupGateState
+import com.jobradar.app.StartupStepStatus
+import com.jobradar.app.withLocationLoading
 import com.jobradar.app.data.DemoData
 import com.jobradar.app.data.FeedFilter
 import com.jobradar.app.data.Profile
@@ -132,6 +135,105 @@ class RadarScreenshotTest {
     fun jobsHubPureOledDark() {
         val vm = vm()
         capture("JobsHubScreen_oled", dark = true) { JobsHubScreen(vm.state, vm) }
+    }
+
+    private fun jobsHubLoadingState(): RadarUiState {
+        val vm = vm()
+        return vm.state.copy(
+            profile = profile,
+            personas = listOf(persona),
+            activePersonaId = persona.id,
+            feed = emptyList(),
+            liveListings = emptyList(),
+            selectedCountry = "QA",
+            selectedCountries = listOf("QA"),
+            discoveryInFlight = true,
+            startup = StartupGateState(
+                isBootstrapping = true,
+                progress = 0.40f,
+                fetchStatus = StartupStepStatus.IN_PROGRESS,
+                matchProcessed = 3,
+                matchTotal = 10,
+            ),
+        )
+    }
+
+    @Test
+    fun jobsHubLoadingSwissLight() {
+        val vm = vm()
+        val state = jobsHubLoadingState()
+        capture("JobsHubScreen_loading_swiss", dark = false) { JobsHubScreen(state, vm) }
+    }
+
+    @Test
+    fun jobsHubLoadingPureOledDark() {
+        val vm = vm()
+        val state = jobsHubLoadingState()
+        capture("JobsHubScreen_loading_oled", dark = true) { JobsHubScreen(state, vm) }
+    }
+
+    private fun jobsHubEmptyState(): RadarUiState {
+        val vm = vm()
+        return vm.state.copy(
+            profile = profile,
+            personas = listOf(persona),
+            activePersonaId = persona.id,
+            feed = emptyList(),
+            liveListings = emptyList(),
+            selectedCountry = "QA",
+            selectedCountries = listOf("QA"),
+            startup = StartupGateState(isBootstrapping = false, progress = 1f),
+        )
+    }
+
+    @Test
+    fun jobsHubEmptySwissLight() {
+        val vm = vm()
+        val state = jobsHubEmptyState()
+        capture("JobsHubScreen_empty_swiss", dark = false) { JobsHubScreen(state, vm) }
+    }
+
+    @Test
+    fun jobsHubEmptyPureOledDark() {
+        val vm = vm()
+        val state = jobsHubEmptyState()
+        capture("JobsHubScreen_empty_oled", dark = true) { JobsHubScreen(state, vm) }
+    }
+
+    private fun jobsHubLocationChangeState(): RadarUiState {
+        val vm = vm()
+        val ranked = ranked()
+        val initial = vm.state.copy(
+            profile = profile,
+            personas = listOf(persona),
+            activePersonaId = persona.id,
+            feed = listOf(ranked),
+            liveListings = listOf(ranked.listing),
+            selectedCountry = "QA",
+            selectedCountries = listOf("QA"),
+            selectedCity = "",
+            selectedCities = emptyList(),
+            startup = StartupGateState(isBootstrapping = false, progress = 1f),
+        )
+        return initial.withLocationLoading(
+            country = "QA",
+            city = "Doha",
+            statusMessage = "Doha, QA",
+        )
+    }
+
+    @Test
+    fun jobsHubLocationChangeSwissLight() {
+        val vm = vm()
+        val state = jobsHubLocationChangeState()
+        capture("JobsHubScreen_location_swiss", dark = false) { JobsHubScreen(state, vm) }
+    }
+
+    @Test
+    fun jobsHubLocationChangePureOledDark() {
+        val vm = vm()
+        val state = jobsHubLocationChangeState()
+        capture("JobsHubScreen_location_oled", dark = true) { JobsHubScreen(state, vm) }
     }
 
     @Test
