@@ -174,12 +174,26 @@ internal fun RadarUiState.withLocationLoading(
     country: String = selectedCountry,
     city: String = selectedCity,
     workModes: Set<String> = workModeFilter,
+    countries: List<String> = if (country != selectedCountry) {
+        listOfNotNull(country.takeIf { it.isNotBlank() })
+    } else {
+        selectedCountries
+    },
+    cities: List<String> = if (city != selectedCity) {
+        listOfNotNull(city.takeIf { it.isNotBlank() })
+    } else {
+        selectedCities
+    },
+    globalRemote: Boolean = includeGlobalRemote,
     statusMessage: String? = message,
 ): RadarUiState {
     val allJobs = allJobsMode || jobBrowseMode == JobBrowseMode.ALL_JOBS
     return copy(
         selectedCountry = country,
         selectedCity = city,
+        selectedCountries = countries,
+        selectedCities = cities,
+        includeGlobalRemote = globalRemote,
         workModeFilter = workModes,
         discoveryInFlight = true,
         exploreInFlight = exploreInFlight || allJobs,
@@ -195,7 +209,10 @@ internal fun RadarUiState.withLocationLoading(
 internal fun RadarUiState.resetExplorePaging(): RadarUiState =
     copy(currentPage = 1, totalJobsCount = 0, exploreTotal = 0, explorePage = 1, exploreFeed = emptyList(), exploreListings = emptyList())
 
-/** Replace the Explore page without appending rows from earlier pages. */
+/**
+ * Replace the Explore page without appending rows from earlier pages.
+ * Explore never writes liveListings or feed: those belong to Matched.
+ */
 internal fun RadarUiState.withExplorePageResult(
     page: Int,
     listings: List<Listing>,
@@ -205,7 +222,6 @@ internal fun RadarUiState.withExplorePageResult(
     val safePage = page.coerceAtLeast(1)
     val safeTotal = totalCount.coerceAtLeast(0)
     return copy(
-        liveListings = pageListings,
         currentPage = safePage,
         totalJobsCount = safeTotal,
         jobOffset = (safePage - 1) * EXPLORE_PAGE_SIZE + pageListings.size,
@@ -1605,7 +1621,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             preferredCity = current.selectedCity.ifBlank {
                 inferCityName(profile.location.ifBlank { current.activePersona.location })
             },
-            exploreMode = current.allJobsMode || current.jobBrowseMode == JobBrowseMode.ALL_JOBS,
+            // Matched always ranks with its own feed rules, even while the
+            // Explore tab is open. Explore scores its page in performExplorePage.
+            exploreMode = false,
             onProgress = onProgress,
             onScoringDone = onScoringDone,
             onPartial = onPartial,
@@ -2538,7 +2556,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             return
         }
         val totalPages = maxOf(1, (state.totalJobsCount + EXPLORE_PAGE_SIZE - 1) / EXPLORE_PAGE_SIZE)
-        if (!state.discoveryInFlight && state.currentPage < totalPages) {
+        if (!state.exploreInFlight && state.currentPage < totalPages) {
             loadPage(state.currentPage + 1)
         }
     }
@@ -2674,7 +2692,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val offset = (page - 1) * EXPLORE_PAGE_SIZE
         val shardPage = offset / 400
         val localOffset = offset % 400
-        update { it.copy(discoveryInFlight = true, exploreInFlight = true, message = null, exploreError = null) }
+        update { it.copy(exploreInFlight = true, message = null, exploreError = null) }
         val result = com.jobradar.app.data.DiscoveryClient.fetchEdgeShard(
             preferences = preferences,
             country = country,
@@ -2709,9 +2727,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 val total = if (hasClientFilters) filtered.size else if (result.listings.size < 400) dedupedShard.size else result.total
                 val pageListings = sorted.drop(localOffset).take(EXPLORE_PAGE_SIZE)
                 update { current ->
+                    // Only Explore fields change here. Matched keeps its own
+                    // liveListings, feed, discovery flag and fetched time.
                     val next = current.withExplorePageResult(page, pageListings, total).copy(
-                        feedFetchedAt = result.fetchedAtMillis,
-                        discoveryInFlight = false,
                         exploreInFlight = false,
                         exploreError = null,
                     )
@@ -2734,10 +2752,10 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 if (pageListings.isNotEmpty()) checkFirstMoverAlerts()
             }
             is com.jobradar.app.data.DiscoveryClient.EdgeShardResult.Failure -> {
-                update { it.copy(discoveryInFlight = false, exploreInFlight = false, exploreError = result.error) }
+                update { it.copy(exploreInFlight = false, exploreError = result.error) }
             }
             else -> {
-                update { it.copy(discoveryInFlight = false, exploreInFlight = false) }
+                update { it.copy(exploreInFlight = false) }
             }
         }
     }
@@ -3010,6 +3028,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
                 country = "",
                 city = "",
                 workModes = current.workModeFilter - "remote",
+                countries = emptyList(),
+                cities = emptyList(),
+                globalRemote = false,
                 statusMessage = "Worldwide",
             )
         }
@@ -3021,6 +3042,7 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             val updated = if (enabled) current.workModeFilter + "remote" else current.workModeFilter - "remote"
             current.withLocationLoading(
                 workModes = updated,
+                globalRemote = enabled,
                 statusMessage = if (enabled) "Remote" else "Worldwide",
             )
         }

@@ -27,7 +27,7 @@ import com.jobradar.app.data.SniperReorderState
 import com.jobradar.app.data.SniperState
 import com.jobradar.app.ui.action.ActionHubScreen
 import com.jobradar.app.ui.cvlab.CvLabScreen
-import com.jobradar.app.ui.feed.RadarFeedScreen
+import com.jobradar.app.ui.feed.JobsHubScreen
 import com.jobradar.app.ui.intel.IntelScreen
 import com.jobradar.app.ui.job.JobDeepDiveScreen
 import com.jobradar.app.ui.sniper.SniperReviewSheet
@@ -123,15 +123,15 @@ class RadarScreenshotTest {
     }
 
     @Test
-    fun radarFeedSwissLight() {
+    fun jobsHubSwissLight() {
         val vm = vm()
-        capture("RadarFeedScreen_swiss", dark = false) { RadarFeedScreen(vm.state, vm) }
+        capture("JobsHubScreen_swiss", dark = false) { JobsHubScreen(vm.state, vm) }
     }
 
     @Test
-    fun radarFeedPureOledDark() {
+    fun jobsHubPureOledDark() {
         val vm = vm()
-        capture("RadarFeedScreen_oled", dark = true) { RadarFeedScreen(vm.state, vm) }
+        capture("JobsHubScreen_oled", dark = true) { JobsHubScreen(vm.state, vm) }
     }
 
     @Test

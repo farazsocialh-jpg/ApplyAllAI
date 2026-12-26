@@ -69,8 +69,10 @@ class ExplorePaginationTest {
             listings = (0 until EXPLORE_PAGE_SIZE).map { listing("second-$it") },
             totalCount = 200,
         )
-        assertEquals(EXPLORE_PAGE_SIZE, secondPage.liveListings.size)
-        assertTrue(secondPage.liveListings.all { it.id.startsWith("second-") })
+        assertEquals(EXPLORE_PAGE_SIZE, secondPage.exploreListings.size)
+        assertTrue(secondPage.exploreListings.all { it.id.startsWith("second-") })
+        // Explore paging never overwrites the Matched liveListings.
+        assertEquals(firstPage.liveListings, secondPage.liveListings)
         assertEquals(2, secondPage.currentPage)
         assertEquals(200, secondPage.totalJobsCount)
 
@@ -79,8 +81,9 @@ class ExplorePaginationTest {
             listings = (0 until 25).map { listing("extra-$it") },
             totalCount = 200,
         )
-        assertTrue(oversized.liveListings.size <= EXPLORE_PAGE_SIZE)
-        assertTrue(oversized.liveListings.none { it.id.startsWith("first-") })
+        assertTrue(oversized.exploreListings.size <= EXPLORE_PAGE_SIZE)
+        assertTrue(oversized.exploreListings.none { it.id.startsWith("first-") })
+        assertEquals(firstPage.liveListings, oversized.liveListings)
     }
 
     @Test
@@ -95,8 +98,31 @@ class ExplorePaginationTest {
             listings = listings,
             totalCount = listings.size,
         )
-        assertEquals(EXPLORE_PAGE_SIZE, state.liveListings.size)
-        assertEquals(EXPLORE_PAGE_SIZE, state.liveListings.map { it.id }.distinct().size)
+        assertEquals(EXPLORE_PAGE_SIZE, state.exploreListings.size)
+        assertEquals(EXPLORE_PAGE_SIZE, state.exploreListings.map { it.id }.distinct().size)
+        assertTrue(state.liveListings.isEmpty())
+    }
+
+    @Test
+    fun `explore page result preserves Matched liveListings and feed`() {
+        val matched = (0 until 3).map { listing("matched-$it") }
+        val matchedFeed = RadarUiState(feed = emptyList())
+        val before = RadarUiState(
+            liveListings = matched,
+            feed = matchedFeed.feed,
+            discoveryInFlight = true,
+            feedFetchedAt = 1234L,
+        )
+        val after = before.withExplorePageResult(
+            page = 2,
+            listings = (0 until EXPLORE_PAGE_SIZE).map { listing("explore-$it") },
+            totalCount = 200,
+        )
+        assertEquals(matched, after.liveListings)
+        assertEquals(before.feed, after.feed)
+        assertTrue(after.discoveryInFlight)
+        assertEquals(1234L, after.feedFetchedAt)
+        assertEquals(EXPLORE_PAGE_SIZE, after.exploreListings.size)
     }
 
     @Test

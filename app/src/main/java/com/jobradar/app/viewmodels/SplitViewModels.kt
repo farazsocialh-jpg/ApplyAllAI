@@ -128,7 +128,8 @@ class RadarFeedViewModel(
     fun setJobsMode(mode: com.jobradar.app.data.JobBrowseMode) = setJobBrowseMode(mode)
     fun setBrowseMode(mode: com.jobradar.app.data.JobBrowseMode) = setJobBrowseMode(mode)
     fun setJobBrowseMode(mode: com.jobradar.app.data.JobBrowseMode) {
-        update { refresh(it.copy(jobBrowseMode = mode, allJobsMode = mode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS, jobOffset = 0, hasMoreJobs = false, liveListings = emptyList())) }
+        // Changing browse mode must never wipe the Matched liveListings.
+        update { refresh(it.copy(jobBrowseMode = mode, allJobsMode = mode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS, jobOffset = 0, hasMoreJobs = false)) }
         host?.refreshLiveFeedPublic()
     }
     fun toggleAllJobs() = setAllJobsMode(!(state.allJobsMode || state.jobBrowseMode == com.jobradar.app.data.JobBrowseMode.ALL_JOBS))
