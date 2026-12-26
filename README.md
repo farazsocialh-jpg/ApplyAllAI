@@ -27,10 +27,14 @@ The repository has two parts:
   parsing, on-device NER analysis and profile reconciliation in order. There
   are no parser modes to choose. A missing or failed NER stage is reported as
   degraded, not as a verified profile.
-- **3-tab UI** — `Jobs` (search, filter chips, compact list or focus deck),
-  `Tailor CV` (CV Lab, Fix Queue, templates, PDF export), and `Tracker`
-  (War Room pipeline, follow-ups, outreach, offers). A `Tools` sheet in the
-  Tracker opens exports, appearance and data controls.
+- **Jobs-first UI with four tabs** — `Jobs` (Matched and Explore tabs with
+  independent filters, search and paging), `Tailor CV` (CV Lab, Fix Queue,
+  templates, PDF export), `Action` (today's next steps and prep), and `Tracker`
+  (War Room pipeline, follow-ups, outreach, offers). The top-right icon on Jobs
+  opens Tools & Intel; the gear opens profile, settings and data controls.
+- **Progressive loading** — cached jobs appear first, then jobs appear as
+  scoring finishes. The progress counter shows the real processed / total count.
+  Location changes and searches keep the old list visible with a loading state.
 - **Direct job discovery** — the app reads the public Hugging Face dataset
   (`Ferax12/applyallai-jobs`) gzipped edge shards over HTTPS, falls back to the
   zero-key Remotive and Arbeitnow public feeds, and accepts pasted job URLs.
@@ -122,8 +126,8 @@ Partition `index.parquet` files carry these columns: `remote_scope`,
   - `data/` — `LayoutCvExtractor` + `GoldStandardCvParser` (on-device CV
     parsing), Room entities/DAOs, codecs, ranking, outbox, PDF export,
     `DiscoveryClient`
-  - `ui/` — onboarding, radar feed, job deep dive, CV Lab, Sniper sheet,
-    War Room, Intel, settings
+  - `ui/` — onboarding, jobs hub (Matched / Explore), job deep dive, CV Lab,
+    Sniper sheet, Action hub, War Room, Intel, settings
   - `RadarViewModel.kt` — orchestration and UI state
 - `scripts/` — ingestion helpers and jobs (fetch, classify, sync, cleanup,
   report). They use HTTP fetch, DuckDB, PyArrow/Parquet and Hugging Face Hub.

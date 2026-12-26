@@ -70,6 +70,31 @@ class LocationChangeLoadingTest {
     }
 
     @Test
+    fun `multi country location selection keeps canonical fields together`() {
+        val before = RadarUiState(
+            liveListings = listOf(listing("one")),
+            selectedCountry = "QA",
+            selectedCity = "Doha",
+        )
+
+        val after = before.withLocationLoading(
+            country = "QA",
+            city = "Doha",
+            workModes = setOf("remote"),
+            countries = listOf("QA", "AE"),
+            cities = listOf("Doha"),
+            globalRemote = true,
+        )
+
+        assertEquals(listOf("QA", "AE"), after.selectedCountries)
+        assertEquals(listOf("Doha"), after.selectedCities)
+        assertTrue(after.includeGlobalRemote)
+        assertEquals(setOf("remote"), after.workModeFilter)
+        assertEquals(before.liveListings, after.liveListings)
+        assertTrue(after.discoveryInFlight)
+    }
+
+    @Test
     fun `location change in explore mode shows explore loading too`() {
         val listings = listOf(listing("one"))
         val before = RadarUiState(

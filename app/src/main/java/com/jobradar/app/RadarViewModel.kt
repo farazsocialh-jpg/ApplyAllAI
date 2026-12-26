@@ -1680,29 +1680,9 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         resetExplorePage()
         screens.feed.setAllJobsMode(enabled)
     }
-    fun setAllJobs(enabled: Boolean) {
-        resetExplorePage()
-        screens.feed.setAllJobs(enabled)
-    }
-    fun setJobMode(mode: JobBrowseMode) {
-        resetExplorePage()
-        screens.feed.setJobMode(mode)
-    }
-    fun setJobsMode(mode: JobBrowseMode) {
-        resetExplorePage()
-        screens.feed.setJobsMode(mode)
-    }
-    fun setBrowseMode(mode: JobBrowseMode) {
-        resetExplorePage()
-        screens.feed.setBrowseMode(mode)
-    }
     fun setJobBrowseMode(mode: JobBrowseMode) {
         resetExplorePage()
         screens.feed.setJobBrowseMode(mode)
-    }
-    fun toggleAllJobs() {
-        resetExplorePage()
-        screens.feed.toggleAllJobs()
     }
 
     private var searchJob: kotlinx.coroutines.Job? = null
@@ -2153,6 +2133,12 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
         val alert = state.feed
             .asSequence()
             .filter { it.listing.postedHoursAgo <= 24.0 && it.score.eligible }
+            // Never alert on low-fit or unparsed noise.
+            .filter {
+                !it.matchResult.isUnparsed &&
+                    it.matchResult.tier != com.jobradar.core.match.MatchTier.LOW_FIT &&
+                    (it.matchResult.overallScore ?: 0) >= 40
+            }
             .filter {
                 shouldFireFirstMoverAlert(
                     matchScore = it.score.score,
@@ -3006,6 +2992,37 @@ class RadarViewModel(application: Application) : AndroidViewModel(application), 
             }
             if (cached.isNotEmpty()) refreshFeedAsync()
         }
+    }
+
+    /**
+     * One location selection from any hub or sheet control. Updates the
+     * canonical fields together so the label, filters and fetch never drift.
+     */
+    fun setLocationSelection(
+        countries: List<String>,
+        cities: List<String>,
+        includeGlobalRemote: Boolean,
+    ) {
+        val cleanedCountries = countries.map { it.trim().uppercase() }.filter { it.isNotBlank() }.distinct()
+        val cleanedCities = cities.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        update { current ->
+            val workModes = if (includeGlobalRemote) {
+                current.workModeFilter + "remote"
+            } else {
+                current.workModeFilter - "remote"
+            }
+            current.withLocationLoading(
+                country = cleanedCountries.firstOrNull().orEmpty(),
+                city = cleanedCities.firstOrNull().orEmpty(),
+                workModes = workModes,
+                countries = cleanedCountries,
+                cities = cleanedCities,
+                globalRemote = includeGlobalRemote,
+                statusMessage = (cleanedCities + cleanedCountries).joinToString(", ")
+                    .ifBlank { if (includeGlobalRemote) "Remote" else "Worldwide" },
+            )
+        }
+        refreshLiveFeed(append = false)
     }
 
     /** Country/city chosen from the dynamic backend lists; both may be blank. */

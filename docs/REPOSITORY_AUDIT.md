@@ -95,7 +95,8 @@ the README's "three parts" describes directories, not Gradle modules.
    persona exclusions, trust visibility, text query filtering, hard gates,
    blended score and RRF ordering (`data/RadarRanker.kt:24-172`).
 8. **Feed UI.** Filters: work mode, employment type, minimum match percent,
-   country/city (backend lists), closing soon. (`ui/feed/RadarFeedScreen.kt:333-340`.)
+   country/city (backend lists), closing soon. (`ui/feed/JobsHubScreen.kt`,
+   `ui/feed/JobsFeedModels.kt`.)
 9. **Job details ("Deep Dive").** Structured description parsing, skill gap
    analysis, trust evidence, source link, apply link check
    (`ui/job/JobDeepDiveScreen.kt`, `core/jobs/JobDescription.kt`,
@@ -179,7 +180,7 @@ worldwide-remote job. (Verified)**
 - `expires_at` / `closing_at` are stored and displayed, never used to exclude a
   job. The optional `closing_soon` filter only *selects* jobs closing within
   21 days (`ranking.py:459-476`).
-- On Android, `closingAt` is displayed (`RadarFeedScreen.kt:726`,
+- On Android, `closingAt` is displayed (`ui/feed/JobsFeedComponents.kt`,
   `JobDeepDiveScreen.kt:514`) and not filtered.
 
 **P1-2 — Two competing rankers; the displayed percent can disagree with the
@@ -193,9 +194,9 @@ list order. (Verified by code; the mismatch magnitude was not measured.)**
   percent but not to the order, so a higher percent can be listed below a lower
   one.
 - The feed filter `ranked.percent >= state.minMatchPercent`
-  (`RadarFeedScreen.kt:340`) and the "NN% Match" label
-  (`JobCard.kt:150`, `RadarFeedScreen.kt:705`) also treat a similarity blend as a
-  match percentage.
+  (`ui/feed/JobsFeedModels.kt`) and the "NN% Match" label
+  (`JobCard.kt:150`, `ui/feed/JobsFeedComponents.kt`) also treat a similarity
+  blend as a match percentage.
 
 **P1-3 — Skill matching is exact string comparison, with no synonyms, no
 mandatory/preferred split and no experience comparison. (Verified)**

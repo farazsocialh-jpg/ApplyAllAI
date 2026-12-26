@@ -249,7 +249,8 @@ Android:
 - `core/src/main/kotlin/com/jobradar/core/audit/CvAudit.kt`
 - `core/src/main/kotlin/com/jobradar/core/trust/Trust.kt`
 - `app/src/main/java/com/jobradar/app/ui/components/Badges.kt`
-- `app/src/main/java/com/jobradar/app/ui/feed/RadarFeedScreen.kt`,
+- `app/src/main/java/com/jobradar/app/ui/feed/JobsHubScreen.kt`,
+  `app/src/main/java/com/jobradar/app/ui/feed/JobsFeedModels.kt`,
   `app/src/main/java/com/jobradar/app/ui/job/JobDeepDiveScreen.kt`
 
 ---

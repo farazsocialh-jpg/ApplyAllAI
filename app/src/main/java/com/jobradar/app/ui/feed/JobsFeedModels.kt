@@ -75,6 +75,81 @@ data class JobFilterState(
 
 private const val MATCHED_MIN_SCORE = 40
 
+/** A scored job below the Matched quality floor. Never a primary match. */
+fun RankedListing.isWeakMatch(): Boolean {
+    if (matchResult.isUnparsed) return false
+    if (matchResult.tier == MatchTier.LOW_FIT) return true
+    val score = matchResult.overallScore
+    return score != null && score < MATCHED_MIN_SCORE
+}
+
+/** What the empty hub can offer the user. */
+enum class EmptyAction { CLEAR_FILTERS, CLEAR_LOCATION, OPEN_EXPLORE, RETRY }
+
+/** Title, hint and action for an empty Matched or Explore list. */
+data class JobsEmptyCopy(
+    val title: String,
+    val message: String?,
+    val action: EmptyAction?,
+    val actionLabel: String?,
+)
+
+/**
+ * Pick the empty-state copy from the real cause: profile missing, filters too
+ * strict, no jobs in this location, or nothing to show. Loading is handled by
+ * the skeleton before this is called.
+ */
+fun jobsEmptyCopy(
+    tab: JobsTab,
+    hasProfile: Boolean,
+    hasError: Boolean,
+    activeFilterCount: Int,
+    locationFiltered: Boolean,
+): JobsEmptyCopy {
+    val title = if (tab == JobsTab.MATCHED && hasProfile) "No strong matches yet" else "Nothing on the radar"
+    if (hasError) {
+        return JobsEmptyCopy(title = title, message = null, action = EmptyAction.RETRY, actionLabel = "Retry")
+    }
+    if (!hasProfile) {
+        return JobsEmptyCopy(
+            title = title,
+            message = "Confirm your Master Profile first.",
+            action = null,
+            actionLabel = null,
+        )
+    }
+    if (activeFilterCount > 0) {
+        return JobsEmptyCopy(
+            title = title,
+            message = "No jobs match these filters.",
+            action = EmptyAction.CLEAR_FILTERS,
+            actionLabel = "Clear filters",
+        )
+    }
+    if (tab == JobsTab.EXPLORE && locationFiltered) {
+        return JobsEmptyCopy(
+            title = title,
+            message = "No jobs in this location.",
+            action = EmptyAction.CLEAR_LOCATION,
+            actionLabel = "Clear location",
+        )
+    }
+    if (tab == JobsTab.MATCHED) {
+        return JobsEmptyCopy(
+            title = title,
+            message = "No strong matches yet — try Explore.",
+            action = EmptyAction.OPEN_EXPLORE,
+            actionLabel = "Open Explore",
+        )
+    }
+    return JobsEmptyCopy(
+        title = title,
+        message = "No listings match this filter.",
+        action = null,
+        actionLabel = null,
+    )
+}
+
 private val AGENCY_WORDS = listOf(
     "staffing", "recruiting", "recruitment", "talent", "agency", "consultancy", "manpower",
 )
@@ -149,6 +224,8 @@ fun filterJobs(
             if (ranked.matchResult.tier == MatchTier.LOW_FIT) return@filter false
             val overall = ranked.matchResult.overallScore
             if (overall != null && overall < MATCHED_MIN_SCORE) return@filter false
+            // An unparsed posting with no skill evidence is a title-only guess.
+            if (ranked.matchResult.isUnparsed && ranked.skillHits.isEmpty()) return@filter false
         }
 
         if (tab == JobsTab.MATCHED && query.isNotEmpty()) {

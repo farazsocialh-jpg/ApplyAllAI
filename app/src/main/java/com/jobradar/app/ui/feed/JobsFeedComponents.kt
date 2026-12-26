@@ -59,6 +59,7 @@ import com.jobradar.core.contracts.EligibilityState
 import com.jobradar.core.contracts.RemoteScope
 import com.jobradar.core.contracts.SponsorLicence
 import com.jobradar.core.contracts.SponsorshipState
+import com.jobradar.core.match.MatchTier
 import com.jobradar.core.match.label
 import kotlin.math.roundToInt
 
@@ -255,6 +256,12 @@ fun JobsHubCard(
     val listing = ranked.listing
     val p = ApplyAllTheme.palette
     val match = ranked.matchResult
+    val weakMatch = ranked.isWeakMatch()
+    val strongPill = !match.isUnparsed &&
+        (match.tier == MatchTier.STRONG_FIT || match.tier == MatchTier.GOOD_FIT)
+    val badgeBg = if (strongPill) p.matchBadgeBg else p.chipSelectedBg
+    val badgeBorder = if (strongPill) p.matchBadgeBorder else p.chipSelectedBorder
+    val badgeText = if (strongPill) p.matchBadgeText else p.chipSelectedText
     val monogram = listing.employer.trim().firstOrNull()?.uppercase() ?: "?"
     Surface(
         color = p.surfaceCard,
@@ -286,14 +293,14 @@ fun JobsHubCard(
                 )
                 Box(
                     Modifier
-                        .background(p.matchBadgeBg, RoundedCornerShape(999.dp))
-                        .border(1.dp, p.matchBadgeBorder, RoundedCornerShape(999.dp))
+                        .background(badgeBg, RoundedCornerShape(999.dp))
+                        .border(1.dp, badgeBorder, RoundedCornerShape(999.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         if (match.isUnparsed) "Parsing pending" else "${match.overallScore}% · ${match.tier.label}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = p.matchBadgeText,
+                        color = badgeText,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -309,6 +316,12 @@ fun JobsHubCard(
             if (!match.isUnparsed) {
                 Text(
                     "${match.matchedSkills.size} matched · ${match.missingSkills.size} missing",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.secondaryText,
+                )
+            } else {
+                Text(
+                    "Job data incomplete · skills not parsed",
                     style = MaterialTheme.typography.labelSmall,
                     color = p.secondaryText,
                 )
@@ -369,7 +382,7 @@ fun JobsHubCard(
                 if (saved) {
                     Text("Saved", style = MaterialTheme.typography.labelSmall, color = p.accentPill)
                 }
-                TextButton(onClick = onTailor) { Text("Tailor CV →") }
+                TextButton(onClick = onTailor) { Text(if (weakMatch) "View gaps" else "Tailor CV →") }
             }
         }
     }

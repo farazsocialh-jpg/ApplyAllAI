@@ -309,7 +309,7 @@ fun SettingsScreen(state: RadarUiState, vm: RadarViewModel) {
                         Column(Modifier.weight(1f)) {
                             Text("Strict eligibility", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Hide jobs whose eligibility is unclear instead of showing them.",
+                                "Also hide jobs whose eligibility is unclear. This can empty a list with no other warning.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = extras.muted,
                             )

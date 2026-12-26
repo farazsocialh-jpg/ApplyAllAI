@@ -22,7 +22,12 @@ import org.junit.Test
 
 class MatchedTabMatchResultTest {
 
-    private fun ranked(id: String, result: MatchResult, freshnessDays: Int = 1): RankedListing {
+    private fun ranked(
+        id: String,
+        result: MatchResult,
+        freshnessDays: Int = 1,
+        skillHits: List<String> = emptyList(),
+    ): RankedListing {
         val listing = Listing(
             id = id,
             title = "Data Analyst",
@@ -58,7 +63,7 @@ class MatchedTabMatchResultTest {
             ),
             dna = MatchDna(0.5, 0.5, 0.5),
             whyMatch = "",
-            skillHits = emptyList(),
+            skillHits = skillHits,
             matchResult = result,
         )
     }
@@ -96,9 +101,14 @@ class MatchedTabMatchResultTest {
     }
 
     @Test
-    fun `unparsed jobs stay at the bottom of matched`() {
+    fun `unparsed jobs with skill evidence stay at the bottom of matched`() {
         val feed = listOf(
-            ranked("unparsed", scored(null, MatchStatus.UNPARSED), freshnessDays = 1),
+            ranked(
+                "unparsed",
+                scored(null, MatchStatus.UNPARSED),
+                freshnessDays = 1,
+                skillHits = listOf("sql"),
+            ),
             ranked("low", scored(55), freshnessDays = 2),
             ranked("high", scored(88), freshnessDays = 2),
         )
@@ -112,6 +122,32 @@ class MatchedTabMatchResultTest {
             sort = JobsSort.BEST_MATCH,
         )
         assertEquals(listOf("high", "low", "unparsed"), result.map { it.listing.id })
+    }
+
+    @Test
+    fun `unparsed title-only match stays out of matched`() {
+        val feed = listOf(
+            ranked("title-only", scored(null, MatchStatus.UNPARSED)),
+            ranked("high", scored(88)),
+        )
+        val result = filterJobs(
+            feed = feed,
+            tab = JobsTab.MATCHED,
+            filter = JobFilterState(),
+            targetTitles = listOf("Data Analyst"),
+            reviewedIds = emptySet(),
+            strictEligibility = false,
+            sort = JobsSort.BEST_MATCH,
+        )
+        assertEquals(listOf("high"), result.map { it.listing.id })
+    }
+
+    @Test
+    fun `weak match helper flags low fit and low score only`() {
+        assertTrue(ranked("low", scored(27, tier = MatchTier.LOW_FIT)).isWeakMatch())
+        assertTrue(ranked("forty", scored(39)).isWeakMatch())
+        assertTrue(!ranked("good", scored(55)).isWeakMatch())
+        assertTrue(!ranked("unparsed", scored(null, MatchStatus.UNPARSED)).isWeakMatch())
     }
 
     @Test
