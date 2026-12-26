@@ -3607,7 +3607,8 @@ async def fetch_region_async(
                 if _source_enabled("gcc_ats"):
                     try:
                         import gcc_ats
-                        out.extend(await gcc_ats.fetch_gcc_records(country_filter=country))
+                        gcc_limit = int(os.getenv("GCC_MAX_JOBS_PER_EMPLOYER", "200"))
+                        out.extend(await gcc_ats.fetch_gcc_records(country_filter=country, limit=gcc_limit))
                     except Exception as e:
                         print(f"[gcc_ats] {e}")
                         _finish_source("gcc_ats", "gcc_employer_ats", [], error=e)

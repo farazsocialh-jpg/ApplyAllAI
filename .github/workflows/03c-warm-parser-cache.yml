@@ -46,7 +46,7 @@ jobs:
           python3.12 -m venv .venv-parser
           .venv-parser/bin/python -m pip install --no-cache-dir --quiet -r requirements-fetch.txt
           .venv-parser/bin/python -m pip install --no-cache-dir --quiet --index-url https://download.pytorch.org/whl/cpu "torch<2.16"
-          .venv-parser/bin/python -m pip install --no-cache-dir --quiet gliner protobuf sentencepiece
+          .venv-parser/bin/python -m pip install --no-cache-dir --quiet gliner protobuf sentencepiece pyarrow
           .venv-parser/bin/python -c "import torch, gliner, duckdb, pyarrow; print('parser venv OK', torch.__version__)"
 
       - name: Build .venv-ojd (Python 3.11 + ojd-daps-skills + en_skillner)

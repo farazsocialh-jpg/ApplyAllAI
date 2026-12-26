@@ -35,7 +35,7 @@ from source_runtime import BLOCKED_EXTERNAL, FAILED, SourceRun, request_with_ret
 
 REGISTRY_PATH = ROOT / "data" / "gcc_employers.json"
 GCC_COUNTRIES = ("QA", "AE", "SA", "KW", "BH", "OM")
-DEFAULT_LIMIT = 25
+DEFAULT_LIMIT = 200
 DEFAULT_CONCURRENCY = 8
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"
 BLOCKED_STATUSES = {401, 403, 429}

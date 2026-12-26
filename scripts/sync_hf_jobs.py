@@ -1796,13 +1796,26 @@ def main(argv=None):
                     "CAST('' AS VARCHAR) AS description_hash WHERE 1=0"
                 )
 
+        _mid_cols = {r[0] for r in con.execute("DESCRIBE merged_index_dedup").fetchall()}
+        _ps_expr = (
+            "COALESCE(NULLIF(CAST(m.parse_status AS VARCHAR), ''), '')"
+            if "parse_status" in _mid_cols
+            else "''"
+        )
+        _rs_expr = (
+            "COALESCE(NULLIF(CAST(m.required_skills_json AS VARCHAR), ''), '[]')"
+            if "required_skills_json" in _mid_cols
+            else "'[]'"
+        )
         manifest_rows.extend(
             con.execute(
                 "SELECT m.job_id, m.country, m.category, CAST(m.posted_at AS VARCHAR), "
                 "COALESCE(NULLIF(m.source_id, ''), 'unknown'), "
                 "COALESCE(NULLIF(m.career_family, ''), 'unknown'), "
                 "COALESCE(TRIM(CAST(m.apply_url AS VARCHAR)), '') <> '', "
-                "COALESCE(TRIM(CAST(d.description_text AS VARCHAR)), '') <> '' "
+                "COALESCE(TRIM(CAST(d.description_text AS VARCHAR)), '') <> '', "
+                + _ps_expr + ", "
+                + _rs_expr + " "
                 "FROM merged_index_dedup m "
                 "LEFT JOIN shard_desc d ON m.job_id = d.job_id"
             ).fetchall()
@@ -2087,6 +2100,8 @@ def main(argv=None):
         except Exception:
             pass
     # Dedupe manifest rows by job_id.
+    for _row in manifest_rows:
+        assert len(_row) == 10, f"manifest row has {len(_row)} columns: {_row}"
     _seen = set()
     _deduped = []
     for _row in manifest_rows:
