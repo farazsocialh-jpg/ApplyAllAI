@@ -225,7 +225,7 @@ jobs:
           SYNC_MAX_NEW_JOBS: ${{ inputs.max_new_jobs || '120000' }}
           JD_OJD_PYTHON: ${{ github.workspace }}/.venv-ojd/bin/python
           JD_GLINER_MODEL: urchade/gliner_medium-v2.1
-          JD_MAX_NEURAL_JOBS: ${{ (inputs.skip_ml || 'false') == 'true' && '0' || '50' }}
+          JD_MAX_NEURAL_JOBS: ${{ (inputs.skip_ml || 'false') == 'true' && '0' || '700' }}
           TOKENIZERS_PARALLELISM: "false"
           OMP_NUM_THREADS: "2"
           MKL_NUM_THREADS: "2"
