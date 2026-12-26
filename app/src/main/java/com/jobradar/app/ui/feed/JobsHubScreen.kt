@@ -387,7 +387,7 @@ fun JobsHubScreen(
                 }
                 if (isLoadingTab && pageItems.isEmpty()) {
                     Column(
-                        Modifier.fillMaxSize().padding(16.dp),
+                        Modifier.fillMaxWidth().weight(1f).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         JobsRadarStatusRow(
@@ -408,7 +408,7 @@ fun JobsHubScreen(
                             state.includeGlobalRemote,
                     )
                     Column(
-                        Modifier.fillMaxSize().padding(32.dp),
+                        Modifier.fillMaxWidth().weight(1f).padding(32.dp),
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
