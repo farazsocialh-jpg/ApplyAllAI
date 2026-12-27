@@ -71,7 +71,7 @@ permissions:
 jobs:
   sync-hf:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
@@ -96,7 +96,7 @@ jobs:
           path: |
             ~/.cache/huggingface
             ~/.cache/torch
-          key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v1
+          key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v2
           restore-keys: |
             jd-models-${{ runner.os }}-
 
@@ -106,7 +106,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .venv-parser
-          key: parser-venv-py312-${{ runner.os }}-torch2lt16-gliner-v1-${{ hashFiles('requirements-fetch.txt') }}
+          key: parser-venv-py312-${{ runner.os }}-torch2lt16-gliner-v2-${{ hashFiles('requirements-fetch.txt') }}
 
       - name: Restore isolated OJD venv (.venv-ojd, Python 3.11)
         if: ${{ (inputs.skip_ml || 'false') != 'true' }}
@@ -114,7 +114,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .venv-ojd
-          key: ojd-venv-py311-${{ runner.os }}-torch1-ojd3.0.0-skillner3.7.1-v1
+          key: ojd-venv-py311-${{ runner.os }}-torch1-ojd3.0.0-skillner3.7.1-v2
 
       - name: Build .venv-parser (only on cache miss)
         if: ${{ (inputs.skip_ml || 'false') != 'true' && steps.cache-parser-venv.outputs.cache-hit != 'true' }}
@@ -151,7 +151,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .venv-parser
-          key: parser-venv-py312-${{ runner.os }}-torch2lt16-gliner-v1-${{ hashFiles('requirements-fetch.txt') }}
+          key: parser-venv-py312-${{ runner.os }}-torch2lt16-gliner-v2-${{ hashFiles('requirements-fetch.txt') }}
 
       - name: Save OJD venv cache (only on miss)
         if: ${{ (inputs.skip_ml || 'false') != 'true' && steps.cache-ojd-venv.outputs.cache-hit != 'true' }}
@@ -159,7 +159,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .venv-ojd
-          key: ojd-venv-py311-${{ runner.os }}-torch1-ojd3.0.0-skillner3.7.1-v1
+          key: ojd-venv-py311-${{ runner.os }}-torch1-ojd3.0.0-skillner3.7.1-v2
 
       - name: Save model weights cache (only on miss)
         if: ${{ (inputs.skip_ml || 'false') != 'true' && steps.cache-models.outputs.cache-hit != 'true' }}
@@ -169,7 +169,7 @@ jobs:
           path: |
             ~/.cache/huggingface
             ~/.cache/torch
-          key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v1
+          key: jd-models-${{ runner.os }}-gliner-med-v2.1-ojd3.0.0-v2
 
       # Restore-only action so it never collides with cache/save below.
       # Each run saves the cache under its own run_id key and restores the
@@ -216,7 +216,7 @@ jobs:
           df -h
 
       - name: Parse and sync HF shards
-        timeout-minutes: 35
+        timeout-minutes: 120
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
