@@ -14,8 +14,15 @@ import signal
 import sys
 import shutil
 import tempfile
+import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    as_completed,
+    wait,
+)
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -1575,14 +1582,72 @@ def main(argv=None):
 
     token = os.environ.get("HF_TOKEN") if not args.dry_run else None
 
+    repo_files = []
+    if token:
+        try:
+            repo_files = HfApi(token=token).list_repo_files(REPO_ID, repo_type="dataset")
+        except Exception as exc:
+            print(f"Warning: unable to list repo files: {exc}", flush=True)
+
+    download_cache = {}
+    download_lock = threading.Lock()
+
     def try_download(rel):
         if not token:
             return None
-        try:
-            from huggingface_hub import hf_hub_download
-            return hf_hub_download(repo_id=REPO_ID, filename=rel, repo_type="dataset", token=token)
-        except Exception:
-            return None
+        with download_lock:
+            if rel in download_cache:
+                return download_cache[rel]
+        path = None
+        for attempt in range(2):
+            try:
+                from huggingface_hub import hf_hub_download
+                path = hf_hub_download(
+                    repo_id=REPO_ID, filename=rel, repo_type="dataset", token=token
+                )
+                break
+            except Exception:
+                path = None
+                if attempt == 0:
+                    time.sleep(0.5)
+        with download_lock:
+            download_cache[rel] = path
+        return path
+
+    # Prefetch existing partition files in parallel. This removes the serial
+    # per-file HF metadata calls from the partition loop. Results are memoized
+    # in download_cache and reused by every later pass.
+    prefetch_rels = sorted({
+        name for name in repo_files
+        if name.count("/") == 2
+        and name.rsplit("/", 1)[1] in ("index.parquet", "descriptions.parquet")
+    })
+    if prefetch_rels:
+        prefetch_t0 = time.monotonic()
+        _log(f"Prefetch published partition files start files={len(prefetch_rels)}")
+        prefetch_done = 0
+        prefetch_missing = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futures = [pool.submit(try_download, rel) for rel in prefetch_rels]
+            for fut in as_completed(futures):
+                try:
+                    if fut.result() is None:
+                        prefetch_missing += 1
+                except Exception:
+                    prefetch_missing += 1
+                prefetch_done += 1
+                if prefetch_done % 100 == 0 or prefetch_done == len(prefetch_rels):
+                    _log(
+                        f"Prefetch published partition files progress "
+                        f"{prefetch_done}/{len(prefetch_rels)} "
+                        f"missing={prefetch_missing} "
+                        f"elapsed={time.monotonic() - prefetch_t0:.1f}s"
+                    )
+        _log(
+            f"Prefetch published partition files done files={len(prefetch_rels)} "
+            f"missing={prefetch_missing} "
+            f"elapsed={time.monotonic() - prefetch_t0:.1f}s"
+        )
 
     CANON = "md5(lower(trim(coalesce(company, '')) || '|' || trim(coalesce(title, '')) || '|' || trim(coalesce(country, ''))))"
 
@@ -1844,15 +1909,9 @@ def main(argv=None):
         ))
 
     # A country's "all" shard must cover every category, not only the ones that
-    # received new rows in this run. One repo listing tells us which untouched
-    # partitions exist; they are downloaded on demand for the touched countries.
-    repo_files = []
-    if token:
-        try:
-            repo_files = HfApi(token=token).list_repo_files(REPO_ID, repo_type="dataset")
-        except Exception as exc:
-            print(f"Warning: unable to list repo files: {exc}", flush=True)
-
+    # received new rows in this run. The repo listing from the prefetch step
+    # tells us which untouched partitions exist; they are reused from
+    # download_cache for the touched countries.
     processed = {(c, cat): (idx, desc) for (c, cat, idx, desc) in partition_sources}
 
     def country_sources(cc):
