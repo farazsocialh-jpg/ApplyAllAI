@@ -17,16 +17,22 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build_report(manifest: dict | None, registry: dict) -> dict:
     countries = registry.get("countries", [])
+    registry_codes = [c["country_code"] for c in countries]
+    registry_set = set(registry_codes)
     total_countries = len(countries)
     manifest = manifest or {}
     country_counts = manifest.get("country_counts", {})
-    countries_with_jobs = [cc for cc in country_counts if country_counts.get(cc, 0) > 0]
-    countries_zero = [c["country_code"] for c in countries if country_counts.get(c["country_code"], 0) == 0]
+    countries_with_jobs = [cc for cc in registry_codes if country_counts.get(cc, 0) > 0]
+    countries_zero = [cc for cc in registry_codes if country_counts.get(cc, 0) == 0]
+    not_in_registry = {
+        cc: count for cc, count in country_counts.items() if cc not in registry_set
+    }
     return {
         "total_countries_in_registry": total_countries,
         "countries_with_jobs": len(countries_with_jobs),
         "countries_with_zero_jobs": len(countries_zero),
         "countries_zero_sample": countries_zero[:25],
+        "country_counts_not_in_registry": dict(sorted(not_in_registry.items())),
         "total_active_jobs": manifest.get("total_active_jobs", 0),
         "total_expired_jobs": manifest.get("total_expired_jobs", 0),
         "industry_counts": manifest.get("industry_counts", {}),

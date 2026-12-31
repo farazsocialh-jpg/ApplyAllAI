@@ -51,6 +51,9 @@ _ACTIVE_JD_CACHE = None
 _JD_CACHE_PATH = None
 PROGRESS_EVERY = 5000
 CACHE_SAVE_EVERY = 50000
+CACHE_SAVE_SECONDS = 60
+PREFETCH_WORKERS = 4
+PREFETCH_WINDOW = 32
 PARALLEL_MIN_ROWS = 5000
 PARALLEL_CHUNK_SIZE = 1000
 
@@ -700,11 +703,15 @@ def _is_parsed_current(parse_status, required_skills_json, parser_version=None):
         try:
             skills = json.loads(raw)
         except Exception:
-            return bool(raw)
+            # A corrupt skills string must be parsed again, not trusted.
+            return False
     if not isinstance(skills, list) or not skills:
         return False
     current_version = getattr(jd_parser, "PARSER_VERSION", None)
-    if parser_version not in (None, "") and current_version is not None:
+    if current_version is not None:
+        # A missing version stamp is stale when a current version exists.
+        if not str(parser_version or "").strip():
+            return False
         if str(parser_version).strip() != str(current_version).strip():
             return False
     return True
@@ -1222,6 +1229,7 @@ def main(argv=None):
                 if str(records[idx].get("country") or "").upper() in gcc_parse_countries
             )
             _log(f"JD parse: start rows={total} gcc_priority_rows={gcc_first}")
+            last_cache_save = time.monotonic()
             for i, idx in enumerate(parse_order, 1):
                 r = records[idx]
                 if _STOP_REQUESTED:
@@ -1246,8 +1254,12 @@ def main(argv=None):
                     r.setdefault("work_mode", "unknown")
                     r.setdefault("visa_sponsorship", "unknown")
                     r.setdefault("freshness_days", 0)
-                if i % CACHE_SAVE_EVERY == 0:
+                if (
+                    i % CACHE_SAVE_EVERY == 0
+                    or time.monotonic() - last_cache_save >= CACHE_SAVE_SECONDS
+                ):
                     jd_parser.save_cache(args.jd_cache, jd_cache)
+                    last_cache_save = time.monotonic()
                     _log(f"JD cache saved: rows={parsed_count}")
                 if i % PROGRESS_EVERY == 0:
                     _log(
@@ -1627,9 +1639,20 @@ def main(argv=None):
         _log(f"Prefetch published partition files start files={len(prefetch_rels)}")
         prefetch_done = 0
         prefetch_missing = 0
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            futures = [pool.submit(try_download, rel) for rel in prefetch_rels]
-            for fut in as_completed(futures):
+        with ThreadPoolExecutor(max_workers=PREFETCH_WORKERS) as pool:
+            rel_iter = iter(prefetch_rels)
+            pending = set()
+
+            def submit_next():
+                nxt = next(rel_iter, None)
+                if nxt is not None:
+                    pending.add(pool.submit(try_download, nxt))
+
+            for _ in range(PREFETCH_WINDOW):
+                submit_next()
+            while pending:
+                fut = next(as_completed(pending))
+                pending.remove(fut)
                 try:
                     if fut.result() is None:
                         prefetch_missing += 1
@@ -1643,6 +1666,7 @@ def main(argv=None):
                         f"missing={prefetch_missing} "
                         f"elapsed={time.monotonic() - prefetch_t0:.1f}s"
                     )
+                submit_next()
         _log(
             f"Prefetch published partition files done files={len(prefetch_rels)} "
             f"missing={prefetch_missing} "
