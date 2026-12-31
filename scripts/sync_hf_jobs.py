@@ -1054,6 +1054,19 @@ def main(argv=None):
                 return
         except Exception:
             pass
+        # Drop the delta-filter aliases and the manifest connection. The
+        # `kept` list holds every pre-dedup record; keeping it alive would pin
+        # several GB after `records` is capped and later freed.
+        try:
+            con_delta.close()
+        except Exception:
+            pass
+        kept = None
+        published_state = None
+        state_rows = None
+        con_delta = None
+        gc.collect()
+        _log(f"Delta filter released rss_mb={_rss_mb():.1f}")
 
     global _CURRENT_STAGE, _ACTIVE_JD_CACHE, _JD_CACHE_PATH
     _JD_CACHE_PATH = args.jd_cache
@@ -1092,6 +1105,9 @@ def main(argv=None):
             f"Backlog cap: SYNC_MAX_NEW_JOBS={max_new_jobs} "
             f"deferred={deferred} processing={len(records)} newest first"
         )
+        # Return the pages of the trimmed records to the OS before JD parse.
+        _trim_heap()
+        _log(f"Backlog cap released memory rss_mb={_rss_mb():.1f}")
 
     _log(f"Post-manifest processing: start rows={len(records)}")
     stage_t0 = time.monotonic()
@@ -1223,6 +1239,7 @@ def main(argv=None):
     _ACTIVE_JD_CACHE = jd_cache
     parsed_count = 0
     parse_t0 = time.monotonic()
+    jd_engine = None
     try:
         if not args.skip_jd_parse:
             gc.collect()
@@ -1320,8 +1337,39 @@ def main(argv=None):
                 pass
         _ACTIVE_JD_CACHE = None
         del jd_cache
+        # Release the GLiNER model and the ojd worker before DuckDB starts.
+        if jd_engine is not None:
+            for _eng in getattr(jd_engine, "engines", []):
+                try:
+                    _close_engine = getattr(_eng, "close", None)
+                    if _close_engine is not None:
+                        _close_engine()
+                except Exception:
+                    pass
+                try:
+                    if getattr(_eng, "model", None) is not None:
+                        _eng.model = None
+                except Exception:
+                    pass
+        jd_engine = None
+        try:
+            del parse_order
+        except Exception:
+            pass
+        try:
+            del r
+        except Exception:
+            pass
+        try:
+            del parsed
+        except Exception:
+            pass
         gc.collect()
-        _log(f"JD cache released rss_mb={_rss_mb():.1f}")
+        _trim_heap()
+        _log(
+            f"JD cache released rss_mb={_rss_mb():.1f} "
+            f"peak_mb={_peak_rss_mb():.1f}"
+        )
     if _STOP_REQUESTED:
         _log("SIGTERM: stopped; saved JD cache and exiting without publishing")
         sys.exit(0)
