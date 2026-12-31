@@ -54,6 +54,8 @@ CACHE_SAVE_EVERY = 50000
 CACHE_SAVE_SECONDS = 60
 PREFETCH_WORKERS = 4
 PREFETCH_WINDOW = 32
+DUCKDB_MEMORY_LIMIT = os.environ.get("SYNC_DUCKDB_MEMORY_LIMIT", "4GB")
+DUCKDB_THREADS = int(os.environ.get("SYNC_DUCKDB_THREADS", "2"))
 PARALLEL_MIN_ROWS = 5000
 PARALLEL_CHUNK_SIZE = 1000
 
@@ -67,11 +69,37 @@ def _log(message):
 
 
 def _rss_mb():
+    """Current resident memory of this process in MB (not the peak)."""
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / 1024.0
+    except Exception:
+        pass
     try:
         rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024.0
     except Exception:
         return -1.0
+
+
+def _peak_rss_mb():
+    try:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024.0
+    except Exception:
+        return -1.0
+
+
+def _trim_heap():
+    """Collect garbage and return freed heap pages to the OS."""
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
 
 def _check_stop(stage):
@@ -1326,8 +1354,28 @@ def main(argv=None):
 
     tmp_json = Path(tempfile.mktemp(suffix=".jsonl"))
     write_jsonl(records, tmp_json)
+    # Release the Python record list before DuckDB loads the same rows.
+    records = None
+    _trim_heap()
+    _log(
+        f"JSONL written; records freed rss_mb={_rss_mb():.1f} "
+        f"peak_mb={_peak_rss_mb():.1f}"
+    )
 
-    con = duckdb.connect()
+    # Use an on-disk DuckDB database with a hard memory limit and spill space.
+    # The default in-memory connection claimed up to 80% of runner RAM on top
+    # of the Python heap, which killed the runner during shard building.
+    duckdb_work_dir = Path(tempfile.mkdtemp(prefix="hf_jobs_duckdb_"))
+    (duckdb_work_dir / "spill").mkdir(parents=True, exist_ok=True)
+    con = duckdb.connect(str(duckdb_work_dir / "work.duckdb"))
+    con.execute(f"SET memory_limit = '{DUCKDB_MEMORY_LIMIT}'")
+    con.execute(f"SET threads = {max(1, DUCKDB_THREADS)}")
+    con.execute(f"SET temp_directory = '{duckdb_work_dir / 'spill'}'")
+    con.execute("SET preserve_insertion_order = false")
+    _log(
+        f"DuckDB ready rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f} "
+        f"memory_limit={DUCKDB_MEMORY_LIMIT} threads={max(1, DUCKDB_THREADS)}"
+    )
     con.execute(
         "CREATE TABLE raw AS SELECT * FROM read_json_auto(?, sample_size=-1, maximum_object_size=33554432)",
         [str(tmp_json)],
@@ -1475,6 +1523,7 @@ def main(argv=None):
     )
     con.execute("DROP TABLE deduped")
     con.execute("ALTER TABLE deduped_ch RENAME TO deduped")
+    con.execute("DROP TABLE IF EXISTS canon_deduped")
 
     con.execute("CREATE TABLE region_map (country VARCHAR, region VARCHAR)")
     if COUNTRY_TO_REGION:
@@ -1549,6 +1598,17 @@ def main(argv=None):
         print(f"Wrote {quarantined_count} quarantined records to {quarantine_path}", flush=True)
     except Exception as exc:
         print(f"Warning: quarantine write failed: {exc}", flush=True)
+
+    # raw, canon_deduped and deduped are no longer needed; free their space.
+    for _stale in ("raw", "canon_deduped", "deduped"):
+        try:
+            con.execute(f"DROP TABLE IF EXISTS {_stale}")
+        except Exception:
+            pass
+    _trim_heap()
+    _log(
+        f"Prep tables dropped rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f}"
+    )
 
     partitions = con.execute(
         "SELECT DISTINCT country, category FROM active ORDER BY country, category"
@@ -1678,7 +1738,12 @@ def main(argv=None):
     any_changed = False
     partition_sources = []
     manifest_rows = []
-    for country, category in partitions:
+    shard_t0 = time.monotonic()
+    _log(
+        f"Partition merge start partitions={len(partitions)} "
+        f"rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f}"
+    )
+    for _pi, (country, category) in enumerate(partitions, 1):
         folder = out_root / str(country) / str(category)
         folder.mkdir(parents=True, exist_ok=True)
         index_path = folder / "index.parquet"
@@ -1913,9 +1978,10 @@ def main(argv=None):
         # Edge shards are cheap (max 10 x 400 rows) and must exist in both the
         # legacy and the new directory layout, even when Parquet is unchanged.
         con.execute(
-            """
+            f"""
             CREATE OR REPLACE TABLE active_with_desc AS
-            SELECT m.*, COALESCE(d.description_text, '') AS description_text
+            SELECT m.*,
+                   LEFT(COALESCE(CAST(d.description_text AS VARCHAR), ''), {SHARD_DESCRIPTION_MAX_CHARS}) AS description_text
             FROM merged_index_dedup m
             LEFT JOIN shard_desc d ON m.job_id = d.job_id
             """
@@ -1931,6 +1997,22 @@ def main(argv=None):
             index_path if changed else existing_index,
             desc_path if changed else existing_desc,
         ))
+        # Drop per-partition work tables so DuckDB can release their memory.
+        for _tmp_table in (
+            "merged_index", "merged_index_dedup", "merged_desc",
+            "merged_desc_dedup", "shard_desc", "active_with_desc",
+        ):
+            try:
+                con.execute(f"DROP TABLE IF EXISTS {_tmp_table}")
+            except Exception:
+                pass
+        if _pi % 50 == 0 or _pi == len(partitions):
+            _log(
+                f"Partition merge progress {_pi}/{len(partitions)} "
+                f"changed={any_changed} "
+                f"elapsed={time.monotonic() - shard_t0:.1f}s "
+                f"rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f}"
+            )
 
     # A country's "all" shard must cover every category, not only the ones that
     # received new rows in this run. The repo listing from the prefetch step
@@ -1963,6 +2045,10 @@ def main(argv=None):
     # Build country-wide "all" shards (page 0 + _pN) from the union of all
     # categories per country, using newly written and already-published files.
     countries_written = sorted({c for (c, _cat) in partitions})
+    _log(
+        f"Country shards start countries={len(countries_written)} "
+        f"rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f}"
+    )
     for cc in countries_written:
         sources = country_sources(cc)
         if not sources:
@@ -1972,9 +2058,10 @@ def main(argv=None):
         try:
             if desc_paths:
                 con.execute(
-                    """
+                    f"""
                     CREATE OR REPLACE TABLE active_with_desc AS
-                    SELECT i.*, d.description_text
+                    SELECT i.*,
+                           LEFT(COALESCE(CAST(d.description_text AS VARCHAR), ''), {SHARD_DESCRIPTION_MAX_CHARS}) AS description_text
                     FROM read_parquet(?, union_by_name=true) i
                     LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
                     QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
@@ -1997,6 +2084,10 @@ def main(argv=None):
             )
         except Exception as exc:
             print(f"Warning: failed to build {cc}/all shards: {exc}", flush=True)
+    _log(
+        f"Country shards done countries={len(countries_written)} "
+        f"rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f}"
+    )
 
     # Region shards: shards/regions/<REGION>/<cat>[_pN].json.gz
     try:
@@ -2022,9 +2113,10 @@ def main(argv=None):
         try:
             if desc_paths:
                 con.execute(
-                    """
+                    f"""
                     CREATE OR REPLACE TABLE active_with_desc AS
-                    SELECT i.*, d.description_text
+                    SELECT i.*,
+                           LEFT(COALESCE(CAST(d.description_text AS VARCHAR), ''), {SHARD_DESCRIPTION_MAX_CHARS}) AS description_text
                     FROM read_parquet(?, union_by_name=true) i
                     LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
                     QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
@@ -2062,6 +2154,10 @@ def main(argv=None):
             )
         except Exception as exc:
             print(f"Warning: failed to build region {region_name} shards: {exc}", flush=True)
+        _log(
+            f"Region shards {region_name} done "
+            f"rss_mb={_rss_mb():.1f} peak_mb={_peak_rss_mb():.1f}"
+        )
 
     # GLOBAL_REMOTE shards: shards/GLOBAL_REMOTE/<cat>[_pN].json.gz
     # Contains only jobs whose documented geographic eligibility is genuinely
@@ -2075,9 +2171,10 @@ def main(argv=None):
             desc_paths = [str(s[1]) for s in sources if s[1]]
             if desc_paths:
                 con.execute(
-                    """
+                    f"""
                     CREATE OR REPLACE TABLE active_with_desc AS
-                    SELECT i.*, d.description_text
+                    SELECT i.*,
+                           LEFT(COALESCE(CAST(d.description_text AS VARCHAR), ''), {SHARD_DESCRIPTION_MAX_CHARS}) AS description_text
                     FROM read_parquet(?, union_by_name=true) i
                     LEFT JOIN read_parquet(?, union_by_name=true) d ON i.job_id = d.job_id
                     QUALIFY ROW_NUMBER() OVER (PARTITION BY i.job_id ORDER BY i.posted_at DESC NULLS LAST) = 1
@@ -2236,6 +2333,11 @@ def main(argv=None):
 
     if args.dry_run:
         print("Dry run: skipping Hugging Face upload.", flush=True)
+        try:
+            con.close()
+        except Exception:
+            pass
+        shutil.rmtree(duckdb_work_dir, ignore_errors=True)
         return
 
     if not any_changed:
@@ -2270,6 +2372,11 @@ def main(argv=None):
         shutil.rmtree(out_root, ignore_errors=True)
     except Exception:
         pass
+    try:
+        con.close()
+    except Exception:
+        pass
+    shutil.rmtree(duckdb_work_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

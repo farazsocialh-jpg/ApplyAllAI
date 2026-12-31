@@ -229,6 +229,8 @@ jobs:
           TOKENIZERS_PARALLELISM: "false"
           OMP_NUM_THREADS: "2"
           MKL_NUM_THREADS: "2"
+          SYNC_DUCKDB_MEMORY_LIMIT: "4GB"
+          SYNC_DUCKDB_THREADS: "2"
         run: |
           set -euo pipefail
           free -h
